@@ -226,6 +226,11 @@ if (sendResponse) {
     }
 
     ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameters([partyId: receiverPartyId]).call())
+
+    // Get document storage base URL (includes tenant prefix when override is active)
+    storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", receiverPartyId).call()
+    storageBaseUrl = storageUrlOut.baseUrl
+
     xml = writer.toString()
     Document doc2 = MoquiDTEUtils.parseDocument(xml.getBytes())
     byte[] salida = MoquiDTEUtils.sign(doc2, "#" + idAcuseRecibo, pkey, certificate, "#" + idAcuseRecibo, "Resultado")
@@ -240,11 +245,11 @@ if (sendResponse) {
     doc2 = MoquiDTEUtils.parseDocument(salida)
 
     if (MoquiDTEUtils.verifySignature(doc2, "/sii:RespuestaDTE/sii:Resultado", "./sii:Caratula/sii:TmstFirmaResp/text()")) {
-        xmlContentLocation = "dbresource://moit/erp/dte/RespuestaDte/${rutReceptorCaratula}/${idAcuseRecibo}.xml"
+        xmlContentLocation = "${storageBaseUrl}/respuesta/${rutReceptorCaratula}/${idAcuseRecibo}.xml"
         processingMessage = "Envio generado OK"
         ec.logger.warn(processingMessage)
     } else {
-        xmlContentLocation = "dbresource://moit/erp/dte/RespuestaDte/${rutOrganizacion}/${idAcuseRecibo}-mala.xml"
+        xmlContentLocation = "${storageBaseUrl}/respuesta/${rutOrganizacion}/${idAcuseRecibo}-mala.xml"
         processingMessage = "Error al generar envio"
         ec.logger.warn(processingMessage)
     }

@@ -28,6 +28,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
             <if condition="dte == null"><return error="true" message="Could not find FiscalTaxDocument ${fiscalTaxDocumentId}"/></if>
+            <!-- Get storage path using hierarchy service -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DteStoragePath"
+                in-map="[issuerPartyId:dte.issuerPartyId, receiverPartyId:dte.receiverPartyId,
+                         issuerPartyIdValue:dte.issuerPartyIdValue, receiverPartyIdValue:dte.receiverPartyIdValue,
+                         fiscalTaxDocumentNumber:dte.fiscalTaxDocumentNumber]"
+                out-map="storagePathOut"/>
             <if condition="contentDate == null"><set field="contentDate" from="dte.date"/></if>
             <set field="prefix" value="DTE"/>
             <if condition="fiscalTaxDocumentContentTypeEnumId == 'Ftdct-Xml'"><then>
@@ -44,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="Unknown content type ${fiscalTaxDocumentContentTypeEnumId}"/>
             </else></if>
             <set field="tipoDte" from="dte.documentType?.enumCode"/>
-            <set field="contentLocation" value="dbresource://moit/erp/dte/${dte.issuerPartyIdValue}/${prefix}-${tipoDte}-${dte.fiscalTaxDocumentNumber}.${extension}"/>
+            <set field="contentLocation" value="${storagePathOut.storagePath}/${prefix}-${tipoDte}-${dte.fiscalTaxDocumentNumber}.${extension}"/>
             <set field="contentResourceReference" from="ec.resource.getLocationReference(contentLocation)"/>
             <service-call name="create#mchile.dte.FiscalTaxDocumentContent" in-map="context" out-map="context"/>
             <if condition="contentResourceReference.exists &amp;&amp; failOnExisting">
@@ -123,6 +129,12 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-find>
             <set field="dte" from="dteList.first"/>
             <if condition="!dte"><return error="true" message="Could not find FiscalTaxDocument ${fiscalTaxDocumentId}"/></if>
+            <!-- Get storage path using hierarchy service -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DteStoragePath"
+                in-map="[issuerPartyId:dte.issuerPartyId, receiverPartyId:dte.receiverPartyId,
+                         issuerPartyIdValue:dte.issuerPartyIdValue, receiverPartyIdValue:dte.receiverPartyIdValue,
+                         fiscalTaxDocumentNumber:dte.fiscalTaxDocumentNumber]"
+                out-map="storagePathOut"/>
             <entity-find entity-name="mchile.dte.FiscalTaxDocumentContent" list="xmlList">
                 <econdition field-name="fiscalTaxDocumentId"/>
                 <econdition field-name="fiscalTaxDocumentContentTypeEnumId" value="Ftdct-Xml"/>
@@ -139,7 +151,7 @@ along with this software (see the LICENSE.md file). If not, see
             </then><else>
                 <service-call name="mchile.sii.dte.DteInternalServices.get#SiiCode" in-map="[fiscalTaxDocumentTypeEnumId:dte.fiscalTaxDocumentTypeEnumId]" out-map="siiCodeMap"/>
                 <set field="tipoDte" from="siiCodeMap.siiCode"/>
-                <set field="contentLocation" value="dbresource://moit/erp/dte/${dte.issuerPartyIdValue}/DTE-${tipoDte}-${dte.fiscalTaxDocumentNumber}${cedible ? '-cedible' : ''}.pdf"/>
+                <set field="contentLocation" value="${storagePathOut.storagePath}/DTE-${tipoDte}-${dte.fiscalTaxDocumentNumber}${cedible ? '-cedible' : ''}.pdf"/>
                 <service-call name="create#mchile.dte.FiscalTaxDocumentContent" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf', contentLocation:contentLocation]"/>
             </else></if>
             <if condition="!templatePartyId"><set field="templatePartyId" from="dte.issuerPartyId"/></if>
@@ -308,9 +320,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="mchile.sii.dte.DteContentServices.generate#Pdf" in-map="context" out-map="context"/>
                 <if condition="pdfBytes">
                     <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
+                    <!-- Get storage path using hierarchy service -->
+                    <service-call name="mchile.sii.dte.DteInternalServices.get#DteStoragePath"
+                        in-map="[issuerPartyId:dte.issuerPartyId, receiverPartyId:dte.receiverPartyId,
+                                 issuerPartyIdValue:dte.issuerPartyIdValue, receiverPartyIdValue:dte.receiverPartyIdValue,
+                                 fiscalTaxDocumentNumber:dte.fiscalTaxDocumentNumber]"
+                        out-map="storagePathOut"/>
                     <service-call name="mchile.sii.dte.DteInternalServices.get#SiiCode" in-map="[fiscalTaxDocumentTypeEnumId:dte.fiscalTaxDocumentTypeEnumId]" out-map="siiCodeMap"/>
                     <set field="tipoDte" from="siiCodeMap.siiCode"/>
-                    <set field="contentLocation" value="dbresource://moit/erp/dte/${dte.issuerPartyIdValue}/DTE-${tipoDte}-${dte.fiscalTaxDocumentNumber}.pdf"/>
+                    <set field="contentLocation" value="${storagePathOut.storagePath}/DTE-${tipoDte}-${dte.fiscalTaxDocumentNumber}.pdf"/>
                     <service-call name="create#mchile.dte.FiscalTaxDocumentContent" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf', contentLocation:contentLocation]"/>
                     <script>ec.resource.getLocationReference(contentLocation).putBytes(pdfBytes)</script>
                     <script>ec.web.sendResourceResponse(contentLocation)</script>

@@ -36,6 +36,10 @@ if (invoiceId != null && fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeLi
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", issuerPartyId).call())
 
+// Get document storage base URL (includes tenant prefix when override is active)
+storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", issuerPartyId).call()
+storageBaseUrl = storageUrlOut.baseUrl
+
 if (codigosActividadEconomica == '')
     ec.message.addError("Emisor no define códigos de Actividad Económica")
 
@@ -1227,8 +1231,8 @@ if (!draft) {
         ec.service.sync().name("store#mchile.dte.GuiaDespacho").parameters([fiscalTaxDocumentId:dteEv.fiscalTaxDocumentId, indTrasladoEnumId:indTrasladoEnumId]).call()
     }
 
-    xmlContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.xml"
-    pdfContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.pdf"
+    xmlContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.xml"
+    pdfContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.pdf"
 
     // Creacion de registros en FiscalTaxDocumentContent
     createMapBase = [fiscalTaxDocumentId:dteEv.fiscalTaxDocumentId, contentDte:ts]
@@ -1254,7 +1258,7 @@ if (draft) {
     if ((fiscalTaxDocumentTypeEnumId as String) in dteConstituyeVentaTypeList) {
         pdfCedibleBytes = ec.service.sync().name("mchile.sii.dte.DteContentServices.generate#Pdf").parameters(
                 [xmlLocation:xmlContentLocation, templatePartyId:issuerPartyId, invoiceMessage:invoiceMessage, draft:draft, formatoPdf:formatoPdf, cedible:true]).call().pdfBytes
-        pdfCedibleContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"
+        pdfCedibleContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"
         ec.service.sync().name("create#mchile.dte.FiscalTaxDocumentContent").parameters(createMapBase+[fiscalTaxDocumentContentTypeEnumId:'Ftdct-PdfCedible', contentLocation:pdfCedibleContentLocation]).call()
         ec.resource.getLocationReference(pdfCedibleContentLocation).putBytes(pdfCedibleBytes)
     }
