@@ -589,7 +589,16 @@ along with this software (see the LICENSE.md file). If not, see
                                                                                            rutEmisor:rutEmisorCaratula, rutReceptor:rutReceptorCaratula, fechaEnvio:fechaEnvio, fechaRegistro:ec.user.nowTimestamp,
                                                                                            internalId:internalId, processingParameters:processingParameters]).call().envioId
                 envEv = ec.entity.find("moqui.basic.Enumeration").condition("enumId", envioTypeEnumId).one()
-                documentLocation ="dbresource://moit/erp/dte/${envEv.enumCode}/${rutEmisorCaratula}/${rutEmisorCaratula}-${envioId}.xml"
+                // Get document storage base URL (includes tenant prefix when override is active)
+                receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptorCaratula, createUnknown:false, failOnDuplicate:false]).call()
+                receiverPartyId = receiverRutResult?.partyId
+                if (receiverPartyId) {
+                    storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", receiverPartyId).call()
+                    storageBaseUrl = storageUrlOut.baseUrl
+                } else {
+                    storageBaseUrl = "dbresource://moit/erp/dte/unknown"
+                }
+                documentLocation = "${storageBaseUrl}/${envEv.enumCode}/${rutEmisorCaratula}/${rutEmisorCaratula}-${envioId}.xml"
                 ec.resource.getLocationReference(documentLocation).putBytes(contentBytes)
                 ec.service.sync().name("update#mchile.dte.DteEnvio").parameters([envioId:envioId, documentLocation:documentLocation, fileName:fileName]).call()
             ]]></script>

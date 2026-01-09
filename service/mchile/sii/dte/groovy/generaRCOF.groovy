@@ -13,6 +13,9 @@ if (fechaInicio > fechaFin) {
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", organizationPartyId).call())
 
+// Get document storage base URL (includes tenant prefix when override is active)
+storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", organizationPartyId).call()
+storageBaseUrl = storageUrlOut.baseUrl
 
 // Buscar lista de DTE 39 que se hayan emitido/anulado
 mapBoleta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-39', organizationPartyId:organizationPartyId]).call()
@@ -74,7 +77,7 @@ xmlWriter.close()
 Document doc2 = MoquiDTEUtils.parseDocument(rcofString.getBytes())
 byte[] rcofXml = MoquiDTEUtils.sign(doc2, uri, pkey, certificate, uri, "DocumentoConsumoFolios")
 
-xmlContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/RCOF/RCOF-${idDocumento}.xml"
+xmlContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/RCOF/RCOF-${idDocumento}.xml"
 createMap = [envioTypeEnumId:'Ftdt-Rcof', issuerPartyId:organizationPartyId, rutEmisor:rutOrganizacion, receiverPartyId:receiverPartyId, statusId:"Ftde-Created", registerDate:ts, documentLocation:xmlContentLocation]
 ec.context.putAll(ec.service.sync().name("create#mchile.dte.DteEnvio").parameters(createMap).call())
 ec.context.putAll(ec.service.sync().name("create#mchile.dte.RCof").parameters([envioId:envioId, fechaInicio:fechaInicio, fechaFin:fechaFin]).call())

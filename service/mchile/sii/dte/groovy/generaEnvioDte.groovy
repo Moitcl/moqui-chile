@@ -10,6 +10,11 @@ ExecutionContext ec = context.ec
 // Recuperacion de parametros de la organizacion
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameters([partyId:organizationPartyId]).call())
 
+// Get date-based storage path for EnvioDTE (uses year/month/day hierarchy)
+envioPathOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DateBasedStoragePath")
+    .parameters([partyId:organizationPartyId, documentDate:ec.user.nowTimestamp, documentType:'envio']).call()
+envioStoragePath = envioPathOut.storagePath
+
 ResourceReference[] DTEList = new ResourceReference[documentIdList.size()]
 
 docNumberByType = [:]
@@ -86,7 +91,7 @@ xmlBuilder.EnvioDTE(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http://www.
 xml = xmlWriter.toString()
 
 if (saveSinFirma) {
-    ResourceReference xmlContentReference = ec.resource.getLocationReference("dbresource://moit/erp/dte/EnvioDte-sinfirma/${rutOrganizacion}/${idEnvio}-sinfirma.xml")
+    ResourceReference xmlContentReference = ec.resource.getLocationReference("${envioStoragePath}/${idEnvio}-sinfirma.xml")
     //envioBoletaDocument.save(xmlContentReference.outputStream, opts)
 }
 Document doc = MoquiDTEUtils.parseDocument(xmlWriter.toString().getBytes())
@@ -110,13 +115,13 @@ if (skipEnvioCreation) {
 
 ts = ec.user.nowTimestamp
 if (MoquiDTEUtils.verifySignature(doc, "/sii:EnvioDTE/sii:SetDTE", "./sii:Caratula/sii:TmstFirmaEnv/text()")) {
-    xmlContentLocation = "dbresource://moit/erp/dte/EnvioDte/${rutOrganizacion}/${idEnvio}.xml"
+    xmlContentLocation = "${envioStoragePath}/${idEnvio}.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(salida)
     fileName = envioRr.fileName
     ec.logger.warn("Envio generado OK")
 } else {
-    xmlContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/${idEnvio}-mala.xml"
+    xmlContentLocation = "${envioStoragePath}/${idEnvio}-mala.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(salida)
     fileName = envioRr.fileName

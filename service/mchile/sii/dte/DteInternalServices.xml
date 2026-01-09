@@ -498,4 +498,133 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="DocumentStorageBaseUrl">
+        <description>
+            Resolves the document storage base URL for a given party.
+            Base implementation: returns URL from MOIT_DTE_BUCKET_LOCATION environment variable.
+
+            This service can be overridden in downstream components (e.g., moit-dte) to add:
+            - PartySettings hierarchy lookup
+            - Tenant partyId resolution for multi-tenant path construction
+
+            The baseUrl returned includes the tenantPartyId prefix when overridden.
+
+            When both partyId and alternatePartyId are provided, the override service
+            determines which party is a tenant and uses that for storage path resolution.
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true">
+                <description>Primary party ID (typically issuer)</description>
+            </parameter>
+            <parameter name="alternatePartyId">
+                <description>Alternate party ID (typically receiver). Override service uses this
+                    to determine internal organization when partyId is not a tenant.</description>
+            </parameter>
+            <parameter name="documentType" default-value="dte">
+                <description>Type: dte, crc, envio, libro, caf</description>
+            </parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="baseUrl">
+                <description>Base URL for document storage. In multi-tenant override, includes /{tenantPartyId} prefix.</description>
+            </parameter>
+        </out-parameters>
+        <actions>
+            <!-- Simple implementation: get from environment variable or use default -->
+            <!-- alternatePartyId is ignored in base implementation, used by override -->
+            <set field="envValue" from="System.getenv('MOIT_DTE_BUCKET_LOCATION')"/>
+            <set field="baseUrl" from="envValue ?: 'dbresource://moit/erp/dte'"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="DteStoragePath">
+        <description>
+            Returns the full storage path for a DTE document, including the document type prefix.
+
+            Base implementation: returns {baseUrl}/dte/{issuerPartyIdValue}
+            Override in moit-utils builds hierarchical path based on internal org:
+            - Outgoing (issuer is internal): {baseUrl}/issuer-{issuerRUT}/{receiverRUT-hierarchy}/dte/{docNum-hierarchy}
+            - Incoming (receiver is internal): {baseUrl}/received/{issuerRUT-hierarchy}/dte/{docNum-hierarchy}
+
+            Callers add the filename: ${storagePath}/DTE-33-12345.xml
+        </description>
+        <in-parameters>
+            <parameter name="issuerPartyId" required="true">
+                <description>Issuer party ID for internal org detection</description>
+            </parameter>
+            <parameter name="receiverPartyId">
+                <description>Receiver party ID for internal org detection</description>
+            </parameter>
+            <parameter name="issuerPartyIdValue" required="true">
+                <description>Issuer RUT value (e.g., "76896389-4") for path construction</description>
+            </parameter>
+            <parameter name="receiverPartyIdValue">
+                <description>Receiver RUT value for hierarchy construction (optional)</description>
+            </parameter>
+            <parameter name="fiscalTaxDocumentNumber" type="Long">
+                <description>Document number for hierarchy construction (optional)</description>
+            </parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="storagePath">
+                <description>Full storage path including document type prefix</description>
+            </parameter>
+        </out-parameters>
+        <actions>
+            <!-- Get base URL -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl"
+                in-map="[partyId:issuerPartyId, alternatePartyId:receiverPartyId]" out-map="baseUrlOut"/>
+            <!-- Base implementation: simple path with RUT as subdirectory -->
+            <set field="storagePath" value="${baseUrlOut.baseUrl}/dte/${issuerPartyIdValue}"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="DateBasedStoragePath">
+        <description>
+            Returns storage path using date-based hierarchy for documents like EnvioDTE.
+
+            Path structure: {baseUrl}/{documentType}/{year}/{month}/{day}
+
+            Example: {baseUrl}/envio/2024/01/15
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true">
+                <description>Party ID for tenant determination</description>
+            </parameter>
+            <parameter name="alternatePartyId">
+                <description>Alternate party ID for tenant determination</description>
+            </parameter>
+            <parameter name="documentDate" type="Timestamp" required="true">
+                <description>Date used to build the hierarchy path</description>
+            </parameter>
+            <parameter name="documentType" required="true">
+                <description>Document type prefix (e.g., "envio", "libro")</description>
+            </parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="storagePath">
+                <description>Full storage path: {baseUrl}/{documentType}/{year}/{month}/{day}</description>
+            </parameter>
+            <parameter name="datePath">
+                <description>Just the date portion: {year}/{month}/{day}</description>
+            </parameter>
+        </out-parameters>
+        <actions>
+            <!-- Get base URL with tenant -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl"
+                in-map="[partyId:partyId, alternatePartyId:alternatePartyId]" out-map="baseUrlOut"/>
+
+            <!-- Build date-based hierarchy -->
+            <script><![CDATA[
+                Calendar cal = Calendar.getInstance()
+                cal.setTime(documentDate)
+                datePath = String.format("%d/%02d/%02d",
+                    cal.get(Calendar.YEAR),
+                    cal.get(Calendar.MONTH) + 1,
+                    cal.get(Calendar.DAY_OF_MONTH))
+                storagePath = "${baseUrlOut.baseUrl}/${documentType}/${datePath}"
+            ]]></script>
+        </actions>
+    </service>
+
 </services>

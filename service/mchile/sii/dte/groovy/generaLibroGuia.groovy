@@ -17,6 +17,11 @@ if (ec.message.hasError())
     return
 
 Map dteConfig = ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", organizationPartyId).call()
+
+// Get document storage base URL (includes tenant prefix when override is active)
+storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", organizationPartyId).call()
+storageBaseUrl = storageUrlOut.baseUrl
+
 String periodoTributario = ec.l10n.format(periodo, 'yyyy-MM')
 Calendar cal = Calendar.instance
 cal.setTimeInMillis(periodo.time)
@@ -187,13 +192,13 @@ try {
 
 ts = ec.user.nowTimestamp
 if (MoquiDTEUtils.verifySignature(doc, "/sii:LibroGuia/sii:EnvioLibro", "./sii:TmstFirma/text()")) {
-    xmlContentLocation = "dbresource://moit/erp/dte/Libros/GuiaDespacho/${rutOrganizacion}/${idLibro}.xml"
+    xmlContentLocation = "${storageBaseUrl}/libro/GuiaDespacho/${dteConfig.rutOrganizacion}/${idLibro}.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(libroXml)
     fileName = envioRr.fileName
     ec.logger.warn("Libro generado OK")
 } else {
-    xmlContentLocation = "dbresource://moit/erp/dte/Libros/GuiaDespacho/${rutOrganizacion}/${idLibro}-mala.xml"
+    xmlContentLocation = "${storageBaseUrl}/libro/GuiaDespacho/${dteConfig.rutOrganizacion}/${idLibro}-mala.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(libroXml)
     fileName = envioRr.fileName

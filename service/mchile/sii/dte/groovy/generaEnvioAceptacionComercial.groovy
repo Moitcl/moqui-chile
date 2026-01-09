@@ -46,6 +46,10 @@ ec.service.sync().name("update#mantle.account.invoice.Invoice").parameters([invo
 // Recuperacion de parametros de la organizacion
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", dte.receiverPartyId).call())
 
+// Get document storage base URL (includes tenant prefix when override is active)
+storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", dte.receiverPartyId).call()
+storageBaseUrl = storageUrlOut.baseUrl
+
 if (ec.message.hasError())
     return
 
@@ -112,13 +116,13 @@ doc = MoquiDTEUtils.parseDocument(xmlEnvioRecibo.getBytes())
 byte[] envioReciboFirmado = MoquiDTEUtils.sign(doc, "#" + idEnvioRecibo, pkey, certificate, "#" + idEnvioRecibo,"SetRecibos")
 
 if (MoquiDTEUtils.verifySignature(doc, "/sii:EnvioRecibos/sii:SetRecibos", "./sii:Caratula/sii:TmstFirmaEnv/text()")) {
-    xmlContentLocation = "dbresource://moit/erp/dte/EnvioRecibo/${dte.receiverPartyIdValue}/${idEnvioRecibo}.xml"
+    xmlContentLocation = "${storageBaseUrl}/recibo/${dte.receiverPartyIdValue}/${idEnvioRecibo}.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(envioReciboFirmado)
     fileName = envioRr.fileName
     ec.logger.warn("Envio generado OK")
 } else {
-    xmlContentLocation = "dbresource://moit/erp/dte/${dte.receiverPartyIdValue}/${idEnvioRecibo}-mala.xml"
+    xmlContentLocation = "${storageBaseUrl}/recibo/${dte.receiverPartyIdValue}/${idEnvioRecibo}-mala.xml"
     envioRr = ec.resource.getLocationReference(xmlContentLocation)
     envioRr.putBytes(envioReciboFirmado)
     fileName = envioRr.fileName

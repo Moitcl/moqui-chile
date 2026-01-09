@@ -30,6 +30,10 @@ if (invoiceId != null && fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeLi
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", issuerPartyId).call())
 
+// Get document storage base URL (includes tenant prefix when override is active)
+storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", issuerPartyId).call()
+storageBaseUrl = storageUrlOut.baseUrl
+
 if (razonSocialOrganizacion == null || razonSocialOrganizacion.size() < 3) {
     ec.message.addError("Razón Social de emisor no puede tener menos de 3 caracteres")
 }
@@ -456,9 +460,9 @@ if (!draft) {
     dteEv.date = ts
     dteEv.update()
 
-    xmlContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.xml"
-    pdfContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.pdf"
-    pdfCedibleContentLocation = "dbresource://moit/erp/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"
+    xmlContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.xml"
+    pdfContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}.pdf"
+    pdfCedibleContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"
 
     // Creacion de registros en FiscalTaxDocumentContent
     createMapBase = [fiscalTaxDocumentId: dteEv.fiscalTaxDocumentId, contentDte: ts]
