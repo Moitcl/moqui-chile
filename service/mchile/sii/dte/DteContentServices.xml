@@ -202,10 +202,67 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
             <set field="transformParameters.unnamedCustomer" from="unnamedCustomer ? 'Y' : 'N'"/>
             <set field="transformParameters.cedible" from="cedible"/>
-            <script>
+            <script><![CDATA[
                 import javax.xml.transform.stream.StreamSource
-                ByteArrayOutputStream pdf = new ByteArrayOutputStream()
+                import javax.xml.parsers.DocumentBuilderFactory
+                import javax.xml.transform.TransformerFactory
+                import javax.xml.transform.OutputKeys
+                import javax.xml.transform.dom.DOMSource
+                import javax.xml.transform.stream.StreamResult
+                import uk.org.okapibarcode.backend.Pdf417
+                import uk.org.okapibarcode.output.SvgRenderer
+                import uk.org.okapibarcode.graphics.Color as OkapiColor
 
+                // Pre-generate PDF417 barcode SVG from TED element
+                def xmlInputStream = ec.resource.getLocationReference(xmlLocation).openStream()
+                def docBuilder = DocumentBuilderFactory.newInstance().with {
+                    namespaceAware = true
+                    newDocumentBuilder()
+                }
+                def doc = docBuilder.parse(xmlInputStream)
+                xmlInputStream.close()
+
+                // Find TED element (with or without namespace)
+                def tedNodes = doc.getElementsByTagNameNS("http://www.sii.cl/SiiDte", "TED")
+                if (tedNodes.length == 0) {
+                    tedNodes = doc.getElementsByTagName("TED")
+                }
+
+                if (tedNodes.length > 0) {
+                    def tedNode = tedNodes.item(0)
+
+                    // Convert TED node to cleaned string (same logic as TedBarcodeExtension.getCleaned)
+                    def transformer = TransformerFactory.newInstance().newTransformer()
+                    transformer.setOutputProperty(OutputKeys.INDENT, "no")
+                    transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
+                    transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+                    transformer.setOutputProperty(OutputKeys.METHOD, "xml")
+                    def baos = new ByteArrayOutputStream()
+                    transformer.transform(new DOMSource(tedNode), new StreamResult(baos))
+                    baos.close()
+                    def tedString = new String(baos.toByteArray(), "ISO-8859-1")
+                            .replaceAll(' xmlns="http://www.sii.cl/SiiDte"', "")
+                            .replaceAll("\n", "")
+                            .replaceAll("\r", "")
+                            .replaceAll(">\\s+<", "><")
+
+                    // Generate PDF417 barcode SVG using okapibarcode
+                    def barcode = new Pdf417()
+                    barcode.setPreferredEccLevel(5)
+                    barcode.setContent(tedString)
+
+                    def svgBaos = new ByteArrayOutputStream()
+                    def svgRenderer = new SvgRenderer(svgBaos, 0.6d, OkapiColor.WHITE, OkapiColor.BLACK, true)
+                    svgRenderer.render(barcode)
+                    svgBaos.close()
+
+                    // Base64 encode SVG and create data URI for fo:external-graphic
+                    def svgBase64 = Base64.getEncoder().encodeToString(svgBaos.toByteArray())
+                    transformParameters.tedSvgDataUri = "data:image/svg+xml;base64," + svgBase64
+                }
+
+                // Generate PDF
+                ByteArrayOutputStream pdf = new ByteArrayOutputStream()
                 try {
                     pages = ec.resource.xslFoTransform(new StreamSource(ec.resource.getLocationReference(xmlLocation).openStream()),
                                                        new StreamSource(new ByteArrayInputStream(template.getBytes("UTF-8"))),
@@ -215,7 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (pages == null || pages == 0) ec.message.addError("Error generando PDF: páginas generadas: ${pages}")
                 pdfBytes = pdf.toByteArray()
-            </script>
+            ]]></script>
         </actions>
     </service>
 

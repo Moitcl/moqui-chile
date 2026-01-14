@@ -2,8 +2,8 @@ package cl.moit.net;
 
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.dynamic.HttpClientTransportDynamic;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.transport.HttpClientTransportDynamic;
 import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.moqui.BaseException;
@@ -13,13 +13,17 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.ref.Cleaner;
 import java.security.*;
 import java.security.cert.CertificateException;
 import java.util.Base64;
 
 public class ClientAuthRequestFactory implements RestClient.RequestFactory {
-    private HttpClient httpClient;
+    private static final Cleaner cleaner = Cleaner.create();
     private static final Logger logger = LoggerFactory.getLogger(ClientAuthRequestFactory.class);
+
+    private final HttpClient httpClient;
+    private final Cleaner.Cleanable cleanable;
 
     public ClientAuthRequestFactory(String certData, String password, String proxyHost, int proxyPort) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
         ClientConnector clientConnector = new ClientConnector();
@@ -41,7 +45,11 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
         // use a default idle timeout of 15 seconds, should be lower than server idle timeouts which will vary by server but 30 seconds seems to be common
         httpClient.setIdleTimeout(15000);
         try { httpClient.start(); } catch (Exception e) { throw new BaseException("Error starting HTTP client", e); }
+
+        // Register cleanup action (must use static inner class to avoid preventing GC)
+        cleanable = cleaner.register(this, new CleanupAction(httpClient));
     }
+
     public ClientAuthRequestFactory(String certData, String password) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
         this(certData, password, null, 0);
     }
@@ -53,16 +61,28 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
     HttpClient getHttpClient() { return httpClient; }
 
     @Override public void destroy() {
-        if (httpClient != null && httpClient.isRunning()) {
-            try { httpClient.stop(); }
-            catch (Exception e) { logger.error("Error stopping SimpleRequestFactory HttpClient", e); }
+        cleanable.clean(); // Cancel automatic cleanup since we're doing it explicitly
+        stopHttpClient(httpClient);
+    }
+
+    private static void stopHttpClient(HttpClient client) {
+        if (client != null && client.isRunning()) {
+            try { client.stop(); }
+            catch (Exception e) { logger.error("Error stopping ClientAuthRequestFactory HttpClient", e); }
         }
     }
-    @Override protected void finalize() throws Throwable {
-        if (httpClient != null && httpClient.isRunning()) {
-            logger.warn("SimpleRequestFactory finalize and httpClient still running, stopping");
-            try { httpClient.stop(); } catch (Exception e) { logger.error("Error stopping SimpleRequestFactory HttpClient", e); }
+
+    // Static class required - must not reference the enclosing instance
+    private static class CleanupAction implements Runnable {
+        private final HttpClient httpClient;
+
+        CleanupAction(HttpClient httpClient) { this.httpClient = httpClient; }
+
+        @Override public void run() {
+            if (httpClient != null && httpClient.isRunning()) {
+                logger.warn("ClientAuthRequestFactory cleanup: httpClient still running, stopping");
+                stopHttpClient(httpClient);
+            }
         }
-        super.finalize();
     }
 }

@@ -2,7 +2,6 @@
 
 <xsl:stylesheet version="1.1" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
                 xmlns:fo="http://www.w3.org/1999/XSL/Format"
-                xmlns:tedbarcode="cl.moit.dte.TedBarcodeExtension" extension-element-prefixes="tedbarcode"
                 xmlns:fox="http://xmlgraphics.apache.org/fop/extensions"
                 xmlns:str="http://exslt.org/strings"
                 xmlns:siidte="http://www.sii.cl/SiiDte">
@@ -30,6 +29,7 @@
     <xsl:param name="rutEnviador" select="''"/>
     <xsl:param name="draft" select="'N'"/>
     <xsl:param name="unnamedCustomer" select="'N'"/>
+    <xsl:param name="tedSvgDataUri" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -46,7 +46,7 @@
                         <!--
                         <xsl:if test="$draft = 'Y'">
                         -->
-                            <xsl:attrbute name="background-image"><xsl:value-of select="'component://MoquiChile/resource/dte/templates/borrador.svg'"/></xsl:attrbute>
+                            <xsl:attribute name="background-image"><xsl:value-of select="'component://MoquiChile/resource/dte/templates/borrador.svg'"/></xsl:attribute>
                         <!--
                         </xsl:if>
                         -->
@@ -877,9 +877,8 @@
 
     <!-- Timbre electrónico -->
     <xsl:template match="siidte:TED | TED">
-        <xsl:variable name="myted" select="."/>
         <fo:block-container margin-top="4pt" margin-left="1pt">
-            <fo:block><fo:instream-foreign-object content-width="5.6cm"><xsl:copy-of select="tedbarcode:generate($myted)"/></fo:instream-foreign-object></fo:block>
+            <fo:block><fo:external-graphic content-width="5.6cm"><xsl:attribute name="src"><xsl:value-of select="$tedSvgDataUri"/></xsl:attribute></fo:external-graphic></fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Timbre Electrónico SII</fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Resolución Ex. SII N° <xsl:value-of select="$numeroResolucionSii"/> de <xsl:value-of select="$fechaResolucionSii"/> - Verifique Documento: www.sii.cl</fo:block>
         </fo:block-container>

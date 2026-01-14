@@ -17,7 +17,6 @@ import org.w3c.dom.NodeList
 import org.w3c.dom.ls.LSInput
 import org.w3c.dom.ls.LSResourceResolver
 import org.xml.sax.SAXException
-import sun.security.x509.X509CertImpl
 
 import javax.xml.XMLConstants
 import javax.xml.crypto.*
@@ -528,12 +527,14 @@ class MoquiDTEUtils {
                 throw (new SAXException("No se encuentra firma para verificacion"));
             }
             DOMValidateContext valContext = new DOMValidateContext(new X509KeySelector(), signatureElem)
+            // Disable secure validation to allow RSA-SHA1 (required by Chilean SII DTE)
+            valContext.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.FALSE)
 
             // Unmarshal the XMLSignature.
             XMLSignatureFactory fac = XMLSignatureFactory.getInstance("DOM");
             XMLSignature signature = fac.unmarshalXMLSignature(valContext);
 
-            X509CertImpl certificate = null;
+            X509Certificate certificate = null;
             signature.keyInfo.content.each {
                 if (it instanceof X509Data) {
                     X509Data xd = (X509Data) it;
@@ -543,8 +544,8 @@ class MoquiDTEUtils {
                         if (entries[i] instanceof X509CRL) {
                             crl = (X509CRL) entries[i];
                         }
-                        if (entries[i] instanceof X509CertImpl) {
-                            certificate = (X509CertImpl) entries[i];
+                        if (entries[i] instanceof X509Certificate) {
+                            certificate = (X509Certificate) entries[i];
                             try {
                                 certificate.checkValidity(signatureDate ?: new Date());
                             } catch (CertificateExpiredException expiredEx) {

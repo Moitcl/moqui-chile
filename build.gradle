@@ -25,7 +25,7 @@ apply plugin: 'com.github.ben-manes.versions'
 buildscript {
     repositories {
         mavenCentral()
-        maven { url "https://plugins.gradle.org/m2/" }
+        maven { url = "https://plugins.gradle.org/m2/" }
     }
     dependencies { classpath 'com.github.ben-manes:gradle-versions-plugin:0.47.0' }
 }
@@ -54,39 +54,25 @@ dependencies {
     api project(':framework')
     testImplementation project(':framework').configurations.testImplementation.allDependencies
 
-    // also required in moqui-fop
-    implementation ('org.apache.pdfbox:pdfbox:3.0.0') // Apache 2.0
-    implementation ('org.apache.xmlgraphics:fop-core:2.9') {
-        exclude group: 'xalan'
-        exclude group: 'xml-apis' // can't exclude batik-ext but has some same classes as xml-apis so exclude that
+    // FOP/PDFBox - compileOnly since moqui-fop provides them at runtime
+    // Using same versions as moqui-fop to ensure compatibility
+    compileOnly ('org.apache.pdfbox:pdfbox:3.0.6')
+    compileOnly ('org.apache.xmlgraphics:fop-core:2.11') {
+        exclude group: 'xml-apis'
         exclude group: 'org.apache.ant'
-        exclude group: 'javax.servlet'
-        exclude group: 'javax.media'
-        exclude group: 'com.sun.media'
     }
 
-    // Apache Avalon Framework - required by FOP for tests
-    implementation group: 'org.apache.avalon.framework', name: 'avalon-framework-api', version: '4.3.1'
-    implementation group: 'org.apache.avalon.framework', name: 'avalon-framework-impl', version: '4.3.1'
+    // Okapibarcode - MoquiChile specific (PDF417 for DTE)
+    api 'uk.org.okapibarcode:okapibarcode:0.4.6'
 
-    // Transbank
-    //compile 'com.github.transbankdevelopers:transbank-sdk-java:1.5.1'
-
-    // DTE (Código PDF-417), also required in moqui-fop
-    api module('net.sf.barcode4j:barcode4j:2.1')
-    api module('net.sf.barcode4j:barcode4j-fop-ext:2.1')
-    api 'uk.org.okapibarcode:okapibarcode:0.3.0'
-
-    // XML SOAP (RemoteXmlsoapServiceRunner)
-    //api 'javax.xml.soap:javax.xml.soap-api:1.4.0'
-    api ('jakarta.xml.soap:jakarta.xml.soap-api:1.4.2') {
+    // XML SOAP (RemoteXmlsoapServiceRunner) - Jakarta EE 10 compatible versions
+    api ('jakarta.xml.soap:jakarta.xml.soap-api:3.0.2') {
         exclude group: 'jakarta.activation'
     }
-    implementation ('com.sun.xml.messaging.saaj:saaj-impl:1.5.3') {
-        exclude group: 'com.sun.activation'
+    implementation ('com.sun.xml.messaging.saaj:saaj-impl:3.0.4') {
+        exclude group: 'jakarta.activation'
+        exclude group: 'org.jvnet.staxex' // stax-ex not needed, causes conflicts
     }
-
-    api 'xalan:xalan:2.7.0'
 
     // BouncyCastle dependencies for certificate generation and ASN.1 handling in tests
     testImplementation 'org.bouncycastle:bcprov-jdk18on:1.76'
@@ -101,8 +87,16 @@ dependencies {
 task cleanLib(type: Delete) { delete fileTree(dir: projectDir.absolutePath+'/lib', include: '*') }
 clean.dependsOn cleanLib
 
+// Capture project references at configuration time to avoid Task.project deprecation
+def frameworkProject = project(':framework')
+def moquiFopProject = project(':runtime:component:moqui-fop')
+
 task copyDependencies { doLast {
-    copy { from (configurations.runtimeClasspath - project(':framework').configurations.runtimeClasspath - project(':framework').jar.archivePath)
+    copy { from (configurations.runtimeClasspath
+            - frameworkProject.configurations.runtimeClasspath
+            - frameworkProject.jar.archiveFile.get().asFile
+            - moquiFopProject.configurations.runtimeClasspath
+            - moquiFopProject.jar.archiveFile.get().asFile)
         into file(projectDir.absolutePath + '/lib') }
 } }
 copyDependencies.dependsOn cleanLib
@@ -111,8 +105,8 @@ jar.dependsOn copyDependencies
 check.dependsOn.clear()
 
 jar {
-    destinationDir = file(projectDir.absolutePath + '/lib')
-    baseName = jarBaseName
+    destinationDirectory = file(projectDir.absolutePath + '/lib')
+    archiveBaseName = jarBaseName
 }
 
 // Create a test JAR containing test utilities for use by other components
@@ -135,7 +129,7 @@ test {
     testLogging { events "passed", "skipped", "failed" }
     testLogging.showStandardStreams = true
     testLogging.showExceptions = true
-    maxParallelForks 1  // Single-threaded execution following mantle-usl pattern
+    maxParallelForks = 1  // Single-threaded execution following mantle-usl pattern
     
     dependsOn cleanTest
     include '**/MoquiChileSuite.class'

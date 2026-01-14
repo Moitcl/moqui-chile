@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format"
-                xmlns:tedbarcode="cl.moit.dte.TedBarcodeExtension"
                 xmlns:fox="http://xmlgraphics.apache.org/fop/extensions" xmlns:str="http://exslt.org/strings"
                 xmlns:siidte="http://www.sii.cl/SiiDte"
                 xmlns:exsl="http://exslt.org/common"
                 version="1.1"
-                extension-element-prefixes="tedbarcode exsl">
+                extension-element-prefixes="exsl">
 
     <xsl:param name="fonoContacto"/>
     <xsl:param name="mailContacto"/>
@@ -34,6 +33,7 @@
     <xsl:param name="marginLeftMm" select="5"/>
     <xsl:param name="marginRightMm" select="5"/>
     <xsl:param name="paperWidthMm" select="80"/>
+    <xsl:param name="tedSvgDataUri" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -947,12 +947,11 @@
     <!-- Timbre electrónico -->
     <xsl:template match="siidte:TED | TED">
         <xsl:param name="width"/>
-        <xsl:variable name="myted" select="."/>
         <fo:block-container margin-top="4pt" margin-left="1pt" text-align="center">
-            <fo:block><fo:instream-foreign-object>
+            <fo:block><fo:external-graphic>
                 <xsl:attribute name="content-width"><xsl:value-of select="$width"/>mm</xsl:attribute>
-                <xsl:copy-of select="tedbarcode:generate($myted)"/>
-            </fo:instream-foreign-object></fo:block>
+                <xsl:attribute name="src"><xsl:value-of select="$tedSvgDataUri"/></xsl:attribute>
+            </fo:external-graphic></fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Timbre Electrónico SII</fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Resolución Ex. SII N° <xsl:value-of select="$numeroResolucionSii"/> de <xsl:value-of select="$fechaResolucionSii"/> - Verifique Documento: www.sii.cl</fo:block>
         </fo:block-container>

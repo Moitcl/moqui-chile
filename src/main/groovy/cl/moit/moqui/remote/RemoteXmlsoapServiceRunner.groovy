@@ -20,7 +20,7 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 import javax.xml.namespace.QName
-import javax.xml.soap.*
+import jakarta.xml.soap.*
 
 public class RemoteXmlsoapServiceRunner implements ServiceRunner {
     protected ServiceFacadeImpl sfi = null
@@ -59,7 +59,7 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
 
         SOAPConnection connection = SOAPConnectionFactory.newInstance().createConnection()
 
-        SOAPMessage message = javax.xml.soap.MessageFactory.newInstance().createMessage();
+        SOAPMessage message = jakarta.xml.soap.MessageFactory.newInstance().createMessage();
         SOAPPart soapPart = message.getSOAPPart();
         SOAPEnvelope envelope = soapPart.getEnvelope();
         SOAPHeader header = envelope.getHeader();
@@ -239,7 +239,7 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
         if (children.length == 1)
             node = children.item(0) // should always be the case, one single child
         Object childRes = toMapInternal(node)
-        if (childRes instanceof Map<String,Object>)
+        if (childRes instanceof Map)
             return (Map<String, Object>)childRes
         return [(node.getLocalName()):childRes]
     }
@@ -277,6 +277,6 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
     }
 
     static {
-        System.setProperty("javax.xml.soap.SAAJMetaFactory", "com.sun.xml.messaging.saaj.soap.SAAJMetaFactoryImpl")
+        System.setProperty("jakarta.xml.soap.SAAJMetaFactory", "com.sun.xml.messaging.saaj.soap.SAAJMetaFactoryImpl")
     }
 }
