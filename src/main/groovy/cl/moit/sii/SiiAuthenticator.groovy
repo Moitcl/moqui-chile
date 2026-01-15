@@ -1,7 +1,10 @@
 package cl.moit.sii
 
+import org.eclipse.jetty.client.FormRequestContent
+import org.eclipse.jetty.http.HttpCookieStore
 import org.eclipse.jetty.http.HttpField
 import org.eclipse.jetty.http.HttpHeader
+import org.eclipse.jetty.util.Fields
 import org.moqui.BaseArtifactException
 import org.moqui.BaseException
 import org.moqui.util.RestClient
@@ -97,7 +100,7 @@ class SiiAuthenticator {
             logger.warn("Cannot add SII cookies: requestFactory is null")
             return
         }
-        org.eclipse.jetty.http.HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
+        HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
         List<String> cookieParts = []
         List<String> cookieNames = []
         int totalCookies = 0
@@ -152,7 +155,7 @@ class SiiAuthenticator {
                 requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
             }
             //requestFactory = new RestClient.SimpleRequestFactory(false, false)
-            org.eclipse.jetty.http.HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
+            HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
             restClient.withRequestFactory(requestFactory)
             restClient.uri("https://herculesr.sii.cl/cgi_AUT2000/CAutInicio.cgi?https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi?DESDE_DONDE_URL=OPCION%3D1%26TIPO%3D4").method("POST").acceptContentType("*/*")
             restClient.text("referencia=https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi?DESDE_DONDE_URL=OPCION%3D1%26TIPO%3D4")
@@ -202,11 +205,11 @@ class SiiAuthenticator {
                 dv = username.substring(pos+1)
             }
             Map parameterMap = [rut:rut,dv:dv,referencia:'https://misiir.sii.cl/cgi_misii/siihome.cgi','411':'',rutcntr:username, clave:password]
-            org.eclipse.jetty.util.Fields fields = new org.eclipse.jetty.util.Fields()
+            Fields fields = new Fields()
             parameterMap.each { key, value ->
                 fields.add(key, value)
             }
-            String parameterString = org.eclipse.jetty.client.util.FormRequestContent.convert(fields)
+            String parameterString = FormRequestContent.convert(fields)
             restClient.text(parameterString)
             try {
                 response = restClient.call()
@@ -225,6 +228,8 @@ class SiiAuthenticator {
             if (rutRepresentado) {
                 // Cambiar a Representar
                 if (debug) logger.warn("Cambiando a representar")
+                // Add SII cookies before request (Jetty 12 stricter domain matching fix)
+                addSiiCookiesToRestClient(restClient)
                 restClient.uri('https://herculesr.sii.cl/cgi_AUT2000/admRPDOBuild.cgi')
                 try {
                     response = restClient.call()
@@ -248,7 +253,7 @@ class SiiAuthenticator {
                 }
                 if (representeeMap == null) {
                     failureEnumId = "SiiartAgencyFailure"
-                    throw new BaseException("No se pudo encontrar RUT representado")
+                    throw new BaseException("No se pudo encontrar RUT representado: ${rutRepresentado}, matches found: ${results.size()}")
                 }
                 boolean hasAllFields = true
                 ['RUT_RPDO', 'APPLS', 'NOMBRE', 'APPLSDES'].each {
@@ -269,11 +274,11 @@ class SiiAuthenticator {
                 }
                 restClient.contentType("application/x-www-form-urlencoded")
                 restClient.addBodyParameters(representeeMap)
-                org.eclipse.jetty.util.Fields fields = new org.eclipse.jetty.util.Fields()
+                Fields representeeFields = new Fields()
                 representeeMap.each { key, value ->
-                    fields.add(key, value)
+                    representeeFields.add(key, value)
                 }
-                String bodyText = org.eclipse.jetty.client.util.FormRequestContent.convert(fields)
+                String bodyText = FormRequestContent.convert(representeeFields)
                 restClient.text(bodyText)
                 try {
                     response = restClient.call()
