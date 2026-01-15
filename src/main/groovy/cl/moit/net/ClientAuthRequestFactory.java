@@ -45,6 +45,10 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
         // use a default idle timeout of 15 seconds, should be lower than server idle timeouts which will vary by server but 30 seconds seems to be common
         httpClient.setIdleTimeout(15000);
         try { httpClient.start(); } catch (Exception e) { throw new BaseException("Error starting HTTP client", e); }
+        // Clear all protocol handlers AFTER start() to avoid Jetty 12 strict protocol compliance errors
+        // when servers return 401 without WWW-Authenticate header (e.g., SII Chile)
+        // Must be done after start() as handlers may be registered during initialization
+        httpClient.getProtocolHandlers().clear();
 
         // Register cleanup action (must use static inner class to avoid preventing GC)
         cleanable = cleaner.register(this, new CleanupAction(httpClient));

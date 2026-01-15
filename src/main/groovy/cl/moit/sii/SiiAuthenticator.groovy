@@ -30,6 +30,7 @@ class SiiAuthenticator {
     protected boolean irrecoverableFailure = false
     protected String failureEnumId = null
     protected boolean sessionClosed = false
+    protected boolean siiCookiesAdded = false
 
     protected boolean debug = false
 
@@ -72,7 +73,33 @@ class SiiAuthenticator {
     public RestClient getRestClient() {
         if (restClient == null)
             restClient = createRestClient()
+        // Jetty 12 match() has stricter domain matching, so we manually add cookies for .sii.cl domains
+        addSiiCookiesToRestClient(restClient)
         return restClient
+    }
+
+    /**
+     * Adds SII cookies to the RestClient header manually.
+     * Jetty 12's HttpCookieStore.match() has stricter domain matching that doesn't match
+     * cookies set for domain ".sii.cl" to subdomains like "www1.sii.cl" or "www4.sii.cl".
+     * This method manually filters cookies and adds them as a Cookie header.
+     * Only adds cookies once to prevent duplicate Cookie headers.
+     */
+    public void addSiiCookiesToRestClient(RestClient client) {
+        if (siiCookiesAdded || requestFactory == null) return
+        org.eclipse.jetty.http.HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
+        List<String> cookieParts = []
+        cookieStore.all().each { cookie ->
+            String domain = cookie.getDomain()
+            if (domain == '.sii.cl' || domain == 'sii.cl' || domain?.endsWith('.sii.cl')) {
+                cookieParts.add("${cookie.getName()}=${cookie.getValue()}")
+            }
+        }
+        String cookieHeader = cookieParts.join('; ')
+        if (cookieHeader) {
+            client.addHeader("Cookie", cookieHeader)
+            siiCookiesAdded = true
+        }
     }
 
     public boolean getSessionClosed() {
@@ -103,7 +130,7 @@ class SiiAuthenticator {
                 requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
             }
             //requestFactory = new RestClient.SimpleRequestFactory(false, false)
-            java.net.CookieStore cookieStore = requestFactory.getHttpClient().getCookieStore()
+            org.eclipse.jetty.http.HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
             restClient.withRequestFactory(requestFactory)
             restClient.uri("https://herculesr.sii.cl/cgi_AUT2000/CAutInicio.cgi?https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi?DESDE_DONDE_URL=OPCION%3D1%26TIPO%3D4").method("POST").acceptContentType("*/*")
             restClient.text("referencia=https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi?DESDE_DONDE_URL=OPCION%3D1%26TIPO%3D4")
@@ -121,7 +148,7 @@ class SiiAuthenticator {
             }
             if (debug) {
                 logger.warn("Cookies after request:")
-                cookieStore.cookies.each { cookie -> logger.info("Cookie for ${cookie.commentURL}: ${cookie.name} = ${cookie.value}")}
+                cookieStore.all().each { cookie -> logger.info("Cookie: ${cookie.getName()} = ${cookie.getValue()}")}
                 logger.info("response: ${response.text()}")
             }
             responseText = response.text()
@@ -237,6 +264,8 @@ class SiiAuthenticator {
             }
         }
         if (portalMipyme) {
+            // Add SII cookies before Portal Mipyme requests (Jetty 12 stricter domain matching fix)
+            addSiiCookiesToRestClient(restClient)
             restClient.uri("https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi?DESDE_DONDE_URL=OPCION=1&TIPO=4")
             try {
                 response = restClient.call() // Segundo llamado lleva a formulario
