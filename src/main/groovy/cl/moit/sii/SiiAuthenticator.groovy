@@ -89,19 +89,36 @@ class SiiAuthenticator {
      * Only adds cookies once to prevent duplicate Cookie headers.
      */
     public void addSiiCookiesToRestClient(RestClient client) {
-        if (siiCookiesAdded || requestFactory == null) return
+        if (siiCookiesAdded) {
+            logger.info("SII cookies already added to RestClient, skipping")
+            return
+        }
+        if (requestFactory == null) {
+            logger.warn("Cannot add SII cookies: requestFactory is null")
+            return
+        }
         org.eclipse.jetty.http.HttpCookieStore cookieStore = requestFactory.getHttpClient().getHttpCookieStore()
         List<String> cookieParts = []
+        List<String> cookieNames = []
+        int totalCookies = 0
         cookieStore.all().each { cookie ->
+            totalCookies++
             String domain = cookie.getDomain()
             if (domain == '.sii.cl' || domain == 'sii.cl' || domain?.endsWith('.sii.cl')) {
                 cookieParts.add("${cookie.getName()}=${cookie.getValue()}")
+                cookieNames.add(cookie.getName())
             }
         }
         String cookieHeader = cookieParts.join('; ')
         if (cookieHeader) {
+            logger.info("Adding ${cookieParts.size()} SII cookies to RestClient (total in store: ${totalCookies}): ${cookieNames}")
             client.addHeader("Cookie", cookieHeader)
             siiCookiesAdded = true
+        } else {
+            logger.warn("No SII cookies found to add to RestClient (total cookies in store: ${totalCookies})")
+            cookieStore.all().each { cookie ->
+                logger.warn("  Cookie in store: name=${cookie.getName()}, domain=${cookie.getDomain()}")
+            }
         }
     }
 
@@ -151,9 +168,14 @@ class SiiAuthenticator {
                 }
                 throw new BaseException(sb.toString(), e)
             }
+            // Always log cookies captured after authentication (this helps diagnose 401 issues)
+            int cookieCount = cookieStore.all().size()
+            List<String> capturedCookieNames = []
+            cookieStore.all().each { cookie -> capturedCookieNames.add("${cookie.getName()}@${cookie.getDomain()}") }
+            logger.info("Captured ${cookieCount} cookies after certificate authentication: ${capturedCookieNames}")
             if (debug) {
-                logger.warn("Cookies after request:")
-                cookieStore.all().each { cookie -> logger.info("Cookie: ${cookie.getName()} = ${cookie.getValue()}")}
+                logger.warn("Cookie details after request:")
+                cookieStore.all().each { cookie -> logger.info("Cookie: ${cookie.getName()} = ${cookie.getValue()} (domain: ${cookie.getDomain()})")}
                 logger.info("response: ${response.text()}")
             }
             responseText = response.text()
