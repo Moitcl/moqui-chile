@@ -41,15 +41,11 @@
         <fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" page-height="27.9cm" page-width="21.6cm" margin-top="1cm" margin-bottom="2cm" margin-left="0.8cm" margin-right="1cm">
-                    <fo:region-body margin-top="0cm" margin-bottom="1.2cm" background-repeat="no-repeat" fox:background-image-width="6cm"
-                                    background-position-horizontal="0.49cm" background-position-vertical="0.27cm">
-                        <!--
+                    <fo:region-body margin-top="0cm" margin-bottom="1.2cm" background-repeat="no-repeat" fox:background-image-width="18cm"
+                                    background-position-horizontal="2.0cm" background-position-vertical="1.0cm">
                         <xsl:if test="$draft = 'Y'">
-                        -->
                             <xsl:attribute name="background-image"><xsl:value-of select="'component://MoquiChile/resource/dte/templates/borrador.svg'"/></xsl:attribute>
-                        <!--
                         </xsl:if>
-                        -->
                     </fo:region-body>
                     <fo:region-before extent="3cm"/>
                     <fo:region-after extent="1.0cm"/>
