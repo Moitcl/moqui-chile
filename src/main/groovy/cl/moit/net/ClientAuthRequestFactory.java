@@ -26,6 +26,10 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
     private final Cleaner.Cleanable cleanable;
 
     public ClientAuthRequestFactory(String certData, String password, String proxyHost, int proxyPort) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
+        this(certData, password, proxyHost, proxyPort, false);
+    }
+
+    public ClientAuthRequestFactory(String certData, String password, String proxyHost, int proxyPort, boolean excludeTls13) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
         ClientConnector clientConnector = new ClientConnector();
         if (certData != null) {
             KeyStore ks = KeyStore.getInstance("PKCS12");
@@ -36,6 +40,11 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
             sslContextFactory.setCertAlias(alias);
             sslContextFactory.setKeyStorePassword(password);
             sslContextFactory.setEndpointIdentificationAlgorithm("HTTPS");
+            if (excludeTls13) {
+                // Exclude TLS 1.3 to avoid "Invalid CertificateVerify signature" errors
+                // with servers that don't fully support TLS 1.3 signature algorithms (e.g., SII Chile)
+                sslContextFactory.setExcludeProtocols("TLSv1.3");
+            }
             clientConnector.setSslContextFactory(sslContextFactory);
         }
 

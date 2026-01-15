@@ -27,6 +27,7 @@ class SiiAuthenticator {
     protected int proxyPort = 0
     protected boolean portalMipyme = false
     protected boolean trustAll = false
+    protected boolean excludeTls13 = false  // Set to true for servers that don't support TLS 1.3 properly (e.g., SII Chile)
     protected boolean irrecoverableFailure = false
     protected String failureEnumId = null
     protected boolean sessionClosed = false
@@ -57,6 +58,8 @@ class SiiAuthenticator {
     public SiiAuthenticator setPortalMipyme(boolean portalMipyme) { this.portalMipyme = portalMipyme; return this }
 
     public SiiAuthenticator setTrustAll(boolean trustAll) { this.trustAll = trustAll; return this }
+
+    public SiiAuthenticator setExcludeTls13(boolean excludeTls13) { this.excludeTls13 = excludeTls13; return this }
 
     public String getFailureEnumId() {
         return failureEnumId
@@ -121,7 +124,9 @@ class SiiAuthenticator {
         RestClient.RestResponse response
         String responseText = null
         if (certData != null && certData.size() > 0 && certPass != null && certPass.size() > 0) {
-            requestFactory = new ClientAuthRequestFactory(certData, certPass, proxyHost, proxyPort)
+            // Certificate authentication requires TLS 1.3 exclusion for SII servers
+            // that don't properly support TLS 1.3 signature algorithms
+            requestFactory = new ClientAuthRequestFactory(certData, certPass, proxyHost, proxyPort, true)
             if (trustAll) {
                 requestFactory.getHttpClient().sslContextFactory.setTrustAll(true)
                 requestFactory.getHttpClient().sslContextFactory.setPkixCertPathChecker(null)
