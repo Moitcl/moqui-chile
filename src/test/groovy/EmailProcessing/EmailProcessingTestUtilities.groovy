@@ -3,6 +3,7 @@ package EmailProcessing
 import org.moqui.context.ExecutionContext
 import groovy.json.JsonBuilder
 import groovy.json.JsonSlurper
+import groovy.xml.XmlSlurper
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
