@@ -358,7 +358,7 @@ along with this software (see the LICENSE.md file). If not, see
                 SiiAuthenticator authenticator = new SiiAuthenticator().setCertData(certData).setCertPass(passCert)
                 RestClient restClient = null
                 try {
-                    restClient = authenticator.createRestClient()
+                    restClient = authenticator.restClient
                 } catch (Exception e) {
                     siiAccessLogMap.errorMessage = e.message
                     siiAccessLogMap.resultEnumId = authenticator.failureEnumId
@@ -493,7 +493,59 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
                 if (fieldValues.FOLIO_INI == null || fieldValues.FOLIO_FIN == null) {
-                    ec.message.addError("No se recibió datos de confirmación")
+                    // Helper closure to decode HTML entities
+                    def decodeHtmlEntities = { String text ->
+                        return text?.replaceAll('&aacute;', 'á')
+                            ?.replaceAll('&eacute;', 'é')
+                            ?.replaceAll('&iacute;', 'í')
+                            ?.replaceAll('&oacute;', 'ó')
+                            ?.replaceAll('&uacute;', 'ú')
+                            ?.replaceAll('&ntilde;', 'ñ')
+                            ?.replaceAll('&Aacute;', 'Á')
+                            ?.replaceAll('&Eacute;', 'É')
+                            ?.replaceAll('&Iacute;', 'Í')
+                            ?.replaceAll('&Oacute;', 'Ó')
+                            ?.replaceAll('&Uacute;', 'Ú')
+                            ?.replaceAll('&Ntilde;', 'Ñ')
+                            ?.replaceAll('&nbsp;', ' ')
+                            ?.replaceAll('&lt;', '<')
+                            ?.replaceAll('&gt;', '>')
+                            ?.replaceAll('&amp;', '&')
+                            ?.replaceAll('<br>', '\n')
+                            ?.replaceAll('<li>', '• ')
+                            ?.replaceAll('</li>', '')
+                            ?.replaceAll(/<[^>]+>/, '')
+                            ?.replaceAll(/\s+/, ' ')?.trim()
+                    }
+
+                    // Check for specific SII error messages in paso2
+                    boolean specificErrorFound = false
+
+                    // Case 1: Not authorized to access this option
+                    if (paso2?.contains('no est&aacute; autorizado para ingresar a esta opci&oacute;n')) {
+                        ec.message.addError("SII: No está autorizado para ingresar a esta opción")
+                        specificErrorFound = true
+                    }
+                    // Case 2: Electronic stamping not authorized (pending situations or sufficient folios)
+                    else if (paso2?.contains('NO SE AUTORIZA TIMBRAJE ELECTR&Oacute;NICO')) {
+                        // Extract the message from the texto font tag
+                        def textoMatcher = paso2 =~ /(?is)<font\s+class="texto"[^>]*>([^<]*NO SE AUTORIZA TIMBRAJE ELECTR[^<]*(?:<[^>]+>[^<]*)*)<\/font>/
+                        if (textoMatcher.find()) {
+                            String extractedMessage = decodeHtmlEntities(textoMatcher.group(1))
+                            ec.message.addError("SII: ${extractedMessage}")
+                        } else {
+                            // Fallback if we can't extract the full message
+                            ec.message.addError("SII: No se autoriza timbraje electrónico - verifique situaciones pendientes o disponibilidad de folios")
+                        }
+                        specificErrorFound = true
+                    }
+
+                    // If no specific error was found, show generic message
+                    if (!specificErrorFound) {
+                        ec.message.addError("SII no envía disponibilidad de folios a solicitar, por favor solicitar a administrador del sistema más información")
+                    }
+
+                    // Keep existing logging for debugging
                     ec.logger.info("received paso 2: ${paso2}")
                     ec.logger.info("received paso 3: ${paso3}")
                     try { authenticator.closeSession() } catch (Exception ce) {
