@@ -111,11 +111,29 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
          */
 
         Map<String, Object> envelopeAttributes = (Map<String, Object>)parameters.get("xmlRpcEnvelopeAttributes")
+        String soapActionNamespace = null
         if (envelopeAttributes) {
             parameters.remove("xmlRpcEnvelopeAttributes")
             envelopeAttributes.each { key, value ->
-                envelope.addAttribute(envelope.createName(key), value)
+                // Don't add xmlns to envelope - it should go on the method element
+                if (key == "xmlns") {
+                    soapActionNamespace = value
+                    // Use this as the method namespace if not explicitly set
+                    if (!methodNamespace) methodNamespace = value
+                } else {
+                    envelope.addAttribute(envelope.createName(key), value)
+                }
             }
+        }
+
+        // Add SOAPAction header (required by many SOAP services)
+        String soapAction = serviceParams?.soapAction
+        if (!soapAction && soapActionNamespace) {
+            soapAction = soapActionNamespace + method
+        }
+        if (soapAction) {
+            message.getMimeHeaders().addHeader("SOAPAction", soapAction)
+            if (debug) logger.info("SOAPAction: ${soapAction}")
         }
 
         Name bodyName = envelope.createName(method, methodNamespacePrefix, methodNamespace);
@@ -164,7 +182,7 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
         Map resultMap = toMap(resultBody)
         if (debug) logger.info("XML Result: ${resultMap}")
 
-        return toMap(resultBody)
+        return resultMap
 
     }
 
@@ -203,7 +221,8 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
             return
         }
         //logger.info("Adding child element with name ${key}")
-        SOAPBodyElement childElement = bodyElement.addChildElement(new QName(namespace, key))
+        // Don't use QName with null namespace - it creates xmlns="" which breaks some SOAP services
+        SOAPBodyElement childElement = namespace ? bodyElement.addChildElement(new QName(namespace, key)) : bodyElement.addChildElement(key)
         if (value instanceof List) {
             //logger.info("Value is list and key is not null, adding each element")
             List childList = (List)value
