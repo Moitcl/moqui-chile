@@ -2,13 +2,12 @@ package EmailProcessing
 
 import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
-import org.moqui.entity.EntityValue
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
-import java.util.UUID
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import jakarta.transaction.Status
 
 /**
  * Simplified test suite for DteEmailProcessing entity functionality.
@@ -77,7 +76,7 @@ class DteEmailProcessingTests extends Specification {
 
     def cleanup() {
         // Handle transaction rollback first, then cleanup data only if transaction is valid
-        if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+        if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
             ec.transaction.rollback("Marked as Rollback", null)
         } else {
             // Only clean up data if transaction is not marked for rollback
