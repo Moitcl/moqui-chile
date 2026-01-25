@@ -480,32 +480,33 @@ class RutTests extends Specification {
    def "007 - Verifica Duplicación de RUTs - Misma Organización"() {
       setup:
       logger.info("[General] Probar duplicación de RUTs en la misma organización")
-      String testOrgId = "TEST-RUT-DUP-ORG"
+      // Use unique ID per test run to avoid conflicts with previous runs
+      String testOrgId = "TEST-RUT-DUP-${System.currentTimeMillis()}"
       String testRut = "12345678-5"
-      
+
       // Create test organization
       ec.service.sync().name("mantle.party.PartyServices.create#Organization")
               .parameters([partyId: testOrgId, organizationName: "Test RUT Duplication Org"])
               .call()
-      
+
       // Add first RUT identification
       ec.service.sync().name("create#mantle.party.PartyIdentification")
               .parameters([
                   partyId: testOrgId,
-                  partyIdTypeEnumId: "PtidNationalTaxId", 
+                  partyIdTypeEnumId: "PtidNationalTaxId",
                   idValue: testRut
               ])
               .call()
-      
+
       // Try to add the same RUT again to the same party (should fail)
       Map duplicateResult = ec.service.sync().name("create#mantle.party.PartyIdentification")
               .parameters([
                   partyId: testOrgId,
-                  partyIdTypeEnumId: "PtidNationalTaxId", 
+                  partyIdTypeEnumId: "PtidNationalTaxId",
                   idValue: testRut
               ])
               .call()
-      
+
       // Check both error sources as per Moqui testing best practices
       boolean duplicateAttemptFailed = ec.message.hasError() || duplicateResult?.errorMessage != null
       if (duplicateAttemptFailed) {
@@ -520,23 +521,7 @@ class RutTests extends Specification {
       cleanup:
       // This test intentionally triggers duplicate RUT errors - clear them
       ec.message.clearErrors()
-      // Clean up test data using delete services (preferred for resilient cleanup)
-      try {
-          // Delete PartyIdentification records
-          def partyIdentifications = ec.entity.find("mantle.party.PartyIdentification")
-                  .condition("partyId", testOrgId).list()
-          partyIdentifications.each { partyId ->
-              ec.service.sync().name("delete#mantle.party.PartyIdentification")
-                  .parameters([partyId: partyId.partyId, partyIdTypeEnumId: partyId.partyIdTypeEnumId, idValue: partyId.idValue])
-                  .disableAuthz().call()
-          }
-          
-          // Delete Party record
-          ec.service.sync().name("delete#mantle.party.Organization").parameters([partyId: testOrgId]).disableAuthz().call()
-          ec.service.sync().name("delete#mantle.party.Party").parameters([partyId: testOrgId]).disableAuthz().call()
-      } catch (Exception e) {
-          logger.warn("[General] Cleanup warning: ${e.message}")
-      }
+      // Transaction will be rolled back due to duplicate key error, cleanup handled by rollback
    }
 
    def "008 - Verifica Duplicación de RUTs - Organizaciones con Mismo ownerPartyId (#scenario)"() {

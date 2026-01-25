@@ -4,10 +4,9 @@ import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
 import spock.lang.Shared
 import spock.lang.Specification
-import spock.lang.Unroll
-import java.util.UUID
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import jakarta.transaction.Status
 
 /**
  * AGENT OS COMPLIANT Integration test suite for email processing workflow functionality.
@@ -96,7 +95,7 @@ class EmailProcessingIntegrationTests extends Specification {
             cleanupTestData()
 
             // Handle transaction properly
-            if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+            if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
                 ec.transaction.rollback("Marked as Rollback", null)
             } else {
                 ec.transaction.commit()
@@ -348,7 +347,7 @@ class EmailProcessingIntegrationTests extends Specification {
 
         when: "Use valid status transition to processed (in new transaction)"
         // Start a new transaction since previous one was marked for rollback
-        if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+        if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
             ec.transaction.rollback("Previous transaction marked for rollback", null)
         }
         ec.transaction.begin(null)
@@ -532,7 +531,7 @@ class EmailProcessingIntegrationTests extends Specification {
 
         try {
             // If transaction is marked for rollback, start a new one for verification
-            if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+            if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
                 ec.transaction.rollback("Marked as Rollback", null)
                 ec.transaction.begin(null)
             }

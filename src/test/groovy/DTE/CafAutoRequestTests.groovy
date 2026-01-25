@@ -6,6 +6,7 @@ import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
 import java.util.UUID
+import jakarta.transaction.Status
 
 /**
  * Comprehensive test suite for CAF Auto Request functionality.
@@ -66,7 +67,7 @@ class CafAutoRequestTests extends Specification {
 
         // Handle the test transaction
         if (ec.transaction.isTransactionInPlace()) {
-            if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+            if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
                 ec.transaction.rollback("Marked as Rollback", null)
             } else {
                 ec.transaction.commit()

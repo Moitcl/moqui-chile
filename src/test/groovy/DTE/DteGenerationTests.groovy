@@ -627,63 +627,41 @@ q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
     
     private String createTestPkcs12Certificate() {
         try {
-            // Create a test PKCS12 keystore with the same keys used in CAF generation
-            
-            // Use consistent RSA keys from generaFactura.groovy
-            String certPem = '''-----BEGIN CERTIFICATE-----
-MIICdTCCAV0CAQAwDQYJKoZIhvcNAQEFBQAwGjEYMBYGA1UEAwwPVGVzdCBEVEUg
-Q2VydGlmaWNhdGUwHhcNMjQwMTAxMDAwMDAwWhcNMjUwMTAxMDAwMDAwWjAaMRgw
-FgYDVQQDDA9UZXN0IERWRSBDZXJ0aWZpY2F0ZTBaMA0GCSqGSIb3DQEBAQUAA0kA
-MEYCQQC5fTaLiaqYnyHBY/CtEElMGWznLe3KVpJ1dz1ZCeSZRueUfIUPYof/PBJv
-khi87CyUKEe3PRopIhOI86IdMV+bAgED
------END CERTIFICATE-----'''
-            
-            String privKeyPem = '''-----BEGIN PRIVATE KEY-----
-MIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4wggE6AgEAAkEAuX02i4mqmJ8hwWPw
-rRBJTBls5y3tylaSdXc9WQnkmUbnlHyFD2KH/zwSb5IYvOwslChHtz0aKSITiPOi
-HTFfmwIBAwJAe6jPB7EcZb9r1kKgc2Aw3WZImh6ehuRho6TTkLFDENjLrhxOFdcU
-kDnCyf8xPEwFQam/Hh+reskQH/q/cnw1ewIhAPEkEDa7WdS/M6MGb6Hv1sLR8YYD
-RFwnrFTJCdcC24TlAiEAxOtB2TNGFGexyzojrPKjYd+4IwbJPMlIJo/xq+6bin8C
-IQCgwrV50jvjKiJsrvUWn+SB4UuurNg9b8g4hgaPVz0DQwIhAINHgTt3hA2adod8
-F8ihwkE/0BdZ233bhW8KoR1JvQb/AiEAn7erj6G08AFO8hbNlwXgsgsQOdplLv3V
-JYljFtsT
------END PRIVATE KEY-----'''
-            
-            // Parse certificate
-            String certBase64 = certPem.replace("-----BEGIN CERTIFICATE-----\n", "")
-                                     .replace("\n-----END CERTIFICATE-----", "")
-                                     .replace("\n", "")
-            byte[] certBytes = Base64.getDecoder().decode(certBase64)
-            CertificateFactory cf = CertificateFactory.getInstance("X.509")
-            X509Certificate certificate = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certBytes))
-            
-            // Parse private key
-            String privKeyBase64 = privKeyPem.replace("-----BEGIN PRIVATE KEY-----\n", "")
-                                            .replace("\n-----END PRIVATE KEY-----", "")
-                                            .replace("\n", "")
-            byte[] privKeyBytes = Base64.getDecoder().decode(privKeyBase64)
-            PKCS8EncodedKeySpec privKeySpec = new PKCS8EncodedKeySpec(privKeyBytes)
-            KeyFactory keyFactory = KeyFactory.getInstance("RSA")
-            PrivateKey privateKey = keyFactory.generatePrivate(privKeySpec)
-            
-            // Create PKCS12 keystore
-            KeyStore keyStore = KeyStore.getInstance("PKCS12")
-            keyStore.load(null, null)
-            
-            String password = "test123"
-            keyStore.setKeyEntry("test", privateKey, password.toCharArray(), [certificate] as java.security.cert.Certificate[])
-            
-            // Export as PKCS12
-            ByteArrayOutputStream baos = new ByteArrayOutputStream()
-            keyStore.store(baos, password.toCharArray())
-            
-            // Return base64 encoded PKCS12 data
-            return Base64.getEncoder().encodeToString(baos.toByteArray())
-            
+            // Use DteCertificateGenerator to create a valid test certificate
+            Map certData = DteCertificateGenerator.generateTestCertificateData([
+                subjectDN: "CN=Test DTE Organization,O=Test DTE Organization,C=CL",
+                personRut: "12345678-5",
+                issuerRut: "96790240-3",
+                keySize: 2048,
+                validityDays: 365,
+                password: "test123",
+                alias: "test"
+            ])
+
+            return certData.certData
+
         } catch (Exception e) {
             logger.warn("Failed to create test PKCS12 certificate: ${e.message}")
-            // Return a minimal test PKCS12 structure
-            return "MIIGcQIBAzCCBi0GCSqGSIb3DQEHAaCCBh4EggYaMIIGFjCCAv8GCSqGSIb3DQEHBqCCAvAwggLsAgEAMIIC5QYJKoZIhvcNAQcBMBwGCiqGSIb3DQEMAQYwDgQI+Test+Certificate+Data"
+            // Try basic certificate as fallback
+            try {
+                Map basicCert = DteCertificateGenerator.generateBasicCertificate([
+                    subjectDN: "CN=Test DTE Organization,O=Test DTE Organization,C=CL",
+                    keySize: 2048,
+                    validityDays: 365
+                ])
+
+                byte[] pkcs12Data = DteCertificateGenerator.createPKCS12(
+                    basicCert.certificate,
+                    basicCert.privateKey,
+                    "test",
+                    "test123"
+                )
+
+                return pkcs12Data.encodeBase64().toString()
+            } catch (Exception e2) {
+                logger.error("Failed to create fallback certificate: ${e2.message}")
+                return null
+            }
         }
     }
 

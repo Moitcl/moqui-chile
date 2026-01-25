@@ -33,6 +33,7 @@ import org.moqui.Moqui
     General.RutTests.class,                              // Chilean RUT validation utilities
     DTE.DteGenerationTests.class,                        // All DTE types via generate#Factura and generate#Boleta services + DTE round-trip consistency tests
     DTE.DteGenerationRoundingTests.class,                // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
+    DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing

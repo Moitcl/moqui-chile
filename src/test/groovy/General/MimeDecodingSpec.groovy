@@ -7,6 +7,7 @@ import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import jakarta.transaction.Status
 
 /**
  * Comprehensive unit tests for MIME filename decoder service
@@ -52,7 +53,7 @@ class MimeDecodingSpec extends Specification {
         ec.artifactExecution.enableAuthz()
 
         // Handle transaction rollback if needed
-        if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+        if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
             ec.transaction.rollback("Marked as Rollback", null)
         } else {
             ec.transaction.commit()

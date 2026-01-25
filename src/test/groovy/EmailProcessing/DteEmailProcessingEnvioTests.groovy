@@ -1,12 +1,12 @@
 package EmailProcessing
 
-import org.moqui.BaseException
 import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
 import spock.lang.Shared
 import spock.lang.Specification
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import jakarta.transaction.Status
 
 /**
  * Comprehensive test suite for DteEmailProcessingEnvio entity functionality.
@@ -89,7 +89,7 @@ class DteEmailProcessingEnvioTests extends Specification {
             cleanupPerTestData()
 
             // Handle transaction properly based on status
-            if (ec.transaction.status == javax.transaction.Status.STATUS_MARKED_ROLLBACK) {
+            if (ec.transaction.status == Status.STATUS_MARKED_ROLLBACK) {
                 ec.transaction.rollback("Test marked for rollback", null)
                 logger.debug("Test transaction rolled back as expected")
             } else {
