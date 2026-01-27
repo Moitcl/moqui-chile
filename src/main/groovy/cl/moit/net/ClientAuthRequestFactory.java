@@ -3,7 +3,7 @@ package cl.moit.net;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
 import org.eclipse.jetty.client.Request;
-import org.eclipse.jetty.client.transport.HttpClientTransportDynamic;
+import org.eclipse.jetty.client.transport.HttpClientTransportOverHTTP;
 import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.moqui.BaseException;
@@ -31,24 +31,28 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
 
     public ClientAuthRequestFactory(String certData, String password, String proxyHost, int proxyPort, boolean excludeTls13) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
         ClientConnector clientConnector = new ClientConnector();
+        SslContextFactory.Client sslContextFactory = new SslContextFactory.Client();
+
         if (certData != null) {
             KeyStore ks = KeyStore.getInstance("PKCS12");
             ks.load(new ByteArrayInputStream(Base64.getDecoder().decode(certData)), password.toCharArray());
-            SslContextFactory.Client sslContextFactory = new SslContextFactory.Client();
             sslContextFactory.setKeyStore(ks);
             String alias = ks.aliases().nextElement();
             sslContextFactory.setCertAlias(alias);
             sslContextFactory.setKeyStorePassword(password);
-            sslContextFactory.setEndpointIdentificationAlgorithm("HTTPS");
-            if (excludeTls13) {
-                // Exclude TLS 1.3 to avoid "Invalid CertificateVerify signature" errors
-                // with servers that don't fully support TLS 1.3 signature algorithms (e.g., SII Chile)
-                sslContextFactory.setExcludeProtocols("TLSv1.3");
-            }
-            clientConnector.setSslContextFactory(sslContextFactory);
         }
 
-        httpClient = new HttpClient(new HttpClientTransportDynamic(clientConnector));
+        // Configure SSL context for compatibility with non-standard servers (e.g., SII Chile)
+        sslContextFactory.setEndpointIdentificationAlgorithm("HTTPS");
+        if (excludeTls13) {
+            // Exclude TLS 1.3 to avoid "Invalid CertificateVerify signature" errors
+            // with servers that don't fully support TLS 1.3 signature algorithms (e.g., SII Chile)
+            sslContextFactory.setExcludeProtocols("TLSv1.3");
+        }
+        clientConnector.setSslContextFactory(sslContextFactory);
+
+        // Use HTTP/1.1 transport explicitly - SII servers don't properly support HTTP/2 ALPN negotiation
+        httpClient = new HttpClient(new HttpClientTransportOverHTTP(clientConnector));
         if (proxyHost != null && proxyPort != 0)
             httpClient.getProxyConfiguration().getProxies().add(new HttpProxy(proxyHost, proxyPort));
         // use a default idle timeout of 15 seconds, should be lower than server idle timeouts which will vary by server but 30 seconds seems to be common
