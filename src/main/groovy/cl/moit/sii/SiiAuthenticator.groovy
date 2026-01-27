@@ -9,6 +9,7 @@ import cl.moit.net.ClientAuthRequestFactory
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.regex.Pattern
+import java.net.URLEncoder
 
 class SiiAuthenticator {
 
@@ -136,7 +137,19 @@ class SiiAuthenticator {
             }
             requestFactory = new ClientAuthRequestFactory(null, null, proxyHost, proxyPort)
             restClient.withRequestFactory(requestFactory)
-            restClient.uri("https://herculesr.sii.cl/cgi_AUT2000/CAutInicio.cgi").method("POST")
+
+            // First, visit the login page to initialize session (like a browser would)
+            restClient.uri("https://zeusr.sii.cl/AUT2000/InicioAutenticacion/Inaces498.html").method("GET")
+            restClient.addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            try {
+                restClient.call()
+            } catch (Exception e) {
+                logger.warn("Session initialization failed (continuing anyway): ${e.message}")
+            }
+
+            // Now post credentials
+            restClient = new RestClient().withRequestFactory(requestFactory)
+            restClient.uri("https://zeusr.sii.cl/cgi_AUT2000/CAutInicio.cgi").method("POST")
             restClient.contentType("application/x-www-form-urlencoded")
             int pos = username.indexOf('-')
             if (pos < 0)
@@ -148,11 +161,15 @@ class SiiAuthenticator {
                 dv = username.substring(pos+1)
             }
             Map parameterMap = [rut:rut,dv:dv,referencia:'https://misiir.sii.cl/cgi_misii/siihome.cgi','411':'',rutcntr:username, clave:password]
-            org.eclipse.jetty.util.Fields fields = new org.eclipse.jetty.util.Fields()
-            parameterMap.each { key, value ->
-                fields.add(key, value)
-            }
-            String parameterString = org.eclipse.jetty.client.util.FormRequestContent.convert(fields)
+            String parameterString = parameterMap.collect { key, value ->
+                URLEncoder.encode(key.toString(), 'UTF-8') + '=' + URLEncoder.encode(value?.toString() ?: '', 'UTF-8')
+            }.join('&')
+            // Add browser-like headers - SII may check these
+            restClient.addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            restClient.addHeader("Referer", "https://zeusr.sii.cl/AUT2000/InicioAutwor498/IngresoCertificado.html")
+            restClient.addHeader("Origin", "https://zeusr.sii.cl")
+            restClient.addHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            restClient.addHeader("Accept-Language", "es-CL,es;q=0.9,en;q=0.8")
             restClient.text(parameterString)
             try {
                 response = restClient.call()
@@ -160,6 +177,14 @@ class SiiAuthenticator {
                 failureEnumId = "SiiartPasswordCredentialFailure"
                 throw new BaseException("Error calling sii CautInicio user/pass", e)
             }
+
+            // Check for redirect to error page (indicates authentication failure)
+            String locationHeader = response.headerFirst("Location")
+            if (response.statusCode == 302 && locationHeader?.contains("errorp.html")) {
+                failureEnumId = "SiiartPasswordCredentialFailure"
+                throw new BaseException("Incorrect username/password")
+            }
+
             responseText = response.text()
             if (responseText =~ /La Clave Tributaria ingresada no es correcta/) {
                 failureEnumId = "SiiartPasswordCredentialFailure"
@@ -215,11 +240,9 @@ class SiiAuthenticator {
                 }
                 restClient.contentType("application/x-www-form-urlencoded")
                 restClient.addBodyParameters(representeeMap)
-                org.eclipse.jetty.util.Fields fields = new org.eclipse.jetty.util.Fields()
-                representeeMap.each { key, value ->
-                    fields.add(key, value)
-                }
-                String bodyText = org.eclipse.jetty.client.util.FormRequestContent.convert(fields)
+                String bodyText = representeeMap.collect { key, value ->
+                    URLEncoder.encode(key.toString(), 'UTF-8') + '=' + URLEncoder.encode(value?.toString() ?: '', 'UTF-8')
+                }.join('&')
                 restClient.text(bodyText)
                 try {
                     response = restClient.call()
