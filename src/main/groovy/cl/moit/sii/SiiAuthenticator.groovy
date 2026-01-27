@@ -1,15 +1,16 @@
 package cl.moit.sii
 
+import org.eclipse.jetty.client.FormRequestContent
 import org.eclipse.jetty.http.HttpCookieStore
 import org.eclipse.jetty.http.HttpField
 import org.eclipse.jetty.http.HttpHeader
+import org.eclipse.jetty.util.Fields
 import org.moqui.BaseArtifactException
 import org.moqui.BaseException
 import org.moqui.util.RestClient
 import cl.moit.net.ClientAuthRequestFactory
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import java.net.URLEncoder
 import java.util.regex.Pattern
 
 class SiiAuthenticator {
@@ -217,15 +218,11 @@ class SiiAuthenticator {
                 dv = username.substring(pos+1)
             }
             Map parameterMap = [rut:rut,dv:dv,referencia:'https://misiir.sii.cl/cgi_misii/siihome.cgi','411':'',rutcntr:username, clave:password]
-            String parameterString = parameterMap.collect { key, value ->
-                URLEncoder.encode(key.toString(), 'UTF-8') + '=' + URLEncoder.encode(value?.toString() ?: '', 'UTF-8')
-            }.join('&')
-            // Add browser-like headers - SII may check these
-            restClient.addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            restClient.addHeader("Referer", "https://zeusr.sii.cl/AUT2000/InicioAutwor498/IngresoCertificado.html")
-            restClient.addHeader("Origin", "https://zeusr.sii.cl")
-            restClient.addHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            restClient.addHeader("Accept-Language", "es-CL,es;q=0.9,en;q=0.8")
+            Fields fields = new Fields()
+            parameterMap.each { key, value ->
+                fields.add(key, value)
+            }
+            String parameterString = FormRequestContent.convert(fields)
             restClient.text(parameterString)
             try {
                 response = restClient.call()
@@ -298,9 +295,11 @@ class SiiAuthenticator {
                 }
                 restClient.contentType("application/x-www-form-urlencoded")
                 restClient.addBodyParameters(representeeMap)
-                String bodyText = representeeMap.collect { key, value ->
-                    URLEncoder.encode(key.toString(), 'UTF-8') + '=' + URLEncoder.encode(value?.toString() ?: '', 'UTF-8')
-                }.join('&')
+                Fields representeeFields = new Fields()
+                representeeMap.each { key, value ->
+                    representeeFields.add(key, value)
+                }
+                String bodyText = FormRequestContent.convert(representeeFields)
                 restClient.text(bodyText)
                 try {
                     response = restClient.call()
