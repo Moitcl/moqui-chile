@@ -12,6 +12,7 @@ import cl.moit.net.ClientAuthRequestFactory
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.regex.Pattern
+import java.net.URLEncoder
 
 class SiiAuthenticator {
 
@@ -193,7 +194,19 @@ class SiiAuthenticator {
             }
             requestFactory = new ClientAuthRequestFactory(null, null, proxyHost, proxyPort)
             restClient.withRequestFactory(requestFactory)
-            restClient.uri("https://herculesr.sii.cl/cgi_AUT2000/CAutInicio.cgi").method("POST")
+
+            // First, visit the login page to initialize session (like a browser would)
+            restClient.uri("https://zeusr.sii.cl/AUT2000/InicioAutenticacion/Inaces498.html").method("GET")
+            restClient.addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            try {
+                restClient.call()
+            } catch (Exception e) {
+                logger.warn("Session initialization failed (continuing anyway): ${e.message}")
+            }
+
+            // Now post credentials
+            restClient = new RestClient().withRequestFactory(requestFactory)
+            restClient.uri("https://zeusr.sii.cl/cgi_AUT2000/CAutInicio.cgi").method("POST")
             restClient.contentType("application/x-www-form-urlencoded")
             int pos = username.indexOf('-')
             if (pos < 0)
@@ -217,6 +230,14 @@ class SiiAuthenticator {
                 failureEnumId = "SiiartPasswordCredentialFailure"
                 throw new BaseException("Error calling sii CautInicio user/pass", e)
             }
+
+            // Check for redirect to error page (indicates authentication failure)
+            String locationHeader = response.headerFirst("Location")
+            if (response.statusCode == 302 && locationHeader?.contains("errorp.html")) {
+                failureEnumId = "SiiartPasswordCredentialFailure"
+                throw new BaseException("Incorrect username/password")
+            }
+
             responseText = response.text()
             if (responseText =~ /La Clave Tributaria ingresada no es correcta/) {
                 failureEnumId = "SiiartPasswordCredentialFailure"
@@ -274,11 +295,11 @@ class SiiAuthenticator {
                 }
                 restClient.contentType("application/x-www-form-urlencoded")
                 restClient.addBodyParameters(representeeMap)
-                Fields representeeFields = new Fields()
+                Fields fields = new Fields()
                 representeeMap.each { key, value ->
-                    representeeFields.add(key, value)
+                    fields.add(key, value)
                 }
-                String bodyText = FormRequestContent.convert(representeeFields)
+                String bodyText = FormRequestContent.convert(fields)
                 restClient.text(bodyText)
                 try {
                     response = restClient.call()
