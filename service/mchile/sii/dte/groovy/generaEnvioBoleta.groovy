@@ -27,7 +27,12 @@ dteEvList.each { dte ->
         ec.message.addError("No se pueden incluir documentos de diferentes emisores (${issuerPartyId} y ${dte.issuerPartyId})")
     else
         issuerPartyId = dte.issuerPartyId
-    tipoDte = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameter("fiscalTaxDocumentTypeEnumId", dte.fiscalTaxDocumentTypeEnumId).call().siiCode
+    siiCodeResult = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameter("fiscalTaxDocumentTypeEnumId", dte.fiscalTaxDocumentTypeEnumId).call()
+    if (siiCodeResult == null) {
+        ec.message.addError("Could not get SII code for fiscalTaxDocumentTypeEnumId ${dte.fiscalTaxDocumentTypeEnumId} (fiscalTaxDocumentId ${dte.fiscalTaxDocumentId})")
+        return
+    }
+    tipoDte = siiCodeResult.siiCode
     contentLocation = ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition([fiscalTaxDocumentId:dte.fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId:"Ftdct-Xml"]).one()?.contentLocation
     if (contentLocation == null) {
         ec.message.addError("Did not find XML content for FiscalTaxDocument with id ${dte.fiscalTaxDocumentId}")
@@ -37,10 +42,14 @@ dteEvList.each { dte ->
     InputStream is = null
     try {
         is = ec.resource.getLocationReference(contentLocation).openStream()
+        if (is == null) {
+            ec.message.addError("Could not read DTE content at ${contentLocation}: resource not found")
+            return
+        }
         xmlString = new String(is.readAllBytes(), "ISO-8859-1").replaceAll("<\\?xml[^>]*\\?>\n*","")
         dteList.add(xmlString)
     } catch (Exception e) {
-        ec.message.addError("Could not read DTE content: ${e.toString()}")
+        ec.message.addError("Could not read DTE content at ${contentLocation}: ${e.toString()}")
     } finally {
         is?.close()
     }
