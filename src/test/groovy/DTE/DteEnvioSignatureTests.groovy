@@ -82,7 +82,7 @@ class DteEnvioSignatureTests extends Specification {
             .parameters([
                 fiscalTaxDocumentTypeEnumId: "Ftdt-39",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "87654321-4",
+                rutReceptor: "76086428-5",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test DTE Receiver Organization",
                 contactoReceptor: "Test Contact",
@@ -138,7 +138,7 @@ class DteEnvioSignatureTests extends Specification {
             .parameters([
                 fiscalTaxDocumentTypeEnumId: "Ftdt-33",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "87654321-4",
+                rutReceptor: "76086428-5",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test DTE Receiver Organization",
                 giroReceptor: "Giro de Prueba Receptor",
@@ -220,7 +220,7 @@ class DteEnvioSignatureTests extends Specification {
             ec.service.sync().name("create#mantle.party.PartyRole")
                 .parameters([partyId: testIssuerPartyId, roleTypeId: "OrgInternal"]).call()
 
-            String issuerRut = "12345678-5"
+            String issuerRut = "55555555-5"
             ec.service.sync().name("create#mantle.party.PartyIdentification")
                 .parameters([
                     partyId: testIssuerPartyId,
@@ -283,7 +283,7 @@ class DteEnvioSignatureTests extends Specification {
 
             this.testReceiverPartyId = testReceiverPartyIdVal
 
-            String receiverRut = "87654321-4"
+            String receiverRut = "76086428-5"
             ec.service.sync().name("create#mantle.party.PartyIdentification")
                 .parameters([
                     partyId: testReceiverPartyId,
@@ -354,7 +354,7 @@ class DteEnvioSignatureTests extends Specification {
             Map certResult = ec.service.sync().name("mchile.test.TestCertificateServices.generate#TestCertificate")
                 .parameters([
                     partyId: testIssuerPartyId,
-                    rut: "12345678-5",
+                    rut: "55555555-5",
                     organizationName: "Test Envio Signature Organization",
                     validityDays: 365
                 ]).call()
