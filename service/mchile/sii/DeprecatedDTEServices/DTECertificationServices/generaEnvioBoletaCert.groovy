@@ -87,6 +87,7 @@ if (saveSinFirma) {
 Document doc = MoquiDTEUtils.parseDocument(xmlWriter.toString().getBytes())
 
 byte[] salida = MoquiDTEUtils.sign(doc, "#" + idEnvio, pkey, certificate, "#" + idEnvio, "SetDTE")
+salida = new String(salida, "ISO-8859-1").replace('<DTE version="1.0">', '<DTE xmlns="http://www.sii.cl/SiiDte" version="1.0">').getBytes("ISO-8859-1")
 doc = MoquiDTEUtils.parseDocument(salida)
 
 // Se deja archivo en /tmp

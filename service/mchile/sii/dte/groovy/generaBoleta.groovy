@@ -256,7 +256,7 @@ if (indServicio == null)
     indServicio = "3"
 
 String schemaLocation = ''
-xmlBuilder.DTE(xmlns: 'http://www.sii.cl/SiiDte', version: '1.0') {
+xmlBuilder.DTE(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance', version: '1.0') {
     Documento(ID: idDocumento) {
         Encabezado {
             IdDoc {
