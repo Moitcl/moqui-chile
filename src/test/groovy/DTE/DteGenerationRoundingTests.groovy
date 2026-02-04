@@ -979,14 +979,14 @@ Actual:   ${xmlData.sumMontoItems}
         BigDecimal item1Total = (item1Qty as BigDecimal) * (item1Price as BigDecimal)
         BigDecimal item2Total = (item2Qty as BigDecimal) * (item2Price as BigDecimal)
 
-        // For gross XML: expectedTotal = sum of rounded items (matches MontoItem calculation)
+        // For gross XML: expectedTotal = sum of rounded items (matches invoice item rounding)
         // For net XML: expectedTotal = round(sum of items) then add IVA
         BigDecimal expectedTotal
-        if (preciosIncluyenIva && !generarXmlMontosNetos) {
-            // Gross input + Gross XML: sum of individually rounded MontoItems
+        if (!generarXmlMontosNetos) {
+            // Gross XML mode: sum of individually rounded items (matches invoice item rounding)
             expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
         } else {
-            // All other cases: sum then round (or add IVA then round)
+            // Net XML: sum then round (or add IVA then round)
             expectedTotal = item1Total + item2Total
         }
 
@@ -1018,8 +1018,8 @@ Actual:   ${xmlData.sumMontoItems}
             logger.info("Net prices mode: totalNetAmount=${totalNetAmount}, ivaAmount=${ivaAmount}, total with IVA=${totalNetAmount + ivaAmount}")
         }
 
-        // Apply final rounding only if NOT already rounded (gross input + gross XML case)
-        if (!(preciosIncluyenIva && !generarXmlMontosNetos)) {
+        // Apply final rounding only for net XML mode (gross XML items are already rounded individually)
+        if (generarXmlMontosNetos) {
             expectedTotal = expectedTotal.setScale(0, RoundingMode.HALF_UP)
         }
 
@@ -1078,7 +1078,7 @@ MntNeto: ${xmlData.mntNeto}
 Difference: ${Math.abs(netoDiscrepancy)} pesos
 """.trim()
         } else {
-            // MontoItems should equal MntTotal
+            // Gross XML mode: MontoItems are gross amounts, sum must equal MntTotal
             BigDecimal totalDiscrepancy = xmlData.sumMontoItems - xmlData.mntTotal
             logger.info("  Total Discrepancy: ${totalDiscrepancy} pesos")
 
@@ -1087,7 +1087,7 @@ Difference: ${Math.abs(netoDiscrepancy)} pesos
             }
 
             assert xmlData.sumMontoItems == xmlData.mntTotal : """
-Rounding discrepancy detected in test case: ${description} (generarXmlMontosNetos=false)
+Rounding discrepancy detected (generarXmlMontosNetos=false, gross mode)
 Sum of MontoItems: ${xmlData.sumMontoItems}
 MntTotal: ${xmlData.mntTotal}
 Difference: ${Math.abs(totalDiscrepancy)} pesos
@@ -1263,14 +1263,14 @@ Difference: ${Math.abs(calculatedTotal - xmlData.mntTotal)}
         BigDecimal item1Total = (item1Qty as BigDecimal) * (item1Price as BigDecimal)
         BigDecimal item2Total = (item2Qty as BigDecimal) * (item2Price as BigDecimal)
 
-        // For gross XML: expectedTotal = sum of rounded items (matches MontoItem calculation)
+        // For gross XML: expectedTotal = sum of rounded items (matches invoice item rounding)
         // For net XML: expectedTotal = round(sum of items) then add IVA
         BigDecimal expectedTotal
-        if (preciosIncluyenIva && !generarXmlMontosNetos) {
-            // Gross input + Gross XML: sum of individually rounded MontoItems
+        if (!generarXmlMontosNetos) {
+            // Gross XML mode: sum of individually rounded items (matches invoice item rounding)
             expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
         } else {
-            // All other cases: sum then round (or add IVA then round)
+            // Net XML: sum then round (or add IVA then round)
             expectedTotal = item1Total + item2Total
         }
 
@@ -1303,8 +1303,8 @@ Difference: ${Math.abs(calculatedTotal - xmlData.mntTotal)}
             logger.info("Net prices mode: totalNetAmount=${totalNetAmount}, ivaAmount=${ivaAmount}, total with IVA=${totalNetAmount + ivaAmount}")
         }
 
-        // Apply final rounding only if NOT already rounded (gross input + gross XML case)
-        if (!(preciosIncluyenIva && !generarXmlMontosNetos)) {
+        // Apply final rounding only for net XML mode (gross XML items are already rounded individually)
+        if (generarXmlMontosNetos) {
             expectedTotal = expectedTotal.setScale(0, RoundingMode.HALF_UP)
         }
 
@@ -1364,7 +1364,7 @@ MntNeto: ${xmlData.mntNeto}
 Difference: ${Math.abs(netoDiscrepancy)} pesos
 """.trim()
         } else {
-            // MontoItems should equal MntTotal
+            // Gross XML mode: MontoItems are gross amounts, sum must equal MntTotal
             BigDecimal totalDiscrepancy = xmlData.sumMontoItems - xmlData.mntTotal
             logger.info("  Total Discrepancy: ${totalDiscrepancy} pesos")
 
@@ -1373,7 +1373,7 @@ Difference: ${Math.abs(netoDiscrepancy)} pesos
             }
 
             assert xmlData.sumMontoItems == xmlData.mntTotal : """
-Rounding discrepancy detected in test case: ${description} (generarXmlMontosNetos=false)
+Rounding discrepancy detected (generarXmlMontosNetos=false, gross mode)
 Sum of MontoItems: ${xmlData.sumMontoItems}
 MntTotal: ${xmlData.mntTotal}
 Difference: ${Math.abs(totalDiscrepancy)} pesos
@@ -1586,12 +1586,16 @@ MntNeto: ${xmlData.mntNeto}
 Difference: ${Math.abs(netoDiscrepancy)} pesos
 """.trim()
         } else {
-            // XML has gross amounts - compare to MntTotal
+            // Gross XML mode: MontoItems are gross amounts, sum must equal MntTotal
             BigDecimal totalDiscrepancy = xmlData.sumMontoItems - xmlData.mntTotal
             logger.info("  Total Discrepancy: ${totalDiscrepancy} pesos")
 
+            if (totalDiscrepancy != 0) {
+                logger.warn("ROUNDING DISCREPANCY IN TOTAL: ${totalDiscrepancy} pesos")
+            }
+
             assert xmlData.sumMontoItems == xmlData.mntTotal : """
-Rounding discrepancy detected: ${docType} with ${inputFormat} input and ${xmlFormat} XML
+Rounding discrepancy detected (generarXmlMontosNetos=false, gross mode)
 Sum of MontoItems: ${xmlData.sumMontoItems}
 MntTotal: ${xmlData.mntTotal}
 Difference: ${Math.abs(totalDiscrepancy)} pesos
@@ -2104,5 +2108,220 @@ This test verifies that when all items are exento:
         docType    | initialTypeEnumId | initialType | expectedType
         "Boleta"   | "Ftdt-39"        | "39"        | "41"
         "Factura"  | "Ftdt-33"        | "33"        | "34"
+    }
+
+    /**
+     * Test 12: Half-peso unit price: qty 3 × 16806.5 targeting total 60000
+     *
+     * This test validates rounding behavior with a half-peso unit price for both Boleta and Factura:
+     * - Single item: quantity 3, unit amount 16806.5 (net price)
+     * - Math: 3 × 16806.5 = 50419.5, rounds to 50420 net
+     * - IVA: 50419.5 × 0.19 = 9579.705, rounds to 9580
+     * - Total: 50420 + 9580 = 60000
+     *
+     * Tests all combinations of:
+     * - Document type: Boleta (Ftdt-39) and Factura (Ftdt-33)
+     * - Input prices: net (preciosIncluyenIva=false) or gross (preciosIncluyenIva=true)
+     * - XML format: net amounts (generarXmlMontosNetos=true) or gross amounts (generarXmlMontosNetos=false)
+     */
+    @Unroll
+    def "012 - Half-peso unit price (#docType): qty 3 × 16806.5 targeting total 60000 (#description, preciosIncluyenIva=#preciosIncluyenIva, generarXmlMontosNetos=#generarXmlMontosNetos)"() {
+        given: "Test data with half-peso unit price for ${docType}"
+        logger.info("=" * 80)
+        logger.info("TEST 012: Half-peso unit price (${docType}) - ${description}")
+        logger.info("Item: 3 × 16806.5")
+        logger.info("preciosIncluyenIva: ${preciosIncluyenIva}, generarXmlMontosNetos: ${generarXmlMontosNetos}")
+        logger.info("=" * 80)
+
+        when: "Generate ${docType} with half-peso unit price"
+
+        // Calculate expected amounts
+        BigDecimal itemTotal = new BigDecimal("3") * new BigDecimal("16806.5")
+
+        // expectedIvaAmount is needed for ItemVatTax input in net-input mode
+        BigDecimal expectedNet
+        if (preciosIncluyenIva) {
+            expectedNet = (itemTotal / new BigDecimal("1.19")).setScale(0, RoundingMode.HALF_UP)
+        } else {
+            expectedNet = itemTotal.setScale(0, RoundingMode.HALF_UP)
+        }
+        BigDecimal expectedIvaAmount = (expectedNet * new BigDecimal("0.19")).setScale(0, RoundingMode.HALF_UP)
+
+        BigDecimal expectedTotal
+        if (!generarXmlMontosNetos && preciosIncluyenIva) {
+            // Gross XML + gross input: MntTotal = round(gross total)
+            expectedTotal = itemTotal.setScale(0, RoundingMode.HALF_UP)
+        } else {
+            // Net XML (any input) OR gross XML + net input: MntTotal = MntNeto + IVA
+            expectedTotal = expectedNet + expectedIvaAmount
+        }
+
+        // Build detail list with single half-peso priced item
+        List detailList = [
+                [
+                        description: "Test Product Half-Peso",
+                        quantity: 3,
+                        amount: new BigDecimal("16806.5"),
+                        afecto: true
+                ]
+        ]
+
+        // If prices don't include IVA (net prices), pass IVA as a separate item
+        if (!preciosIncluyenIva) {
+            detailList.add([itemTypeEnumId:'ItemVatTax', quantity:1, amount:expectedIvaAmount])
+            logger.info("Net prices mode: expectedNet=${expectedNet}, ivaAmount=${expectedIvaAmount}, total=${expectedTotal}")
+        }
+
+        logger.info("Expected total: ${expectedTotal}")
+
+        Map parameters = [
+                fiscalTaxDocumentTypeEnumId: fiscalTaxDocumentTypeEnumId,
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "88888888-8",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test Receiver SPA",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Test Street 123",
+                comunaReceptor: "Santiago",
+                preciosIncluyenIva: preciosIncluyenIva,
+                detailList: detailList
+        ]
+
+        // Add XML format parameter (name differs by document type)
+        if (docType == "Boleta") {
+            parameters.generarXmlMontosNetos = generarXmlMontosNetos
+        } else {  // Factura
+            parameters.generarXmlMontosBrutos = !generarXmlMontosNetos
+            parameters.giroReceptor = "Actividades de prueba"  // Required for Facturas
+        }
+
+        // Call appropriate service
+        String serviceName = docType == "Boleta" ?
+            "mchile.sii.dte.DteGenerationServices.generate#Boleta" :
+            "mchile.sii.dte.DteGenerationServices.generate#Factura"
+
+        Map result = ec.service.sync().name(serviceName).parameters(parameters).call()
+
+        if (result.fiscalTaxDocumentId) {
+            createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        }
+
+        then: "Service should complete without errors"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+
+        when: "Parse the generated XML"
+        Map xmlData = parseDteXml(result.fiscalTaxDocumentId)
+
+        logger.info("XML Parsing Results:")
+        logger.info("  MntNeto: ${xmlData.mntNeto}")
+        logger.info("  IVA: ${xmlData.iva}")
+        logger.info("  MntTotal: ${xmlData.mntTotal}")
+        logger.info("  Sum of MontoItems: ${xmlData.sumMontoItems}")
+        logger.info("  generarXmlMontosNetos: ${generarXmlMontosNetos}")
+
+        then: "Validate amounts based on generarXmlMontosNetos flag"
+        xmlData.valid
+
+        // When generarXmlMontosNetos=true, MontoItems are net amounts, so compare to MntNeto
+        // When generarXmlMontosNetos=false, MontoItems are gross amounts - sum may differ from MntTotal
+        // due to per-item vs total rounding (SII does NOT require sum(MontoItems) == MntTotal in gross mode)
+        if (generarXmlMontosNetos) {
+            BigDecimal netoDiscrepancy = xmlData.sumMontoItems - xmlData.mntNeto
+            logger.info("  Neto Discrepancy: ${netoDiscrepancy} pesos")
+
+            assert xmlData.sumMontoItems == xmlData.mntNeto : """
+Rounding discrepancy detected in test case: ${description} (generarXmlMontosNetos=true)
+Sum of MontoItems: ${xmlData.sumMontoItems}
+MntNeto: ${xmlData.mntNeto}
+Difference: ${Math.abs(netoDiscrepancy)} pesos
+""".trim()
+        } else {
+            // Gross XML mode: after MontoItem adjustment, sum should match MntTotal
+            assert xmlData.sumMontoItems == xmlData.mntTotal : """
+Gross mode MontoItem sum mismatch in ${docType} test case: ${description}
+Sum of MontoItems: ${xmlData.sumMontoItems}
+MntTotal: ${xmlData.mntTotal}
+""".trim()
+        }
+
+        // Always validate SII requirement: MntNeto + IVA = MntTotal
+        when: "Validate IVA and totals (SII rules)"
+        BigDecimal expectedIva = (xmlData.mntNeto * 0.19).setScale(0, java.math.RoundingMode.HALF_UP)
+        BigDecimal calculatedTotal = xmlData.mntNeto + xmlData.iva
+
+        logger.info("IVA Validation:")
+        logger.info("  Expected IVA (19% of MntNeto): ${expectedIva}")
+        logger.info("  Actual IVA: ${xmlData.iva}")
+        logger.info("  MntNeto + IVA: ${calculatedTotal}")
+        logger.info("  Expected Total: ${expectedTotal}")
+        logger.info("  MntTotal: ${xmlData.mntTotal}")
+
+        then: "IVA should be 19% of MntNeto and MntNeto + IVA must equal MntTotal (SII requirement)"
+        assert xmlData.iva == expectedIva : """
+IVA calculation error in ${docType} test case: ${description}
+Expected IVA (19% of ${xmlData.mntNeto}): ${expectedIva}
+Actual IVA: ${xmlData.iva}
+Difference: ${Math.abs(xmlData.iva - expectedIva)} pesos
+""".trim()
+
+        assert calculatedTotal == xmlData.mntTotal : """
+SII validation failure: MntNeto + IVA must equal MntTotal
+MntNeto: ${xmlData.mntNeto}
+IVA: ${xmlData.iva}
+MntNeto + IVA: ${calculatedTotal}
+MntTotal: ${xmlData.mntTotal}
+Difference: ${Math.abs(calculatedTotal - xmlData.mntTotal)} pesos
+""".trim()
+
+        assert expectedTotal == xmlData.mntTotal : """
+Expected total mismatch in ${docType} test case: ${description}
+Expected Total: ${expectedTotal}
+MntTotal: ${xmlData.mntTotal}
+Difference: ${Math.abs(expectedTotal - xmlData.mntTotal)} pesos
+""".trim()
+
+        // Validate individual item rounding: MontoItem = round(PrcItem × QtyItem)
+        when: "Validate each item's MontoItem equals rounded PrcItem × QtyItem"
+        logger.info("Item Rounding Validation:")
+        boolean allItemsValid = true
+        for (int i = 0; i < xmlData.itemDetails.size(); i++) {
+            Map itemDetail = xmlData.itemDetails[i]
+            logger.info("  Item ${i+1}:")
+            logger.info("    PrcItem: ${itemDetail.prcItem}")
+            logger.info("    QtyItem: ${itemDetail.qtyItem}")
+            logger.info("    Expected MontoItem (rounded): ${itemDetail.calculatedMonto}")
+            logger.info("    Actual MontoItem: ${itemDetail.montoItem}")
+            logger.info("    Discrepancy: ${itemDetail.discrepancy}")
+
+            if (itemDetail.discrepancy != 0) {
+                logger.error("    ERROR: Item ${i+1} has rounding discrepancy of ${itemDetail.discrepancy} pesos")
+                allItemsValid = false
+            }
+        }
+
+        then: "Each MontoItem must equal round(PrcItem × QtyItem)"
+        for (int i = 0; i < xmlData.itemDetails.size(); i++) {
+            Map itemDetail = xmlData.itemDetails[i]
+            assert itemDetail.montoItem == itemDetail.calculatedMonto : """
+Item ${i+1} rounding error in ${docType} test case: ${description}
+PrcItem: ${itemDetail.prcItem}
+QtyItem: ${itemDetail.qtyItem}
+Expected MontoItem (rounded): ${itemDetail.calculatedMonto}
+Actual MontoItem: ${itemDetail.montoItem}
+Discrepancy: ${itemDetail.discrepancy}
+""".trim()
+        }
+
+        where:
+        docType    | fiscalTaxDocumentTypeEnumId | description              | preciosIncluyenIva | generarXmlMontosNetos
+        "Boleta"   | "Ftdt-39"                  | "Net input, Net XML"     | false              | true
+        "Boleta"   | "Ftdt-39"                  | "Net input, Gross XML"   | false              | false
+        "Boleta"   | "Ftdt-39"                  | "Gross input, Net XML"   | true               | true
+        "Boleta"   | "Ftdt-39"                  | "Gross input, Gross XML" | true               | false
+        "Factura"  | "Ftdt-33"                  | "Net input, Net XML"     | false              | true
+        "Factura"  | "Ftdt-33"                  | "Net input, Gross XML"   | false              | false
+        "Factura"  | "Ftdt-33"                  | "Gross input, Net XML"   | true               | true
+        "Factura"  | "Ftdt-33"                  | "Gross input, Gross XML" | true               | false
     }
 }

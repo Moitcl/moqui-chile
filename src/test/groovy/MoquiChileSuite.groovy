@@ -34,6 +34,7 @@ import org.moqui.Moqui
     DTE.DteGenerationTests.class,                        // All DTE types via generate#Factura and generate#Boleta services + DTE round-trip consistency tests
     DTE.DteEnvioSignatureTests.class,                    // EnvioBOLETA and EnvioDTE outer (SetDTE) and inner (Documento) XML signature verification
     DTE.DteGenerationRoundingTests.class,                // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
+    DTE.DteHalfPesoIntegrationTests.class,               // Half-peso unit price integration tests (API and Order paths)
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)

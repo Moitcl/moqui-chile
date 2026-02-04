@@ -302,10 +302,9 @@ class MoquiDTEUtils {
                         priceItem = detailEntry.amount / (1+vatTaxRate)
                     }
                 } else if (generarXmlConMontosBrutos) {
-                    totalItem = (totalItem * (1+vatTaxRate)).setScale(0, RoundingMode.HALF_UP)
-                    if (quantity != null && quantity > 0) {
-                        priceItem = totalItem / quantity
-                    }
+                    // Convert unit price to gross first, then compute MontoItem = round(PrcItem × QtyItem)
+                    priceItem = priceItem * (1+vatTaxRate)
+                    totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
                 }
             }
 
