@@ -207,22 +207,72 @@ if (totalNeto != null) {
     else
         totalBrutoRounded = totalBrutoRounded - ((descuentoGlobalAfecto?:0.0)*(1+vatTaxRate)).setScale(0, RoundingMode.HALF_UP)
                                                 + ((recargoGlobalAfecto?:0.0)*(1+vatTaxRate)).setScale(0, RoundingMode.HALF_UP)
-    if (generarXmlMontosNetos)
+    // MntTotal formula depends on input mode to match invoice total
+    if (generarXmlMontosNetos) {
+        // Net XML: MntTotal = MntNeto + IVA (standard bottom-up)
         totalInvoice = (totalNeto?:0) + (totalIva?:0) + (totalExento?:0)
-    else
+    } else if (preciosIncluyenIva) {
+        // Gross XML + gross input: MntTotal = sum(gross MontoItems)
         totalInvoice = (totalBrutoRounded?:0) + (totalExento?:0)
+    } else {
+        // Gross XML + net input: use bottom-up to match invoice total
+        totalInvoice = (totalNetoRounded?:0) + (totalIva?:0) + (totalExento?:0)
+    }
 
-    long calculatedIva = Math.round(totalNeto * vatTaxRate)
-    if (Math.abs((totalIva ?: 0) - calculatedIva) > 0)
-        ec.message.addError("IVA mismatch with net amounts, received from details ${totalIva}, calculated from Neto: ${calculatedIva}")
+    // In gross XML mode: adjust MontoItems and derive MntNeto
+    if (!generarXmlMontosNetos) {
+        BigDecimal afectoTotal = (totalInvoice - (totalExento?:0)) as BigDecimal
+
+        // MontoItem adjustment: ensure sum(afecto MontoItems) == afectoTotal
+        BigDecimal sumMontoItems = detalleList.findAll { !it.indicadorExento }
+                .sum { (it.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) } ?: 0
+        BigDecimal montoItemDiff = afectoTotal - sumMontoItems
+        if (montoItemDiff != 0) {
+            Map lastAfectoItem = detalleList.findAll { !it.indicadorExento }.last()
+            lastAfectoItem.montoItem = (lastAfectoItem.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) + montoItemDiff
+            if (lastAfectoItem.quantity)
+                lastAfectoItem.priceItem = lastAfectoItem.montoItem / lastAfectoItem.quantity
+            ec.logger.info("Ajustando MontoItem del último ítem afecto en ${montoItemDiff} peso(s) para mantener consistencia sum(MontoItems)=${afectoTotal}")
+        }
+
+        // MntNeto derivation: find n where n + round(n × vatRate) == afectoTotal
+        if (afectoTotal > 0 && vatTaxRate > 0) {
+            BigDecimal candidateNet = afectoTotal.divide(BigDecimal.ONE + vatTaxRate, 0, RoundingMode.HALF_UP)
+            BigDecimal candidateIva = (candidateNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+            if (candidateNet + candidateIva != afectoTotal) {
+                for (int delta = -1; delta <= 1; delta++) {
+                    BigDecimal tryNet = candidateNet + delta
+                    BigDecimal tryIva = (tryNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+                    if (tryNet + tryIva == afectoTotal) {
+                        candidateNet = tryNet
+                        candidateIva = tryIva
+                        break
+                    }
+                }
+            }
+            if (candidateNet + candidateIva == afectoTotal) {
+                if (candidateNet != totalNetoRounded)
+                    ec.logger.info("Ajustando MntNeto de ${totalNetoRounded} a ${candidateNet} para mantener consistencia MntNeto + IVA = MntTotal (${afectoTotal})")
+                totalNetoRounded = candidateNet
+                totalIva = candidateIva
+            }
+        }
+    }
+
+    if (generarXmlMontosNetos) {
+        long calculatedIva = Math.round(totalNeto * vatTaxRate)
+        if (Math.abs((totalIva ?: 0) - calculatedIva) > 0)
+            ec.message.addError("IVA mismatch with net amounts, received from details ${totalIva}, calculated from Neto: ${calculatedIva}")
+    }
     montoIVARecuperable = totalIva
 } else
     totalInvoice = (totalExento?:0)
 
 // Chequeo de valores entre Invoice y calculados
-if (invoice && invoice.invoiceTotal != totalInvoice) {
-    ec.message.addError("No coinciden valores totales de Boleta, calculado: ${ec.l10n.formatCurrency(totalInvoice, 'CLP')}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, 'CLP')}")
-    return
+if (invoice) {
+    if (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) != (totalInvoice as BigDecimal).setScale(0, RoundingMode.HALF_UP)) {
+        ec.message.addError("No coinciden valores totales de Boleta, calculado: ${ec.l10n.formatCurrency(totalInvoice, 'CLP')}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, 'CLP')}")
+    }
 }
 
 idDocumento = "Bol-" + ec.l10n.format(ec.user.nowTimestamp, "yyyyMMddHHmmssSSS")
