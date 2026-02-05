@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="warmUp" noun="DteGeneration">
+        <description>
+            Warms up the DTE PDF generation pipeline by executing a fake PDF generation.
+            This pre-loads JVM classes, XSL templates, and Apache FOP to reduce first-DTE latency.
+            Called at startup by DteWarmUpToolFactory when MoitDteWarmUpEnabled is true.
+        </description>
+        <actions>
+            <log level="info" message="Starting DTE generation warm-up..."/>
+
+            <!-- Load warm-up DTE XML -->
+            <set field="xmlLocation" value="component://MoquiChile/resource/dte/warmup/warmup-dte-33.xml"/>
+            <set field="xmlRr" from="ec.resource.getLocationReference(xmlLocation)"/>
+            <if condition="!xmlRr?.exists">
+                <return error="true" message="Warm-up DTE XML not found at ${xmlLocation}"/>
+            </if>
+
+            <!-- Load both XSL templates -->
+            <set field="templatePaginaLocation" value="component://MoquiChile/resource/dte/templates/plantilla_pagina.xsl"/>
+            <set field="templateContinuoLocation" value="component://MoquiChile/resource/dte/templates/plantilla_continuo.xsl"/>
+
+            <set field="templatePaginaRr" from="ec.resource.getLocationReference(templatePaginaLocation)"/>
+            <set field="templateContinuoRr" from="ec.resource.getLocationReference(templateContinuoLocation)"/>
+
+            <if condition="!templatePaginaRr?.exists">
+                <log level="warn" message="Warm-up: Page template not found at ${templatePaginaLocation}, skipping page format warm-up"/>
+            </if>
+            <if condition="!templateContinuoRr?.exists">
+                <log level="warn" message="Warm-up: Continuous template not found at ${templateContinuoLocation}, skipping continuous format warm-up"/>
+            </if>
+
+            <set field="transformParameters" from="[:]"/>
+
+            <script><![CDATA[
+                import javax.xml.transform.stream.StreamSource
+                import javax.xml.parsers.DocumentBuilderFactory
+                import javax.xml.transform.TransformerFactory
+                import javax.xml.transform.OutputKeys
+                import javax.xml.transform.dom.DOMSource
+                import javax.xml.transform.stream.StreamResult
+                import uk.org.okapibarcode.backend.Pdf417
+                import uk.org.okapibarcode.output.SvgRenderer
+                import uk.org.okapibarcode.graphics.Color as OkapiColor
+
+                // Pre-generate PDF417 barcode SVG from TED element to warm up okapibarcode
+                def xmlInputStream = ec.resource.getLocationReference(xmlLocation).openStream()
+                def docBuilder = DocumentBuilderFactory.newInstance().with {
+                    namespaceAware = true
+                    newDocumentBuilder()
+                }
+                def doc = docBuilder.parse(xmlInputStream)
+                xmlInputStream.close()
+
+                // Find TED element (with or without namespace)
+                def tedNodes = doc.getElementsByTagNameNS("http://www.sii.cl/SiiDte", "TED")
+                if (tedNodes.length == 0) {
+                    tedNodes = doc.getElementsByTagName("TED")
+                }
+
+                if (tedNodes.length > 0) {
+                    def tedNode = tedNodes.item(0)
+
+                    // Convert TED node to cleaned string (same logic as TedBarcodeExtension.getCleaned)
+                    def transformer = TransformerFactory.newInstance().newTransformer()
+                    transformer.setOutputProperty(OutputKeys.INDENT, "no")
+                    transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
+                    transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+                    transformer.setOutputProperty(OutputKeys.METHOD, "xml")
+                    def baos = new ByteArrayOutputStream()
+                    transformer.transform(new DOMSource(tedNode), new StreamResult(baos))
+                    baos.close()
+                    def tedString = new String(baos.toByteArray(), "ISO-8859-1")
+                            .replaceAll(' xmlns="http://www.sii.cl/SiiDte"', "")
+                            .replaceAll("\n", "")
+                            .replaceAll("\r", "")
+                            .replaceAll(">\\s+<", "><")
+
+                    // Generate PDF417 barcode SVG using okapibarcode
+                    def barcode = new Pdf417()
+                    barcode.setPreferredEccLevel(5)
+                    barcode.setContent(tedString)
+
+                    def svgBaos = new ByteArrayOutputStream()
+                    def svgRenderer = new SvgRenderer(svgBaos, 0.6d, OkapiColor.WHITE, OkapiColor.BLACK, true)
+                    svgRenderer.render(barcode)
+                    svgBaos.close()
+
+                    // Base64 encode SVG and create data URI for fo:external-graphic
+                    def svgBase64 = Base64.getEncoder().encodeToString(svgBaos.toByteArray())
+                    transformParameters.tedSvgDataUri = "data:image/svg+xml;base64," + svgBase64
+
+                    ec.logger.info("Warm-up: PDF417 barcode generation completed")
+                } else {
+                    ec.logger.warn("Warm-up: TED element not found in warm-up XML, skipping barcode generation")
+                }
+
+                // Warm up page format (carta) template
+                if (templatePaginaRr?.exists) {
+                    def templatePagina = templatePaginaRr.getText()
+                    ByteArrayOutputStream pdfPagina = new ByteArrayOutputStream()
+                    try {
+                        ec.resource.xslFoTransform(
+                            new StreamSource(ec.resource.getLocationReference(xmlLocation).openStream()),
+                            new StreamSource(new ByteArrayInputStream(templatePagina.getBytes("UTF-8"))),
+                            pdfPagina, "application/pdf", transformParameters)
+                        ec.logger.info("Warm-up: Page format (carta) PDF generation completed")
+                    } catch (Exception e) {
+                        ec.logger.warn("Warm-up: Page format PDF generation failed (non-fatal): ${e.message}")
+                    } finally {
+                        pdfPagina.close()
+                    }
+                }
+
+                // Warm up continuous format (rollo) template with 80mm width
+                if (templateContinuoRr?.exists) {
+                    def templateContinuo = templateContinuoRr.getText()
+                    transformParameters.paperWidthMm = "80"
+                    ByteArrayOutputStream pdfContinuo = new ByteArrayOutputStream()
+                    try {
+                        ec.resource.xslFoTransform(
+                            new StreamSource(ec.resource.getLocationReference(xmlLocation).openStream()),
+                            new StreamSource(new ByteArrayInputStream(templateContinuo.getBytes("UTF-8"))),
+                            pdfContinuo, "application/pdf", transformParameters)
+                        ec.logger.info("Warm-up: Continuous format (rollo 80mm) PDF generation completed")
+                    } catch (Exception e) {
+                        ec.logger.warn("Warm-up: Continuous format PDF generation failed (non-fatal): ${e.message}")
+                    } finally {
+                        pdfContinuo.close()
+                    }
+                }
+            ]]></script>
+
+            <log level="info" message="DTE generation warm-up completed"/>
+        </actions>
+    </service>
+
+</services>
