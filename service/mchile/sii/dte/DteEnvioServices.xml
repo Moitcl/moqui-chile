@@ -594,13 +594,17 @@ along with this software (see the LICENSE.md file). If not, see
                 receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptorCaratula, createUnknown:false, failOnDuplicate:false]).call()
                 receiverPartyId = receiverRutResult?.partyId
                 if (receiverPartyId) {
-                    storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", receiverPartyId).call()
-                    storageBaseUrl = storageUrlOut.baseUrl
-                    documentLocation = "${storageBaseUrl}/${envEv.enumCode}/${rutEmisorCaratula}/${rutEmisorCaratula}-${envioId}.xml"
+                    envioPathResult = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#EnvioStoragePath")
+                        .parameters([partyId:receiverPartyId, envioId:envioId, envioTypeEnumCode:envEv.enumCode,
+                                     rutEmisor:rutEmisorCaratula, checkExists:true]).call()
+                    if (ec.message.hasError()) return  // Content already exists at path
+                    documentLocation = envioPathResult.fullPath
                 } else {
                     unrelatedResult = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#UnrelatedDocumentStoragePath")
                         .parameters([envioId:envioId, documentType:envEv.enumCode]).call()
-                    documentLocation = "${unrelatedResult.storagePath}/${rutEmisorCaratula}-${envioId}.xml"
+                    String cleanRut = rutEmisorCaratula.replaceAll(/[.\-]/, '')
+                    if (cleanRut.length() > 1) cleanRut = cleanRut.substring(0, cleanRut.length() - 1)
+                    documentLocation = "${unrelatedResult.storagePath}/${cleanRut}-${envioId}.xml"
                 }
                 ec.resource.getLocationReference(documentLocation).putBytes(contentBytes)
                 ec.service.sync().name("update#mchile.dte.DteEnvio").parameters([envioId:envioId, documentLocation:documentLocation, fileName:fileName]).call()
