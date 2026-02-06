@@ -1358,9 +1358,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <script>descuentoORecargoGlobalList.add(descuentoORecargoGlobal)</script>
                 </then><else>
                     <set field="orderItem" from="orderItemEV.getMap()"/>
-                    <if condition="orderItem.unitAmount">
-                        <set field="orderItem.unitAmount" from="(orderItem.unitAmount*exchangeRate).setScale(0, java.math.RoundingMode.HALF_UP)"/>
-                    </if>
+                    <!-- Note: unitAmount rounding is deferred until after sub-items are processed
+                         to check for ItemDteRoundingAdjust. If present, don't round (EECA handles it) -->
                     <if condition="orderItemEV.itemTypeEnumId == 'ItemVatTax'">
                         <set field="vatTaxItem" from="orderItem"/>
                     </if>
@@ -1417,6 +1416,19 @@ along with this software (see the LICENSE.md file). If not, see
                         </else></if>
                         <set field="first" from="false"/>
                     </iterate>
+                    <!-- Apply exchange rate and conditionally round unitAmount.
+                         When EECA creates a rounding adjustment (ajusteDecimal), it's calculated based on
+                         the original decimal unitAmount, so rounding here would break the calculation.
+                         Only round if there's no ajusteDecimal from ItemDteRoundingAdjust. -->
+                    <if condition="orderItem.unitAmount">
+                        <if condition="orderItem.ajusteDecimal"><then>
+                            <!-- Keep decimal precision when EECA rounding adjustment exists -->
+                            <set field="orderItem.unitAmount" from="orderItem.unitAmount*exchangeRate"/>
+                        </then><else>
+                            <!-- Standard behavior: apply exchange rate and round -->
+                            <set field="orderItem.unitAmount" from="(orderItem.unitAmount*exchangeRate).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                        </else></if>
+                    </if>
                     <set field="orderItem.amount" from="(orderItem.unitAmount?:0.0) + (totalDiscount/orderItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP) + (totalSurcharge/orderItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP)"/>
                     <if condition="afecto &amp;&amp; orderItem.itemTypeEnumId != 'ItemVatTax'">
                         <set field="totalNeto" from="(totalNeto ?: 0.0) + ((orderItem.amount ?: 0.0) * (orderItem.quantity ?: 1.0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
