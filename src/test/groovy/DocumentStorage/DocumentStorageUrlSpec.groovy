@@ -110,7 +110,7 @@ class DocumentStorageUrlSpec extends Specification {
 
     private void cleanupTestData() {
         // Delete party settings
-        ec.entity.find("mantle.party.PartySettingValue")
+        ec.entity.find("mantle.party.PartySetting")
             .condition("partyId", "in", [testPartyId, testTenantPartyId, testChildPartyId].findAll())
             .deleteAll()
 
@@ -146,7 +146,7 @@ class DocumentStorageUrlSpec extends Specification {
     def "should return custom baseUrl when party setting is configured"() {
         given:
         def customUrl = "aws3://custom-bucket/dte-docs"
-        ec.service.sync().name("create#mantle.party.PartySettingValue")
+        ec.service.sync().name("create#mantle.party.PartySetting")
             .parameters([
                 partyId: testPartyId,
                 partySettingTypeId: "moit.dte.DocumentStorageBaseUrl",
@@ -165,7 +165,7 @@ class DocumentStorageUrlSpec extends Specification {
     def "should inherit setting from parent party when child has no setting"() {
         given:
         def parentUrl = "aws3://parent-bucket/dte-docs"
-        ec.service.sync().name("create#mantle.party.PartySettingValue")
+        ec.service.sync().name("create#mantle.party.PartySetting")
             .parameters([
                 partyId: testPartyId,
                 partySettingTypeId: "moit.dte.DocumentStorageBaseUrl",
@@ -184,7 +184,7 @@ class DocumentStorageUrlSpec extends Specification {
     def "should resolve environment variable reference in setting value"() {
         given:
         // The setting references the environment variable
-        ec.service.sync().name("create#mantle.party.PartySettingValue")
+        ec.service.sync().name("create#mantle.party.PartySetting")
             .parameters([
                 partyId: testPartyId,
                 partySettingTypeId: "moit.dte.DocumentStorageBaseUrl",

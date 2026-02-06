@@ -40,9 +40,9 @@ class DteWarmUpToolFactory implements ToolFactory<Object> {
     @Override
     void init(ExecutionContextFactory ecf) {
         // Check if warm-up is enabled for any party
-        def enabledCount = ecf.entity.find("mantle.party.PartySettingValue")
+        def enabledCount = ecf.entity.find("mantle.party.PartySettingType")
             .condition("partySettingTypeId", "MoitDteWarmUpEnabled")
-            .condition("settingValue", "true")
+            .condition("defaultValue", "true")
             .disableAuthz().count()
 
         if (enabledCount > 0) {
