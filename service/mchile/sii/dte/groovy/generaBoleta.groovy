@@ -109,7 +109,8 @@ if (tipoDte == '39') {
     totalIva = detMap.totalIva
     if (numberAfectos > 0 && totalIva == null) {
         if (generarXmlMontosNetos)
-            totalIva = Math.round(totalNeto * vatTaxRate)
+            // SII rule: IVA = round(MntNeto × rate) where MntNeto is sum of rounded MontoItems
+            totalIva = Math.round(totalNetoRounded * vatTaxRate)
         else
             totalIva = Math.round((detMap.totalBruto / (1 + vatTaxRate)*vatTaxRate))
     }
@@ -211,55 +212,46 @@ if (totalNeto != null) {
     else
         totalBrutoRounded = totalBrutoRounded - ((descuentoGlobalAfecto?:0.0)*(1+vatTaxRate)).setScale(0, RoundingMode.HALF_UP)
                                                 + ((recargoGlobalAfecto?:0.0)*(1+vatTaxRate)).setScale(0, RoundingMode.HALF_UP)
-    // MntTotal formula depends on input mode to match invoice total
+    // MntTotal calculation depends on XML output mode
     if (generarXmlMontosNetos) {
-        // Net XML: MntTotal = MntNeto + IVA (standard bottom-up)
-        totalInvoice = (totalNeto?:0) + (totalIva?:0) + (totalExento?:0)
-    } else if (preciosIncluyenIva) {
-        // Gross XML + gross input: MntTotal = sum(gross MontoItems)
-        totalInvoice = (totalBrutoRounded?:0) + (totalExento?:0)
-    } else {
-        // Gross XML + net input: use bottom-up to match invoice total
+        // NET mode: MntTotal = MntNeto + IVA (standard SII formula)
+        // MntNeto = sum of NET MontoItems (already calculated in prepareDetails as totalNetoRounded)
         totalInvoice = (totalNetoRounded?:0) + (totalIva?:0) + (totalExento?:0)
-    }
+    } else {
+        // GROSS mode: MntTotal = sum of GROSS MontoItems (what customer pays)
+        // Then derive MntNeto and IVA backwards from MntTotal
+        totalInvoice = (totalBrutoRounded?:0) + (totalExento?:0)
 
-    // In gross XML mode: adjust MontoItems and derive MntNeto
-    if (!generarXmlMontosNetos) {
         BigDecimal afectoTotal = (totalInvoice - (totalExento?:0)) as BigDecimal
 
-        // MontoItem adjustment: ensure sum(afecto MontoItems) == afectoTotal
-        BigDecimal sumMontoItems = detalleList.findAll { !it.indicadorExento }
-                .sum { (it.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) } ?: 0
-        BigDecimal montoItemDiff = afectoTotal - sumMontoItems
-        if (montoItemDiff != 0) {
-            Map lastAfectoItem = detalleList.findAll { !it.indicadorExento }.last()
-            lastAfectoItem.montoItem = (lastAfectoItem.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) + montoItemDiff
-            if (lastAfectoItem.quantity)
-                lastAfectoItem.priceItem = lastAfectoItem.montoItem / lastAfectoItem.quantity
-            ec.logger.info("Ajustando MontoItem del último ítem afecto en ${montoItemDiff} peso(s) para mantener consistencia sum(MontoItems)=${afectoTotal}")
-        }
-
-        // MntNeto derivation: find n where n + round(n × vatRate) == afectoTotal
+        // Find MntNeto, IVA such that MntNeto + IVA = afectoTotal and IVA ≈ round(MntNeto × vatRate)
         if (afectoTotal > 0 && vatTaxRate > 0) {
             BigDecimal candidateNet = afectoTotal.divide(BigDecimal.ONE + vatTaxRate, 0, RoundingMode.HALF_UP)
             BigDecimal candidateIva = (candidateNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+
+            // Search within ±10 pesos to find exact match (wider range for multi-item documents)
             if (candidateNet + candidateIva != afectoTotal) {
-                for (int delta = -1; delta <= 1; delta++) {
+                boolean found = false
+                for (int delta = -10; delta <= 10 && !found; delta++) {
                     BigDecimal tryNet = candidateNet + delta
                     BigDecimal tryIva = (tryNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
                     if (tryNet + tryIva == afectoTotal) {
                         candidateNet = tryNet
                         candidateIva = tryIva
-                        break
+                        found = true
                     }
                 }
+                if (!found) {
+                    // No exact solution exists - use closest approximation where IVA is correctly rounded
+                    // Accept small discrepancy between MntNeto + IVA and MntTotal
+                    ec.logger.warn("No exact MntNeto + IVA = MntTotal solution found for afectoTotal=${afectoTotal}. Using MntNeto=${candidateNet}, IVA=${candidateIva}, sum=${candidateNet + candidateIva}")
+                }
             }
-            if (candidateNet + candidateIva == afectoTotal) {
-                if (candidateNet != totalNetoRounded)
-                    ec.logger.info("Ajustando MntNeto de ${totalNetoRounded} a ${candidateNet} para mantener consistencia MntNeto + IVA = MntTotal (${afectoTotal})")
-                totalNetoRounded = candidateNet
-                totalIva = candidateIva
-            }
+
+            if (candidateNet != totalNetoRounded)
+                ec.logger.info("Ajustando MntNeto de ${totalNetoRounded} a ${candidateNet} para GROSS mode (MntTotal=${afectoTotal})")
+            totalNetoRounded = candidateNet
+            totalIva = candidateIva
         }
     }
 

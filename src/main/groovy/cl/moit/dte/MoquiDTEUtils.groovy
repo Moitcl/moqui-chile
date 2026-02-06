@@ -303,7 +303,9 @@ class MoquiDTEUtils {
                     }
                 } else if (generarXmlConMontosBrutos) {
                     // Convert unit price to gross first, then compute MontoItem = round(PrcItem × QtyItem)
-                    priceItem = priceItem * (1+vatTaxRate)
+                    // Round priceItem to 6 decimal places to avoid floating-point precision issues
+                    // (e.g., 836.134... × 1.19 = 994.999999... should become 995.000000)
+                    priceItem = (priceItem * (1+vatTaxRate)).setScale(6, RoundingMode.HALF_UP)
                     totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
                 }
             }

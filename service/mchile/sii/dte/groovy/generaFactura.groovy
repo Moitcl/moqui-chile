@@ -457,53 +457,44 @@ if (totalIva == null) {
 // Calculate totalInvoice after IVA is finalized
 if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null) {
     if (generarXmlMontosBrutos) {
-        if (preciosIncluyenIva) {
-            // Gross XML + gross input: MntTotal = sum(gross MontoItems)
-            totalInvoice = (totalBrutoRounded?:0.0) + (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
-        } else {
-            // Gross XML + net input: use bottom-up to match invoice total
-            totalInvoice = (totalNetoRounded?:0.0) + (totalIva?:0.0) + (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
-        }
+        // GROSS mode: MntTotal = sum of GROSS MontoItems (what customer pays)
+        // Then derive MntNeto and IVA backwards from MntTotal
+        totalInvoice = (totalBrutoRounded?:0.0) + (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
 
         BigDecimal afectoTotal = (totalInvoice - (totalExento?:0.0) + (descuentoGlobalExento?:0.0) - (recargoGlobalExento?:0.0)) as BigDecimal
 
-        // MontoItem adjustment: ensure sum(afecto MontoItems) == afectoTotal
-        BigDecimal sumMontoItems = detalleList.findAll { !it.indicadorExento }
-                .sum { (it.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) } ?: 0
-        BigDecimal montoItemDiff = afectoTotal - sumMontoItems
-        if (montoItemDiff != 0) {
-            Map lastAfectoItem = detalleList.findAll { !it.indicadorExento }.last()
-            lastAfectoItem.montoItem = (lastAfectoItem.montoItem as BigDecimal).setScale(0, RoundingMode.HALF_UP) + montoItemDiff
-            if (lastAfectoItem.quantity)
-                lastAfectoItem.priceItem = lastAfectoItem.montoItem / lastAfectoItem.quantity
-            ec.logger.info("Ajustando MontoItem del último ítem afecto en ${montoItemDiff} peso(s) para mantener consistencia sum(MontoItems)=${afectoTotal}")
-        }
-
-        // MntNeto derivation: find n where n + round(n × vatRate) == afectoTotal
+        // Find MntNeto, IVA such that MntNeto + IVA = afectoTotal and IVA ≈ round(MntNeto × vatRate)
         if (afectoTotal > 0 && vatTaxRate > 0) {
             BigDecimal candidateNet = afectoTotal.divide(BigDecimal.ONE + vatTaxRate, 0, RoundingMode.HALF_UP)
             BigDecimal candidateIva = (candidateNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+
+            // Search within ±10 pesos to find exact match (wider range for multi-item documents)
             if (candidateNet + candidateIva != afectoTotal) {
-                for (int delta = -1; delta <= 1; delta++) {
+                boolean found = false
+                for (int delta = -10; delta <= 10 && !found; delta++) {
                     BigDecimal tryNet = candidateNet + delta
                     BigDecimal tryIva = (tryNet * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
                     if (tryNet + tryIva == afectoTotal) {
                         candidateNet = tryNet
                         candidateIva = tryIva
-                        break
+                        found = true
                     }
                 }
+                if (!found) {
+                    // No exact solution exists - use closest approximation where IVA is correctly rounded
+                    ec.logger.warn("No exact MntNeto + IVA = MntTotal solution found for afectoTotal=${afectoTotal}. Using MntNeto=${candidateNet}, IVA=${candidateIva}, sum=${candidateNet + candidateIva}")
+                }
             }
-            if (candidateNet + candidateIva == afectoTotal) {
-                if (candidateNet != totalNetoRounded)
-                    ec.logger.info("Ajustando MntNeto de ${totalNetoRounded} a ${candidateNet} para mantener consistencia MntNeto + IVA = MntTotal (${afectoTotal}) en modo bruto")
-                totalNetoRounded = candidateNet
-                totalIva = candidateIva
-            }
+
+            if (candidateNet != totalNetoRounded)
+                ec.logger.info("Ajustando MntNeto de ${totalNetoRounded} a ${candidateNet} para GROSS mode (MntTotal=${afectoTotal})")
+            totalNetoRounded = candidateNet
+            totalIva = candidateIva
         }
     } else {
-        // Net XML: MntTotal = MntNeto + IVA + MntExe
-        totalInvoice = (totalNeto?:0.0) + (totalIva?:0.0) + (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+        // Net XML: MntTotal = MntNeto (rounded sum of MontoItems) + IVA + MntExe
+        // Use totalNetoRounded (sum of individually rounded MontoItems) to match XML MntNeto
+        totalInvoice = (totalNetoRounded?:0.0) + (totalIva?:0.0) + (totalExentoRounded?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
     }
 }
 

@@ -975,19 +975,47 @@ Actual:   ${xmlData.sumMontoItems}
 
         when: "Generate Boleta with problematic rounding"
 
-        // Calculate item amounts
+        // Calculate item amounts based on input price type
         BigDecimal item1Total = (item1Qty as BigDecimal) * (item1Price as BigDecimal)
         BigDecimal item2Total = (item2Qty as BigDecimal) * (item2Price as BigDecimal)
 
-        // For gross XML: expectedTotal = sum of rounded items (matches invoice item rounding)
-        // For net XML: expectedTotal = round(sum of items) then add IVA
+        // For calculating expected total, we need to consider both input type and output type
         BigDecimal expectedTotal
+        BigDecimal IVA_FACTOR = new BigDecimal("1.19")
+        BigDecimal IVA_RATE = new BigDecimal("0.19")
+
         if (!generarXmlMontosNetos) {
-            // Gross XML mode: sum of individually rounded items (matches invoice item rounding)
-            expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
+            // Gross XML mode: MontoItems are gross amounts, MntTotal = sum of MontoItems
+            if (preciosIncluyenIva) {
+                // Gross input + Gross XML: MontoItems are already gross
+                expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
+            } else {
+                // Net input + Gross XML: Convert to gross, then sum
+                BigDecimal item1Gross = ((item1Price as BigDecimal) * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+                BigDecimal item2Gross = ((item2Price as BigDecimal) * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+                BigDecimal item1MontoGross = ((item1Qty as BigDecimal) * item1Gross).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoGross = ((item2Qty as BigDecimal) * item2Gross).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = item1MontoGross + item2MontoGross
+            }
         } else {
-            // Net XML: sum then round (or add IVA then round)
-            expectedTotal = item1Total + item2Total
+            // Net XML mode: MontoItems are net amounts, MntTotal = MntNeto + IVA
+            if (preciosIncluyenIva) {
+                // Gross input + Net XML: Convert to net for MontoItems
+                BigDecimal item1Net = (item1Price as BigDecimal).divide(IVA_FACTOR, 6, RoundingMode.HALF_UP)
+                BigDecimal item2Net = (item2Price as BigDecimal).divide(IVA_FACTOR, 6, RoundingMode.HALF_UP)
+                BigDecimal item1MontoNet = ((item1Qty as BigDecimal) * item1Net).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoNet = ((item2Qty as BigDecimal) * item2Net).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal mntNeto = item1MontoNet + item2MontoNet
+                BigDecimal iva = (mntNeto * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = mntNeto + iva
+            } else {
+                // Net input + Net XML: MontoItems are net, MntTotal = MntNeto + IVA
+                BigDecimal item1MontoNet = item1Total.setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoNet = item2Total.setScale(0, RoundingMode.HALF_UP)
+                BigDecimal mntNeto = item1MontoNet + item2MontoNet
+                BigDecimal iva = (mntNeto * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = mntNeto + iva
+            }
         }
 
         // Build detail list
@@ -1004,24 +1032,8 @@ Actual:   ${xmlData.sumMontoItems}
                 ]
         ]
 
-        // If prices don't include IVA (net prices), calculate and add IVA as a separate item
-        // This matches the behavior in IssuingRestApiServicesV1_1_3.generate#Boleta:289-291
-        if (!preciosIncluyenIva) {
-            // Calculate total net amount
-            BigDecimal totalNetAmount = item1Total + item2Total
-            // Calculate IVA (19% in Chile)
-            BigDecimal ivaAmount = (totalNetAmount * 0.19).setScale(0, java.math.RoundingMode.HALF_UP)
-            expectedTotal += ivaAmount
-            // Add IVA as an item with ItemVatTax type
-            detailList.add([itemTypeEnumId:'ItemVatTax', quantity:1, amount:ivaAmount])
-
-            logger.info("Net prices mode: totalNetAmount=${totalNetAmount}, ivaAmount=${ivaAmount}, total with IVA=${totalNetAmount + ivaAmount}")
-        }
-
-        // Apply final rounding only for net XML mode (gross XML items are already rounded individually)
-        if (generarXmlMontosNetos) {
-            expectedTotal = expectedTotal.setScale(0, RoundingMode.HALF_UP)
-        }
+        logger.info("Expected calculation: preciosIncluyenIva=${preciosIncluyenIva}, generarXmlMontosNetos=${generarXmlMontosNetos}")
+        logger.info("  expectedTotal=${expectedTotal}")
 
         Map parameters = [
                 fiscalTaxDocumentTypeEnumId: "Ftdt-39",
@@ -1259,19 +1271,47 @@ Difference: ${Math.abs(calculatedTotal - xmlData.mntTotal)}
 
         when: "Generate Factura with problematic rounding"
 
-        // Calculate item amounts
+        // Calculate item amounts based on input price type
         BigDecimal item1Total = (item1Qty as BigDecimal) * (item1Price as BigDecimal)
         BigDecimal item2Total = (item2Qty as BigDecimal) * (item2Price as BigDecimal)
 
-        // For gross XML: expectedTotal = sum of rounded items (matches invoice item rounding)
-        // For net XML: expectedTotal = round(sum of items) then add IVA
+        // For calculating expected total, we need to consider both input type and output type
         BigDecimal expectedTotal
+        BigDecimal IVA_FACTOR = new BigDecimal("1.19")
+        BigDecimal IVA_RATE = new BigDecimal("0.19")
+
         if (!generarXmlMontosNetos) {
-            // Gross XML mode: sum of individually rounded items (matches invoice item rounding)
-            expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
+            // Gross XML mode: MontoItems are gross amounts, MntTotal = sum of MontoItems
+            if (preciosIncluyenIva) {
+                // Gross input + Gross XML: MontoItems are already gross
+                expectedTotal = item1Total.setScale(0, RoundingMode.HALF_UP) + item2Total.setScale(0, RoundingMode.HALF_UP)
+            } else {
+                // Net input + Gross XML: Convert to gross, then sum
+                BigDecimal item1Gross = ((item1Price as BigDecimal) * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+                BigDecimal item2Gross = ((item2Price as BigDecimal) * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+                BigDecimal item1MontoGross = ((item1Qty as BigDecimal) * item1Gross).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoGross = ((item2Qty as BigDecimal) * item2Gross).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = item1MontoGross + item2MontoGross
+            }
         } else {
-            // Net XML: sum then round (or add IVA then round)
-            expectedTotal = item1Total + item2Total
+            // Net XML mode: MontoItems are net amounts, MntTotal = MntNeto + IVA
+            if (preciosIncluyenIva) {
+                // Gross input + Net XML: Convert to net for MontoItems
+                BigDecimal item1Net = (item1Price as BigDecimal).divide(IVA_FACTOR, 6, RoundingMode.HALF_UP)
+                BigDecimal item2Net = (item2Price as BigDecimal).divide(IVA_FACTOR, 6, RoundingMode.HALF_UP)
+                BigDecimal item1MontoNet = ((item1Qty as BigDecimal) * item1Net).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoNet = ((item2Qty as BigDecimal) * item2Net).setScale(0, RoundingMode.HALF_UP)
+                BigDecimal mntNeto = item1MontoNet + item2MontoNet
+                BigDecimal iva = (mntNeto * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = mntNeto + iva
+            } else {
+                // Net input + Net XML: MontoItems are net, MntTotal = MntNeto + IVA
+                BigDecimal item1MontoNet = item1Total.setScale(0, RoundingMode.HALF_UP)
+                BigDecimal item2MontoNet = item2Total.setScale(0, RoundingMode.HALF_UP)
+                BigDecimal mntNeto = item1MontoNet + item2MontoNet
+                BigDecimal iva = (mntNeto * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = mntNeto + iva
+            }
         }
 
         // Build detail list
@@ -1290,23 +1330,8 @@ Difference: ${Math.abs(calculatedTotal - xmlData.mntTotal)}
                 ]
         ]
 
-        // If prices don't include IVA (net prices), calculate and add IVA as a separate item
-        if (!preciosIncluyenIva) {
-            // Calculate total net amount
-            BigDecimal totalNetAmount = item1Total + item2Total
-            // Calculate IVA (19% in Chile)
-            BigDecimal ivaAmount = (totalNetAmount * 0.19).setScale(0, RoundingMode.HALF_UP)
-            expectedTotal += ivaAmount
-            // Add IVA as an item with ItemVatTax type
-            detailList.add([itemTypeEnumId:'ItemVatTax', quantity:1, amount:ivaAmount])
-
-            logger.info("Net prices mode: totalNetAmount=${totalNetAmount}, ivaAmount=${ivaAmount}, total with IVA=${totalNetAmount + ivaAmount}")
-        }
-
-        // Apply final rounding only for net XML mode (gross XML items are already rounded individually)
-        if (generarXmlMontosNetos) {
-            expectedTotal = expectedTotal.setScale(0, RoundingMode.HALF_UP)
-        }
+        logger.info("Expected calculation: preciosIncluyenIva=${preciosIncluyenIva}, generarXmlMontosNetos=${generarXmlMontosNetos}")
+        logger.info("  expectedTotal=${expectedTotal}")
 
         Map parameters = [
                 fiscalTaxDocumentTypeEnumId: "Ftdt-33",  // Factura Electrónica
@@ -2135,26 +2160,49 @@ This test verifies that when all items are exento:
 
         when: "Generate ${docType} with half-peso unit price"
 
-        // Calculate expected amounts
-        BigDecimal itemTotal = new BigDecimal("3") * new BigDecimal("16806.5")
-
-        // expectedIvaAmount is needed for ItemVatTax input in net-input mode
-        BigDecimal expectedNet
-        if (preciosIncluyenIva) {
-            expectedNet = (itemTotal / new BigDecimal("1.19")).setScale(0, RoundingMode.HALF_UP)
-        } else {
-            expectedNet = itemTotal.setScale(0, RoundingMode.HALF_UP)
-        }
-        BigDecimal expectedIvaAmount = (expectedNet * new BigDecimal("0.19")).setScale(0, RoundingMode.HALF_UP)
+        // Calculate expected amounts based on input and output modes
+        // The input amount 16806.5 is ALWAYS passed to the service
+        // When preciosIncluyenIva=true, the service treats it as gross price
+        // When preciosIncluyenIva=false, the service treats it as net price
+        BigDecimal inputAmount = new BigDecimal("16806.5")
+        BigDecimal qty = new BigDecimal("3")
+        BigDecimal IVA_FACTOR = new BigDecimal("1.19")
+        BigDecimal IVA_RATE = new BigDecimal("0.19")
 
         BigDecimal expectedTotal
-        if (!generarXmlMontosNetos && preciosIncluyenIva) {
-            // Gross XML + gross input: MntTotal = round(gross total)
-            expectedTotal = itemTotal.setScale(0, RoundingMode.HALF_UP)
+        BigDecimal expectedNet  // For IVA calculation and ItemVatTax
+
+        if (!generarXmlMontosNetos) {
+            // Gross XML mode: MontoItems are gross amounts
+            if (preciosIncluyenIva) {
+                // Gross input + Gross XML: inputAmount is gross, MontoItem = round(qty × grossPrice)
+                BigDecimal grossMontoItem = (qty * inputAmount).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = grossMontoItem
+                // Derive net from gross for IVA calculation
+                expectedNet = (grossMontoItem / IVA_FACTOR).setScale(0, RoundingMode.HALF_UP)
+            } else {
+                // Net input + Gross XML: Convert net to gross then round
+                BigDecimal grossPrice = (inputAmount * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+                BigDecimal grossMontoItem = (qty * grossPrice).setScale(0, RoundingMode.HALF_UP)
+                expectedTotal = grossMontoItem
+                // Expected net is from the input amount
+                expectedNet = (qty * inputAmount).setScale(0, RoundingMode.HALF_UP)
+            }
         } else {
-            // Net XML (any input) OR gross XML + net input: MntTotal = MntNeto + IVA
-            expectedTotal = expectedNet + expectedIvaAmount
+            // Net XML mode: MontoItems are net amounts, MntTotal = MntNeto + IVA
+            if (preciosIncluyenIva) {
+                // Gross input + Net XML: Convert gross to net for MontoItem
+                BigDecimal netPrice = inputAmount.divide(IVA_FACTOR, 6, RoundingMode.HALF_UP)
+                expectedNet = (qty * netPrice).setScale(0, RoundingMode.HALF_UP)
+            } else {
+                // Net input + Net XML: MontoItem = round(qty × netPrice)
+                expectedNet = (qty * inputAmount).setScale(0, RoundingMode.HALF_UP)
+            }
+            BigDecimal expectedIva = (expectedNet * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
+            expectedTotal = expectedNet + expectedIva
         }
+
+        BigDecimal expectedIvaAmount = (expectedNet * IVA_RATE).setScale(0, RoundingMode.HALF_UP)
 
         // Build detail list with single half-peso priced item
         List detailList = [
