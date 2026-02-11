@@ -44,7 +44,12 @@ boundary = "MoitCl-${StringUtilities.getRandomString(10)}-${StringUtilities.getR
 
 rutEnviaMap = ec.service.sync().name("mchile.GeneralServices.verify#Rut").parameter("rut", rutEnviador).call()
 rutEmisorMap = ec.service.sync().name("mchile.GeneralServices.verify#Rut").parameter("rut", rutOrganizacion).call()
-fileBytes = locationReference.openStream().readAllBytes()
+def fileStream = locationReference.openStream()
+try {
+    fileBytes = fileStream.readAllBytes()
+} finally {
+    fileStream?.close()
+}
 fileName = locationReference.getFileName()
 body = """--${boundary}\r
 Content-Disposition: form-data; name="rutSender"\r

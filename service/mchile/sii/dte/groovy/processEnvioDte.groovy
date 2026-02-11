@@ -34,6 +34,8 @@ try {
 } catch (Exception e) {
     ec.logger.error("Parsing document: ${e.toString()}")
     estadoRecepEnv = 91
+} finally {
+    inputStream?.close()
 }
 
 if (estadoRecepEnv == 0 && !MoquiDTEUtils.verifySignature(doc, "/sii:EnvioDTE/sii:SetDTE", "./sii:Caratula/sii:TmstFirmaEnv/text()")) {

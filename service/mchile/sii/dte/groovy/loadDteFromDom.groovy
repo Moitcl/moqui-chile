@@ -223,7 +223,12 @@ if (existingDteList) {
             if (ec.message.hasError())
                 return
         } else {
-            xmlInDb = ec.resource.getLocationReference(contentList.first().contentLocation).openStream().readAllBytes()
+            def xmlStream = ec.resource.getLocationReference(contentList.first().contentLocation).openStream()
+            try {
+                xmlInDb = xmlStream.readAllBytes()
+            } finally {
+                xmlStream?.close()
+            }
             dbDoc = MoquiDTEUtils.parseDocument(xmlInDb)
             Element dbDocElem = dbDoc.getDocumentElement()
             String canonicalFromDb = MoquiDTEUtils.canonicalizeXmlToString(dbDocElem).replaceAll("\\s*xmlns=\"http://www.sii.cl/SiiDte\"\\s*", " ").replaceAll(">\\s+<", "><")
