@@ -1,0 +1,270 @@
+# DTE Generation Patterns
+
+This document captures patterns and gotchas specific to Chilean DTE (Documento Tributario Electrónico) generation in the MoquiChile component.
+
+## MntTotal Calculation Modes
+
+DTE generation supports two XML output modes, each with different MntTotal calculation logic:
+
+### Net XML Mode (`generarXmlMontosNetos=true` / `generarXmlMontosBrutos=false`)
+
+In net XML mode, MontoItems contain **net** (pre-tax) amounts:
+
+```
+MntTotal = MntNeto + IVA
+```
+
+Where:
+- `MntNeto` = Sum of individually rounded net MontoItems (`totalNetoRounded`)
+- `IVA` = round(MntNeto × 0.19)
+
+**Critical**: Use `totalNetoRounded` (sum of rounded items), NOT `totalNeto` (sum of unrounded amounts).
+
+### Gross XML Mode (`generarXmlMontosNetos=false` / `generarXmlMontosBrutos=true`)
+
+In gross XML mode, MontoItems contain **gross** (tax-included) amounts:
+
+```
+MntTotal = Sum of gross MontoItems
+```
+
+Then derive MntNeto and IVA **backwards**:
+1. Start with `candidateNet = MntTotal / 1.19`
+2. Search ±10 pesos to find exact solution where `candidateNet + round(candidateNet × 0.19) = MntTotal`
+3. If no exact solution exists, use closest approximation and log warning
+
+**Why this approach**: The SII requires MntNeto + IVA = MntTotal. Due to item-level rounding, this equality may not naturally hold, so we adjust MntNeto/IVA to satisfy it.
+
+---
+
+## Net-to-Gross Price Conversion
+
+When input prices are net (`preciosIncluyenIva=false`) but output is gross XML:
+
+```groovy
+// CORRECT: Round intermediate result to avoid floating-point precision issues
+priceItem = (netPrice * IVA_FACTOR).setScale(6, RoundingMode.HALF_UP)
+totalItem = (quantity * priceItem).setScale(0, RoundingMode.HALF_UP)
+
+// WRONG: Direct multiplication causes precision loss
+// 836.134453 × 1.19 = 994.999999... instead of 995.000000
+priceItem = netPrice * IVA_FACTOR  // May produce 994.999999...
+```
+
+The 6-decimal precision ensures proper rounding when the result is close to a whole number.
+
+---
+
+## Half-Peso Unit Price Handling (ajusteDecimal)
+
+When unit prices result in non-integer line totals (e.g., qty=3 × 16806.5 = 50419.5), the EECA `enforce#RoundedTotalOrderItem` creates an `ItemDteRoundingAdjust` sub-item with `ajusteDecimal` to make the total round correctly.
+
+### How It Works
+
+1. **EECA triggers** on OrderItem create/update when `(quantity × unitAmount) % 1 != 0`
+2. **Creates sub-item** with `itemTypeEnumId="ItemDteRoundingAdjust"` and `ajusteDecimal` field
+3. **Net total becomes rounded**: 50419.5 + 0.5 = 50420
+
+### Critical: Preserve ajusteDecimal Through GROSS Conversion
+
+In `prepareDetails()`, when converting NET to GROSS mode, the `ajusteDecimal` must be included:
+
+```groovy
+// CORRECT: Include ajusteDecimal scaled to gross
+priceItem = (priceItem * (1+vatTaxRate)).setScale(6, RoundingMode.HALF_UP)
+BigDecimal ajusteDecimalGross = ajusteDecimal ? (ajusteDecimal * (1+vatTaxRate)) : 0
+totalItem = ((quantity ?: 1) * priceItem + ajusteDecimalGross).setScale(0, RoundingMode.HALF_UP)
+
+// WRONG: Loses the rounding adjustment
+totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
+// Result: 3 × 19999.735 = 59999 instead of 60000
+```
+
+### Invoice-Side Rounding: enforce#RoundedTotalInvoiceItem
+
+Unlike orders (which use an EECA), invoices get rounding adjustments **during DTE generation** via `enforce#RoundedTotalInvoiceItem`. This service is called in `generate#DteFromInvoice` **before** `get#InvoiceDisplayInfo` so that `invoice.invoiceTotal` includes the adjustments.
+
+**Why not an EECA?** Invoice items are created in many contexts (non-DTE invoices, foreign currency, etc.). Rounding adjustments are only needed for CLP invoices destined for DTE generation.
+
+**Flow:**
+```
+generate#DteFromInvoice
+  → enforce#RoundedTotalInvoiceItem    ← creates adjustments
+  → get#InvoiceDisplayInfo             ← invoiceTotal now includes adjustments
+  → get#InvoiceItemsForDte             ← picks up ItemDteRoundingAdjust subitems → sets ajusteDecimal
+  → prepareDetails()                   ← includes ajusteDecimal → totalNeto == totalNetoRounded
+  → generaFactura.groovy               ← validation at line 503 passes
+```
+
+**Idempotent**: Deletes all existing `ItemDteRoundingAdjust` items for the invoice before creating new ones, safe for DTE generation retries.
+
+### Critical: Defer unitAmount Rounding in get#OrderItemsForDte
+
+The `get#OrderItemsForDte` service must NOT round `unitAmount` before sub-items are processed:
+
+```xml
+<!-- CORRECT: Skip rounding when ajusteDecimal exists (EECA handles it) -->
+<if condition="orderItem.ajusteDecimal"><then>
+    <set field="orderItem.unitAmount" from="orderItem.unitAmount*exchangeRate"/>
+</then><else>
+    <set field="orderItem.unitAmount" from="(orderItem.unitAmount*exchangeRate).setScale(0, RoundingMode.HALF_UP)"/>
+</else></if>
+
+<!-- WRONG: Rounding before sub-item processing breaks EECA calculation -->
+<set field="orderItem.unitAmount" from="(orderItem.unitAmount*exchangeRate).setScale(0, RoundingMode.HALF_UP)"/>
+<!-- 16806.5 → 16807, but ajusteDecimal was calculated for 16806.5 -->
+```
+
+---
+
+## DTE Generation Paths
+
+DTE generation can follow different paths depending on the source. Each path uses different services for item retrieval:
+
+### Path 1: Draft Order (Direct)
+
+Used by: `draft#Boleta`, `draft#Factura` (from OrderPart directly)
+
+```
+OrderPart → get#OrderItemsForDte → prepareDetails() → DTE XML
+```
+
+### Path 2: CRM Generate (Invoice-Based)
+
+Used by: CRM `generate#DTE` workflow
+
+```
+OrderPart → create#EntireOrderPartInvoice → Invoice
+         → generate#DteFromInvoice → get#InvoiceItemsForDte → prepareDetails() → DTE XML
+```
+
+### Critical: Fixes Must Cover Both Paths
+
+When fixing item processing logic:
+
+| Issue Location | Affects Path 1 | Affects Path 2 |
+|----------------|----------------|----------------|
+| `get#OrderItemsForDte` | ✓ Yes | ✗ No |
+| `get#InvoiceItemsForDte` | ✗ No | ✓ Yes |
+| `prepareDetails()` | ✓ Yes | ✓ Yes |
+
+**Gotcha**: A fix to `get#OrderItemsForDte` does NOT fix the CRM path. The Invoice-based path uses `get#InvoiceItemsForDte` which retrieves items from InvoiceItem, not OrderItem.
+
+---
+
+## totalNeto vs totalNetoRounded
+
+The `prepareDetails()` function returns both values:
+
+| Variable | Description | Use Case |
+|----------|-------------|----------|
+| `totalNeto` | Sum of **unrounded** net amounts | Mathematical precision, IVA validation |
+| `totalNetoRounded` | Sum of **individually rounded** MontoItems | XML MntNeto value, MntTotal calculation |
+
+**Critical Rule**: For `MntTotal` calculation in net XML mode, always use `totalNetoRounded`:
+
+```groovy
+// CORRECT
+totalInvoice = (totalNetoRounded?:0) + (totalIva?:0) + (totalExento?:0)
+
+// WRONG - causes 1-3 peso discrepancies
+totalInvoice = (totalNeto?:0) + (totalIva?:0) + (totalExento?:0)
+```
+
+---
+
+## Input/Output Mode Matrix
+
+Understanding all combinations is essential for correct expected value calculation:
+
+| Input Mode | Output Mode | PrcItem Contains | MontoItem Formula | MntTotal Formula |
+|------------|-------------|------------------|-------------------|------------------|
+| Gross (`preciosIncluyenIva=true`) | Gross XML | Gross price | `round(qty × grossPrice)` | Sum of MontoItems |
+| Net (`preciosIncluyenIva=false`) | Gross XML | Gross price (converted) | `round(qty × netPrice × 1.19)` | Sum of MontoItems |
+| Gross (`preciosIncluyenIva=true`) | Net XML | Net price (converted) | `round(qty × grossPrice / 1.19)` | MntNeto + IVA |
+| Net (`preciosIncluyenIva=false`) | Net XML | Net price | `round(qty × netPrice)` | MntNeto + IVA |
+
+---
+
+## Common Pitfalls
+
+### 1. Using Wrong Total Variable
+
+```groovy
+// Symptom: 1-3 peso discrepancies between bruto and neto input modes
+// Cause: Using totalNeto instead of totalNetoRounded for MntTotal
+```
+
+### 2. Missing Intermediate Rounding
+
+```groovy
+// Symptom: PrcItem shows 994.999999 instead of 995.000000
+// Cause: Not rounding after net-to-gross conversion
+// Fix: .setScale(6, RoundingMode.HALF_UP) after multiplication
+```
+
+### 3. Assuming MntTotal = MntNeto + IVA Always
+
+```groovy
+// Symptom: Test assertions fail in gross XML mode
+// Cause: In gross mode, MntTotal is sum of MontoItems, NOT MntNeto + IVA
+// The equality is enforced by adjusting MntNeto/IVA backwards
+```
+
+### 4. Losing ajusteDecimal in GROSS Mode Conversion
+
+```groovy
+// Symptom: Boleta MntTotal is 1 peso short (e.g., 59999 instead of 60000)
+// Cause: prepareDetails() recalculates totalItem without ajusteDecimal
+// Fix: Include ajusteDecimal scaled to gross in totalItem calculation
+```
+
+### 5. Rounding unitAmount Before Sub-Item Processing
+
+```groovy
+// Symptom: Factura total wrong when using half-peso unit prices
+// Cause: get#OrderItemsForDte rounds unitAmount before capturing ajusteDecimal
+// Fix: Defer rounding until after sub-items processed, skip if ajusteDecimal exists
+```
+
+### 6. Fixing Only One Generation Path
+
+```groovy
+// Symptom: Fix works for Factura (draft path) but not Boleta (CRM path)
+// Cause: CRM path uses get#InvoiceItemsForDte, not get#OrderItemsForDte
+// Fix: Apply fixes to both services, or fix in prepareDetails() which is shared
+```
+
+---
+
+## Testing Recommendations
+
+When testing DTE generation with different input/output modes:
+
+1. **Test all 4 combinations** of input type × output type
+2. **Calculate expected values correctly** for each combination (see matrix above)
+3. **Verify equivalence**: Gross and net input with same logical amounts should produce identical XML values
+4. **Check PrcItem precision**: Ensure no floating-point artifacts like `.999999` or `.000001`
+
+See `runtime/component/agent-os/.claude/skills/moqui-testing/references/testing_patterns.md` for test patterns specific to DTE expected value calculation.
+
+---
+
+## Related Files
+
+### Core Generation
+- `service/mchile/sii/dte/groovy/generaBoleta.groovy` - Boleta (type 39/41) generation
+- `service/mchile/sii/dte/groovy/generaFactura.groovy` - Factura (type 33/34) generation
+- `src/main/groovy/cl/moit/dte/MoquiDTEUtils.groovy` - `prepareDetails()` utility function
+
+### Item Retrieval Services
+- `service/mchile/sii/dte/DteGenerationServices.xml` - Contains `get#OrderItemsForDte` and `get#InvoiceItemsForDte`
+
+### Rounding Adjustment
+- `entity/Dte.eecas.xml` - EECA `enforce#RoundedTotalOrderItem` for half-peso handling (orders)
+- `service/mchile/sii/dte/DteInternalServices.xml` - Contains `enforce#RoundedTotalOrderItem` (orders, EECA-triggered) and `enforce#RoundedTotalInvoiceItem` (invoices, called during DTE generation)
+
+### Tests
+- `src/test/groovy/DTE/DteNetBrutoEquivalenceTests.groovy` - Net/Bruto equivalence tests
+- `src/test/groovy/DTE/DteGenerationRoundingTests.groovy` - Rounding edge case tests
+- `runtime/component/moit-erp/src/test/groovy/DTE/CrmDteGenerationTests.groovy` - CRM path half-peso tests
