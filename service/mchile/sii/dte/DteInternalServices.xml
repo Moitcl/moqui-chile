@@ -406,6 +406,48 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="enforce" noun="RoundedTotalInvoiceItem">
+        <description>
+            Ensures invoice items yield rounded totals for DTE generation.
+            Creates ItemDteRoundingAdjust sub-items when qty × amount doesn't round to an integer.
+            Similar to enforce#RoundedTotalOrderItem but for invoice items, called during DTE generation.
+        </description>
+        <in-parameters>
+            <parameter name="invoiceId" required="true"/>
+        </in-parameters>
+        <actions>
+            <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
+            <if condition="invoice.currencyUomId != 'CLP'"><return/></if>
+
+            <!-- Delete all existing rounding adjustments for this invoice -->
+            <entity-delete-by-condition entity-name="mantle.account.invoice.InvoiceItem">
+                <econdition field-name="invoiceId"/>
+                <econdition field-name="itemTypeEnumId" value="ItemDteRoundingAdjust"/>
+            </entity-delete-by-condition>
+
+            <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="invoiceItemList">
+                <econdition field-name="invoiceId"/>
+                <econdition field-name="parentItemSeqId" operator="is-null"/>
+                <econdition field-name="itemTypeEnumId" operator="not-in" value="ItemSalesTax,ItemDteRoundingAdjust,ItemDiscount,ItemPromoDiscount,ItemSurcharge,ItemExpCommissionFee"/>
+            </entity-find>
+
+            <iterate list="invoiceItemList" entry="invoiceItem">
+                <set field="itemTotal" from="((invoiceItem.quantity?:1) as BigDecimal) * ((invoiceItem.amount?:0) as BigDecimal)"/>
+                <set field="montoItem" from="itemTotal.setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                <if condition="itemTotal != montoItem">
+                    <set field="roundingAdjustmentAmount" from="montoItem - itemTotal.setScale(6, java.math.RoundingMode.FLOOR)" type="BigDecimal"/>
+                    <if condition="roundingAdjustmentAmount != 0">
+                        <service-call name="create#mantle.account.invoice.InvoiceItem"
+                            in-map="[invoiceId:invoiceId, itemTypeEnumId:'ItemDteRoundingAdjust',
+                                    description:'Ajuste redondeo DTE (precio ' + invoiceItem.amount + ', cantidad ' + (invoiceItem.quantity?:1) + ', montoItem ' + montoItem + ')',
+                                    quantity:1, amount:roundingAdjustmentAmount,
+                                    parentItemSeqId:invoiceItem.invoiceItemSeqId]"/>
+                    </if>
+                </if>
+            </iterate>
+        </actions>
+    </service>
+
     <service verb="calculate" noun="FechaLimiteAccionSii">
         <in-parameters>
             <parameter name="fiscalTaxDocumentId"/>
