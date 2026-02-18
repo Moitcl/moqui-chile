@@ -238,7 +238,51 @@ along with this software (see the LICENSE.md file). If not, see
 
             <service-call name="mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfo" in-map="[invoiceId:invoiceId]" out-map="context"/>
 
-            <service-call name="mchile.sii.dte.DteInternalServices.enforce#RoundedTotalInvoiceItem" in-map="[invoiceId:invoiceId]"/>
+            <!-- Skip enforce for gross mode DTEs: net rounding adjustments break gross MontoItem calculations -->
+            <set field="useGrossMode" from="false"/>
+            <!-- Boletas always use gross mode -->
+            <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41']">
+                <set field="useGrossMode" from="true"/>
+            </if>
+            <!-- NC/ND: inherit gross mode from referenced DTE's invoice -->
+            <if condition="!useGrossMode &amp;&amp; fiscalTaxDocumentTypeEnumId in ['Ftdt-61', 'Ftdt-56']">
+                <entity-find entity-name="mchile.dte.ReferenciaDteAndFiscalCode" list="preCheckRefList">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="referenciaTypeEnumId" value="RefDteTypeInvoice"/>
+                </entity-find>
+                <if condition="preCheckRefList">
+                    <set field="preCheckRef" from="preCheckRefList.first"/>
+                    <!-- Find the referenced DTE to get its invoice -->
+                    <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="refDteList" limit="1">
+                        <econdition field-name="issuerPartyId" from="issuerPartyId"/>
+                        <econdition field-name="fiscalTaxDocumentTypeEnumId" from="preCheckRef.fiscalTaxDocumentTypeEnumId"/>
+                        <econdition field-name="fiscalTaxDocumentNumber" from="preCheckRef.folio as Integer"/>
+                    </entity-find>
+                    <if condition="refDteList &amp;&amp; refDteList.first.invoiceId">
+                        <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="refInvoice"
+                            auto-field-map="[invoiceId:refDteList.first.invoiceId]"/>
+                        <!-- Use montosBrutos field, with type-based fallback for existing data without the field -->
+                        <if condition="refInvoice?.montosBrutos == 'Y' || (refInvoice?.montosBrutos == null &amp;&amp; preCheckRef.fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
+                            <set field="useGrossMode" from="true"/>
+                            <set field="generarXmlMontosBrutos" from="true"/>
+                            <set field="preciosIncluyenIva" from="false"/>
+                        </if>
+                    </if>
+                </if>
+            </if>
+
+            <!-- Persist gross/net mode on the invoice -->
+            <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, montosBrutos:useGrossMode ? 'Y' : 'N']"/>
+
+            <if condition="!useGrossMode"><then>
+                <service-call name="mchile.sii.dte.DteInternalServices.enforce#RoundedTotalInvoiceItem" in-map="[invoiceId:invoiceId]"/>
+            </then><else>
+                <!-- Clean up any existing rounding adjustments from previous attempts -->
+                <entity-delete-by-condition entity-name="mantle.account.invoice.InvoiceItem">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="itemTypeEnumId" value="ItemDteRoundingAdjust"/>
+                </entity-delete-by-condition>
+            </else></if>
 
             <service-call name="mantle.account.InvoiceServices.get#InvoiceDisplayInfo" in-map="[invoiceId:invoiceId]" out-map="context"/>
 
@@ -313,7 +357,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <return error="true" message="Reference has no invoiceId associated (reference ${dteReferenciaList.first.referenciaId})"/>
                         </if>
                         <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoiceReferencia" auto-field-map="[invoiceId:dteReferenciaList.first.invoiceId]"/>
-                        <if condition="invoice.invoiceTotal != null &amp;&amp; invoice.invoiceTotal != 0 &amp;&amp; invoice.invoiceTotal == invoiceReferencia.invoiceTotal">
+                        <if condition="invoice.invoiceTotal != null &amp;&amp; invoice.invoiceTotal != 0 &amp;&amp; invoice.invoiceTotal.setScale(0, java.math.RoundingMode.HALF_UP) == invoiceReferencia.invoiceTotal.setScale(0, java.math.RoundingMode.HALF_UP)">
                             <then>
                                 <set field="referencia.codigoReferenciaEnumId" value="MCHRefDteCodeAnula"/>
                             </then>
@@ -1257,9 +1301,9 @@ along with this software (see the LICENSE.md file). If not, see
                                 <set field="totalSurchargeOriginCurrency" from="totalSurchargeOriginCurrency + ec.l10n.roundCurrency(subitem.originAmount*subitem.quantity as BigDecimal, subitem.originCurrencyUomId)"/>
                             </if>
                         </else-if><else-if condition="subitem.itemTypeEnumId == 'ItemDteRoundingAdjust'">
-                            <set field="invoiceItem.ajusteDecimal" from="invoiceItem.ajusteDecimal?:0 + subitem.amount*subitem.quantity"/>
+                            <set field="invoiceItem.ajusteDecimal" from="(invoiceItem.ajusteDecimal?:0) + subitem.amount*subitem.quantity"/>
                         </else-if><else-if condition="subitem.itemTypeEnumId == 'ItemLiquidacionDocumentDetail'">
-                            <set field="invoiceItem.cantidadDocumentosLiquidados" from="invoiceItem.cantidadDocumentosLiquidados?:0 + subitem.quantity"/>
+                            <set field="invoiceItem.cantidadDocumentosLiquidados" from="(invoiceItem.cantidadDocumentosLiquidados?:0) + subitem.quantity"/>
                             <entity-find-one entity-name="moqui.basic.Enumeration" auto-field-map="[enumId:subitem.description]" value-field="foundDteType"/>
                             <if condition="foundDteType == null"><then>
                                 <return error="true" message="Invalid ItemLiquidacionDocumentDetail in invoice subItem, did not find enum ${invoiceItem.description}"/>

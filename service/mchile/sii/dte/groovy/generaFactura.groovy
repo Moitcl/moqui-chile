@@ -443,8 +443,8 @@ if (generarXmlMontosBrutos) {
     // Gross XML mode: use totalNetoRounded for calculation
     calculatedIva = (((totalNetoRounded ?: 0.0) as BigDecimal) * ((vatTaxRate ?: 0.0) as BigDecimal)).setScale(0, RoundingMode.HALF_UP)
 } else {
-    // Net XML mode: use totalNeto for calculation
-    calculatedIva = (((totalNeto ?: 0.0) as BigDecimal) * ((vatTaxRate ?: 0.0) as BigDecimal)).setScale(0, RoundingMode.HALF_UP)
+    // Net XML mode: use totalNetoRounded for calculation (consistent with gross mode)
+    calculatedIva = (((totalNetoRounded ?: 0.0) as BigDecimal) * ((vatTaxRate ?: 0.0) as BigDecimal)).setScale(0, RoundingMode.HALF_UP)
 }
 
 if (totalIva == null) {
