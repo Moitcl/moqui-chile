@@ -65,20 +65,22 @@ When unit prices result in non-integer line totals (e.g., qty=3 × 16806.5 = 504
 2. **Creates sub-item** with `itemTypeEnumId="ItemDteRoundingAdjust"` and `ajusteDecimal` field
 3. **Net total becomes rounded**: 50419.5 + 0.5 = 50420
 
-### Critical: Preserve ajusteDecimal Through GROSS Conversion
+### Critical: Preserve ajusteDecimal Through GROSS Conversion (Orders Only)
 
-In `prepareDetails()`, when converting NET to GROSS mode, the `ajusteDecimal` must be included:
+In `prepareDetails()`, when converting NET to GROSS mode **for order-originated items**, the `ajusteDecimal` must be included:
 
 ```groovy
-// CORRECT: Include ajusteDecimal scaled to gross
+// CORRECT for orders: Include ajusteDecimal scaled to gross
 priceItem = (priceItem * (1+vatTaxRate)).setScale(6, RoundingMode.HALF_UP)
 BigDecimal ajusteDecimalGross = ajusteDecimal ? (ajusteDecimal * (1+vatTaxRate)) : 0
 totalItem = ((quantity ?: 1) * priceItem + ajusteDecimalGross).setScale(0, RoundingMode.HALF_UP)
 
-// WRONG: Loses the rounding adjustment
+// WRONG for orders: Loses the rounding adjustment
 totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
 // Result: 3 × 19999.735 = 59999 instead of 60000
 ```
+
+**IMPORTANT: For invoices, enforce adjustments are SKIPPED in gross mode** (see next section).
 
 ### Invoice-Side Rounding: enforce#RoundedTotalInvoiceItem
 
@@ -86,7 +88,12 @@ Unlike orders (which use an EECA), invoices get rounding adjustments **during DT
 
 **Why not an EECA?** Invoice items are created in many contexts (non-DTE invoices, foreign currency, etc.). Rounding adjustments are only needed for CLP invoices destined for DTE generation.
 
-**Flow:**
+**Critical: enforce is SKIPPED for gross mode DTEs.** When net rounding adjustments (`ajusteDecimal`) are scaled by ×1.19 for gross mode, they corrupt the natural gross rounding that `round(qty × grossPrice, 0)` produces. Example:
+- Net: qty=2 × 1148.7395 = 2297.479, montoItem=2297, adjustment=-0.48
+- Gross WITHOUT adjust: round(2 × 1367.000005) = round(2734.00001) = 2734 (correct)
+- Gross WITH adjust: round(2734.00001 + (-0.48×1.19)) = round(2733.429) = 2733 (wrong!)
+
+**Flow (net mode — Facturas, Notas de Crédito referencing Facturas):**
 ```
 generate#DteFromInvoice
   → enforce#RoundedTotalInvoiceItem    ← creates adjustments
@@ -96,7 +103,38 @@ generate#DteFromInvoice
   → generaFactura.groovy               ← validation at line 503 passes
 ```
 
+**Flow (gross mode — Boletas, NCs referencing Boletas):**
+```
+generate#DteFromInvoice
+  → [skip enforce, delete existing adjustments]
+  → get#InvoiceDisplayInfo             ← invoiceTotal is net items + VAT
+  → get#InvoiceItemsForDte             ← no adjustments, ajusteDecimal=null
+  → prepareDetails()                   ← converts net→gross, round(qty×gross) is naturally integer
+  → generaFactura/Boleta.groovy        ← gross backward derivation of MntNeto/IVA
+```
+
 **Idempotent**: Deletes all existing `ItemDteRoundingAdjust` items for the invoice before creating new ones, safe for DTE generation retries.
+
+### NC/ND Gross Mode Inheritance via Invoice.montosBrutos
+
+When generating a Nota de Crédito or Nota de Débito, the document must use the same gross/net mode as the referenced DTE. This is tracked by the `Invoice.montosBrutos` field (text-indicator: `"Y"` = gross, `"N"` = net).
+
+**Setting the field:**
+- **DTE generation** (`generate#DteFromInvoice`): Sets `montosBrutos` before any item processing
+- **DTE import** (`create#InvoiceFromDte`): Sets from `parsedDteXmlMap.montosBrutos` (detected from XML `MntBruto`/`IndMntNeto`)
+
+**Reading the field (NC/ND generation):**
+```
+generate#DteFromInvoice (for NC)
+  → Find referenced DTE via ReferenciaDte
+  → Look up referenced FiscalTaxDocument → its invoiceId → Invoice
+  → Check refInvoice.montosBrutos:
+      "Y" → gross mode (generarXmlMontosBrutos=true, skip enforce)
+      "N" → net mode (enforce normally)
+      null → fallback: check DTE type (Ftdt-39/41 → gross, others → net)
+```
+
+**Backward compatibility**: The `null` fallback handles existing data where `montosBrutos` wasn't yet populated.
 
 ### Critical: Defer unitAmount Rounding in get#OrderItemsForDte
 
