@@ -46,6 +46,7 @@ class DteNetBrutoEquivalenceTests extends Specification {
     @Shared String testIssuerPartyId
     @Shared String testReceiverPartyId
     @Shared List createdFiscalTaxDocumentIds = []
+    @Shared List<String> createdInvoiceIds = []
 
     // IVA rate in Chile
     static final BigDecimal IVA_RATE = new BigDecimal("0.19")
@@ -101,6 +102,7 @@ class DteNetBrutoEquivalenceTests extends Specification {
 
         ec.entity.tempSetSequencedIdPrimary("mchile.dte.FiscalTaxDocument", 96000, 10)
         ec.entity.tempSetSequencedIdPrimary("mantle.party.Party", 96000, 10)
+        ec.entity.tempSetSequencedIdPrimary("mantle.account.invoice.Invoice", 96000, 10)
 
         initializeTestData()
         logger.info("Test data initialization completed")
@@ -117,6 +119,7 @@ class DteNetBrutoEquivalenceTests extends Specification {
 
         ec.entity.tempResetSequencedIdPrimary("mchile.dte.FiscalTaxDocument")
         ec.entity.tempResetSequencedIdPrimary("mantle.party.Party")
+        ec.entity.tempResetSequencedIdPrimary("mantle.account.invoice.Invoice")
 
         ec.destroy()
     }
@@ -842,6 +845,301 @@ MntTotal mismatch between bruto and neto input:
 """.trim()
     }
 
+    // ==================== NC/ND Gross Mode Inheritance Tests ====================
+    // Tests use generate#DteFromInvoice (the invoice→DTE path) which sets montosBrutos on the invoice
+
+    def "012 - montosBrutos field is persisted as Y for Boleta (type 39)"() {
+        when: "Create a sales invoice for Boleta generation"
+        Map invoiceResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testIssuerPartyId,
+                toPartyId: testReceiverPartyId,
+                invoiceTypeEnumId: "InvoiceSales",
+                statusId: "InvoiceInProcess",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String invoiceId = invoiceResult.invoiceId
+        if (invoiceId) createdInvoiceIds.add(invoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: invoiceId, itemTypeEnumId: "ItemSales",
+                description: "Test Boleta Item", quantity: 2, amount: 5950]).call()
+
+        // Add IVA to invoice (generate#DteFromInvoice expects invoiceTotal to include tax)
+        ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+            .parameters([invoiceId: invoiceId]).call()
+
+        then: "Invoice should be created"
+        invoiceId != null
+        !ec.message.hasError()
+
+        when: "Generate Boleta (Ftdt-39) via generate#DteFromInvoice"
+        ec.message.clearAll()
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: invoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-39", sendToSii: false]).call()
+
+        if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("Boleta generation errors: ${ec.message.getErrorsString()}")
+
+        then: "Boleta should be generated without errors"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+
+        when: "Reload the invoice to check montosBrutos"
+        EntityValue invoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", invoiceId).one()
+
+        then: "montosBrutos should be 'Y' for Boleta (always gross mode)"
+        invoice != null
+        invoice.montosBrutos == 'Y'
+    }
+
+    def "013 - montosBrutos field is persisted as N for Factura (type 33)"() {
+        when: "Create a sales invoice for Factura generation"
+        Map invoiceResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testIssuerPartyId,
+                toPartyId: testReceiverPartyId,
+                invoiceTypeEnumId: "InvoiceSales",
+                statusId: "InvoiceInProcess",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String invoiceId = invoiceResult.invoiceId
+        if (invoiceId) createdInvoiceIds.add(invoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: invoiceId, itemTypeEnumId: "ItemSales",
+                description: "Test Factura Item", quantity: 2, amount: 5000]).call()
+
+        // Add IVA to invoice (generate#DteFromInvoice expects invoiceTotal to include tax)
+        ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+            .parameters([invoiceId: invoiceId]).call()
+
+        then: "Invoice should be created"
+        invoiceId != null
+        !ec.message.hasError()
+
+        when: "Generate Factura (Ftdt-33) via generate#DteFromInvoice"
+        ec.message.clearAll()
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: invoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-33", sendToSii: false]).call()
+
+        if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("Factura generation errors: ${ec.message.getErrorsString()}")
+
+        then: "Factura should be generated without errors"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+
+        when: "Reload the invoice to check montosBrutos"
+        EntityValue invoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", invoiceId).one()
+
+        then: "montosBrutos should be 'N' for Factura (net mode)"
+        invoice != null
+        invoice.montosBrutos == 'N'
+    }
+
+    def "014 - NC from Boleta inherits gross mode (montosBrutos=Y)"() {
+        when: "Create and generate a Boleta as the original DTE"
+        Map boletaInvResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testIssuerPartyId,
+                toPartyId: testReceiverPartyId,
+                invoiceTypeEnumId: "InvoiceSales",
+                statusId: "InvoiceInProcess",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String boletaInvoiceId = boletaInvResult.invoiceId
+        if (boletaInvoiceId) createdInvoiceIds.add(boletaInvoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: boletaInvoiceId, itemTypeEnumId: "ItemSales",
+                description: "Original Boleta Item", quantity: 1, amount: 10000]).call()
+
+        ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+            .parameters([invoiceId: boletaInvoiceId]).call()
+
+        Map boletaResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: boletaInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-39", sendToSii: false]).call()
+
+        if (boletaResult?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(boletaResult.fiscalTaxDocumentId)
+
+        then: "Boleta should be generated"
+        !ec.message.hasError()
+        boletaResult.fiscalTaxDocumentId
+
+        when: "Get the Boleta's folio and verify montosBrutos='Y'"
+        EntityValue boletaFtd = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", boletaResult.fiscalTaxDocumentId).one()
+        String boletaFolio = boletaFtd.fiscalTaxDocumentNumber.toString()
+
+        EntityValue boletaInvoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", boletaInvoiceId).one()
+
+        then: "Boleta invoice should have montosBrutos='Y'"
+        boletaFolio != null
+        boletaInvoice?.montosBrutos == 'Y'
+
+        when: "Create NC (CreditMemo) referencing the Boleta"
+        ec.message.clearAll()
+
+        Map ncInvoiceResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testReceiverPartyId,
+                toPartyId: testIssuerPartyId,
+                invoiceTypeEnumId: "InvoiceCreditMemo",
+                statusId: "InvoiceIncoming",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String ncInvoiceId = ncInvoiceResult.invoiceId
+        if (ncInvoiceId) createdInvoiceIds.add(ncInvoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: ncInvoiceId, itemTypeEnumId: "ItemSales",
+                description: "NC - Anula Boleta", quantity: 1, amount: 10000]).call()
+
+        ec.service.sync().name("create#mchile.dte.ReferenciaDte")
+            .parameters([
+                invoiceId: ncInvoiceId,
+                referenciaTypeEnumId: "RefDteTypeInvoice",
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                folio: boletaFolio,
+                razonReferencia: "Anula documento",
+                fecha: ec.user.nowTimestamp,
+                codigoReferenciaEnumId: "MCHRefDteCodeAnula"
+            ]).call()
+
+        then: "NC invoice should be created"
+        ncInvoiceId != null
+        !ec.message.hasError()
+
+        when: "Generate NC (Ftdt-61) via generate#DteFromInvoice"
+        ec.message.clearAll()
+
+        Map ncResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+                sendToSii: false]).call()
+
+        if (ncResult?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(ncResult.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("NC generation errors: ${ec.message.getErrorsString()}")
+
+        then: "NC should be generated without errors"
+        !ec.message.hasError()
+        ncResult.fiscalTaxDocumentId
+
+        when: "Verify NC invoice inherited montosBrutos='Y' from Boleta"
+        EntityValue ncInvoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", ncInvoiceId).one()
+
+        then: "NC invoice should inherit gross mode from referenced Boleta"
+        ncInvoice != null
+        ncInvoice.montosBrutos == 'Y'
+    }
+
+    def "015 - NC from Factura uses net mode (montosBrutos=N)"() {
+        when: "Create and generate a Factura as the original DTE"
+        Map facturaInvResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testIssuerPartyId,
+                toPartyId: testReceiverPartyId,
+                invoiceTypeEnumId: "InvoiceSales",
+                statusId: "InvoiceInProcess",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String facturaInvoiceId = facturaInvResult.invoiceId
+        if (facturaInvoiceId) createdInvoiceIds.add(facturaInvoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: facturaInvoiceId, itemTypeEnumId: "ItemSales",
+                description: "Original Factura Item", quantity: 1, amount: 10000]).call()
+
+        ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+            .parameters([invoiceId: facturaInvoiceId]).call()
+
+        Map facturaResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: facturaInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-33", sendToSii: false]).call()
+
+        if (facturaResult?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(facturaResult.fiscalTaxDocumentId)
+
+        then: "Factura should be generated"
+        !ec.message.hasError()
+        facturaResult.fiscalTaxDocumentId
+
+        when: "Get the Factura's folio and verify montosBrutos='N'"
+        EntityValue facturaFtd = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", facturaResult.fiscalTaxDocumentId).one()
+        String facturaFolio = facturaFtd.fiscalTaxDocumentNumber.toString()
+
+        EntityValue facturaInvoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", facturaInvoiceId).one()
+
+        then: "Factura invoice should have montosBrutos='N'"
+        facturaFolio != null
+        facturaInvoice?.montosBrutos == 'N'
+
+        when: "Create NC (CreditMemo) referencing the Factura"
+        ec.message.clearAll()
+
+        Map ncInvoiceResult = ec.service.sync().name("mantle.account.InvoiceServices.create#Invoice")
+            .parameters([
+                fromPartyId: testReceiverPartyId,
+                toPartyId: testIssuerPartyId,
+                invoiceTypeEnumId: "InvoiceCreditMemo",
+                statusId: "InvoiceIncoming",
+                currencyUomId: "CLP",
+                invoiceDate: ec.user.nowTimestamp
+            ]).call()
+        String ncInvoiceId = ncInvoiceResult.invoiceId
+        if (ncInvoiceId) createdInvoiceIds.add(ncInvoiceId)
+
+        ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+            .parameters([invoiceId: ncInvoiceId, itemTypeEnumId: "ItemSales",
+                description: "NC - Anula Factura", quantity: 1, amount: 10000]).call()
+
+        ec.service.sync().name("create#mchile.dte.ReferenciaDte")
+            .parameters([
+                invoiceId: ncInvoiceId,
+                referenciaTypeEnumId: "RefDteTypeInvoice",
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                folio: facturaFolio,
+                razonReferencia: "Anula documento",
+                fecha: ec.user.nowTimestamp,
+                codigoReferenciaEnumId: "MCHRefDteCodeAnula"
+            ]).call()
+
+        then: "NC invoice should be created"
+        ncInvoiceId != null
+        !ec.message.hasError()
+
+        when: "Generate NC (Ftdt-61) via generate#DteFromInvoice"
+        ec.message.clearAll()
+
+        Map ncResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+                sendToSii: false]).call()
+
+        if (ncResult?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(ncResult.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("NC generation errors: ${ec.message.getErrorsString()}")
+
+        then: "NC should be generated without errors"
+        !ec.message.hasError()
+        ncResult.fiscalTaxDocumentId
+
+        when: "Verify NC invoice inherited montosBrutos='N' from Factura"
+        EntityValue ncInvoice = ec.entity.find("mantle.account.invoice.Invoice")
+            .condition("invoiceId", ncInvoiceId).one()
+
+        then: "NC invoice should inherit net mode from referenced Factura"
+        ncInvoice != null
+        ncInvoice.montosBrutos == 'N'
+    }
+
     // ==================== Infrastructure ====================
 
     private void initializeTestData() {
@@ -851,6 +1149,9 @@ MntTotal mismatch between bruto and neto input:
 
             ec.service.sync().name("create#mantle.party.Party")
                 .parameters([partyId: testPartyId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+
+            ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: testPartyId, organizationName: "Test Net/Bruto Equivalence Organization"]).call()
 
             if (ec.message.hasError()) {
                 ec.message.clearErrors()
@@ -862,8 +1163,11 @@ MntTotal mismatch between bruto and neto input:
             ec.service.sync().name("create#mantle.party.PartyRole")
                 .parameters([partyId: testIssuerPartyId, roleTypeId: "OrgInternal"]).call()
 
+            // Bypass check#Rut EECA: duplicate RUT may exist from other test classes with incomplete cleanup
+            boolean wasDisabled = ec.artifactExecution.disableEntityEca()
             ec.service.sync().name("create#mantle.party.PartyIdentification")
                 .parameters([partyId: testIssuerPartyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "55555555-5"]).call()
+            if (!wasDisabled) ec.artifactExecution.enableEntityEca()
 
             ec.service.sync().name("create#mchile.dte.PartyDteParams")
                 .parameters([
@@ -894,6 +1198,9 @@ MntTotal mismatch between bruto and neto input:
             ec.service.sync().name("create#mantle.party.Party")
                 .parameters([partyId: testRecvId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
 
+            ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: testRecvId, organizationName: "Test Receiver Organization"]).call()
+
             if (ec.message.hasError()) {
                 ec.message.clearErrors()
                 throw new Exception("Could not create test receiver party")
@@ -904,16 +1211,40 @@ MntTotal mismatch between bruto and neto input:
 
             this.testReceiverPartyId = testRecvId
 
+            // Bypass check#Rut EECA: duplicate RUT may exist from other test classes with incomplete cleanup
+            wasDisabled = ec.artifactExecution.disableEntityEca()
             ec.service.sync().name("create#mantle.party.PartyIdentification")
                 .parameters([partyId: testReceiverPartyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "88888888-8"]).call()
+            if (!wasDisabled) ec.artifactExecution.enableEntityEca()
 
             if (ec.message.hasError()) {
                 ec.message.clearErrors()
             }
 
-            // Generate CAFs for Boleta (tipo 39) and Factura (tipo 33)
+            // Create Party Giro for receiver (required for NC generation via generate#DteFromInvoice)
+            ec.service.sync().name("create#mchile.dte.PartyGiro")
+                .parameters([giroId: testReceiverPartyId + "-GIRO", partyId: testReceiverPartyId, isPrimary: "Y", description: "Giro Receptor Prueba"]).call()
+
+            if (ec.message.hasError()) { ec.message.clearErrors() }
+
+            // Create PostalTax address for receiver (required by get#ReceiverInfo for Factura type 33)
+            Map cmResult = ec.service.sync().name("mantle.party.ContactServices.create#PostalAddress")
+                .parameters([
+                    partyId: testReceiverPartyId,
+                    contactMechPurposeId: "PostalTax",
+                    address1: "Test Street 123",
+                    city: "Santiago",
+                    stateProvinceGeoId: "CHL_13123",
+                    countryGeoId: "CHL",
+                    postalCode: "8320000"
+                ]).call()
+
+            if (ec.message.hasError()) { ec.message.clearErrors() }
+
+            // Generate CAFs for Boleta (tipo 39), Factura (tipo 33), and Nota de Credito (tipo 61)
             generateTestCaf("39", "Ftdt-39")
             generateTestCaf("33", "Ftdt-33")
+            generateTestCaf("61", "Ftdt-61")
 
             logger.info("Test data initialized: issuer=${testIssuerPartyId}, receiver=${testReceiverPartyId}")
         } finally {
@@ -1037,7 +1368,23 @@ q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
         ec.artifactExecution.disableAuthz()
 
         try {
+            // Clean up created invoices and their items
+            for (String invoiceId in createdInvoiceIds) {
+                ec.entity.find("mantle.account.invoice.InvoiceItem")
+                    .condition("invoiceId", invoiceId).deleteAll()
+                ec.entity.find("mchile.dte.ReferenciaDte")
+                    .condition("invoiceId", invoiceId).deleteAll()
+                ec.entity.find("mantle.account.invoice.Invoice")
+                    .condition("invoiceId", invoiceId).deleteAll()
+            }
+
             for (String fiscalTaxDocumentId in createdFiscalTaxDocumentIds) {
+                ec.entity.find("mchile.dte.FiscalTaxDocumentContent")
+                    .condition("fiscalTaxDocumentId", fiscalTaxDocumentId).deleteAll()
+                ec.entity.find("mchile.dte.FiscalTaxDocumentAttributes")
+                    .condition("fiscalTaxDocumentId", fiscalTaxDocumentId).deleteAll()
+                ec.entity.find("mchile.dte.ReferenciaDte")
+                    .condition("fiscalTaxDocumentId", fiscalTaxDocumentId).deleteAll()
                 ec.entity.find("mchile.dte.FiscalTaxDocument")
                     .condition("fiscalTaxDocumentId", fiscalTaxDocumentId)
                     .deleteAll()

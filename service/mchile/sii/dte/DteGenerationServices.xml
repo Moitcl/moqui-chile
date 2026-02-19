@@ -274,15 +274,11 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- Persist gross/net mode on the invoice -->
             <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, montosBrutos:useGrossMode ? 'Y' : 'N']"/>
 
-            <if condition="!useGrossMode"><then>
+            <!-- Skip enforce for gross mode: existing EECA rounding adjustments (ajusteDecimal) are needed
+                 for correct gross MontoItem calculation (ajusteDecimal*1.19 ensures gross total matches invoice total) -->
+            <if condition="!useGrossMode">
                 <service-call name="mchile.sii.dte.DteInternalServices.enforce#RoundedTotalInvoiceItem" in-map="[invoiceId:invoiceId]"/>
-            </then><else>
-                <!-- Clean up any existing rounding adjustments from previous attempts -->
-                <entity-delete-by-condition entity-name="mantle.account.invoice.InvoiceItem">
-                    <econdition field-name="invoiceId"/>
-                    <econdition field-name="itemTypeEnumId" value="ItemDteRoundingAdjust"/>
-                </entity-delete-by-condition>
-            </else></if>
+            </if>
 
             <service-call name="mantle.account.InvoiceServices.get#InvoiceDisplayInfo" in-map="[invoiceId:invoiceId]" out-map="context"/>
 

@@ -419,7 +419,19 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
             <if condition="invoice.currencyUomId != 'CLP'"><return/></if>
 
-            <!-- Delete all existing rounding adjustments for this invoice -->
+            <!-- Find existing rounding adjustments to clean up OrderItemBilling references -->
+            <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="existingRoundingItems">
+                <econdition field-name="invoiceId"/>
+                <econdition field-name="itemTypeEnumId" value="ItemDteRoundingAdjust"/>
+            </entity-find>
+            <!-- Delete OrderItemBilling references before deleting the InvoiceItems -->
+            <iterate list="existingRoundingItems" entry="roundingItem">
+                <entity-delete-by-condition entity-name="mantle.order.OrderItemBilling">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="invoiceItemSeqId" from="roundingItem.invoiceItemSeqId"/>
+                </entity-delete-by-condition>
+            </iterate>
+            <!-- Now safe to delete the rounding adjustment InvoiceItems -->
             <entity-delete-by-condition entity-name="mantle.account.invoice.InvoiceItem">
                 <econdition field-name="invoiceId"/>
                 <econdition field-name="itemTypeEnumId" value="ItemDteRoundingAdjust"/>
