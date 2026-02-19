@@ -176,6 +176,29 @@ OrderPart → create#EntireOrderPartInvoice → Invoice
          → generate#DteFromInvoice → get#InvoiceItemsForDte → prepareDetails() → DTE XML
 ```
 
+### IVA Prerequisite for InvoiceSales
+
+`generate#DteFromInvoice` validates that the calculated DTE total (net + IVA) matches `invoice.invoiceTotal`. **Only CreditMemo/DebitMemo** invoices get automatic tax calculation (via `calculate#SalesTaxForInvoice`, lines 286-292). For InvoiceSales, IVA **must already be on the invoice** before calling `generate#DteFromInvoice`.
+
+In the CRM path, the order→invoice conversion handles tax. When creating invoices manually (e.g., in tests), call `calculate#SalesTaxForInvoice` after creating items:
+
+```groovy
+// Create invoice items (net amounts)
+ec.service.sync().name("create#mantle.account.invoice.InvoiceItem")
+    .parameters([invoiceId: invoiceId, itemTypeEnumId: "ItemSales",
+        description: "Item", quantity: 2, amount: 5000]).call()
+
+// REQUIRED: Add IVA before DTE generation
+ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+    .parameters([invoiceId: invoiceId]).call()
+
+// Now invoiceTotal = 10000 (net) + 1900 (IVA) = 11900 → matches DTE total
+ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+    .parameters([invoiceId: invoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-39", sendToSii: false]).call()
+```
+
+**Symptom if missing**: "No coinciden valores totales de Boleta/DTE, calculado: $X, en invoice Y: $Z" where X > Z (calculated includes IVA, invoice doesn't).
+
 ### Critical: Fixes Must Cover Both Paths
 
 When fixing item processing logic:
@@ -283,6 +306,41 @@ When testing DTE generation with different input/output modes:
 2. **Calculate expected values correctly** for each combination (see matrix above)
 3. **Verify equivalence**: Gross and net input with same logical amounts should produce identical XML values
 4. **Check PrcItem precision**: Ensure no floating-point artifacts like `.999999` or `.000001`
+
+### Test Data Requirements for `generate#DteFromInvoice`
+
+The invoice→DTE path (`generate#DteFromInvoice`) resolves party information via `get#ReceiverInfo` and `get#InvoiceIssuingInfo`, which require more party setup than the direct API path (`generate#Boleta`/`generate#Factura`). Missing any of these causes cascading errors:
+
+| Requirement | Needed By | Error If Missing |
+|-------------|-----------|-----------------|
+| `mantle.party.Organization` record | `get#ReceiverInfo` (line 539) | "No se encuentra organización receptora" |
+| PostalTax `PostalAddress` (receiver) | `get#ReceiverInfo` for Ftdt-33/34/52/43/46 | "Receptor no tiene dirección postal tributaria activa" |
+| `mchile.dte.PartyGiro` (receiver) | `get#ReceiverInfo` → `get#GiroPrimario` for Ftdt-33 | "Giro es requerido y no se encuentra!" |
+| `ItemVatTax` on invoice | Total validation in generaBoleta/generaFactura | "No coinciden valores totales" |
+| `mantle.party.PartyIdentification` (receiver) | `get#ReceiverInfo` RUT lookup | "No hay RUT definido para receptor" |
+
+**Minimum test setup for `generate#DteFromInvoice`:**
+```groovy
+// Party + Organization (BOTH required)
+ec.service.sync().name("create#mantle.party.Party")
+    .parameters([partyId: id, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+ec.service.sync().name("create#mantle.party.Organization")
+    .parameters([partyId: id, organizationName: "Test Org"]).call()
+
+// RUT, PartyGiro, PostalTax address (for receiver)
+ec.service.sync().name("create#mantle.party.PartyIdentification")
+    .parameters([partyId: id, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "88888888-8"]).call()
+ec.service.sync().name("create#mchile.dte.PartyGiro")
+    .parameters([giroId: "${id}-GIRO", partyId: id, isPrimary: "Y", description: "Giro"]).call()
+ec.service.sync().name("mantle.party.ContactServices.create#PostalAddress")
+    .parameters([partyId: id, contactMechPurposeId: "PostalTax",
+        address1: "Test 123", city: "Santiago", stateProvinceGeoId: "CHL_13123",
+        countryGeoId: "CHL", postalCode: "8320000"]).call()
+
+// IVA on invoice (after creating items)
+ec.service.sync().name("mchile.TaxServices.calculate#SalesTaxForInvoice")
+    .parameters([invoiceId: invoiceId]).call()
+```
 
 See `runtime/component/agent-os/.claude/skills/moqui-testing/references/testing_patterns.md` for test patterns specific to DTE expected value calculation.
 
