@@ -102,13 +102,11 @@ if (rutReceptorCaratula != receptor.RUTRecep.text()) {
     }
 }
 if (!receiverPartyId) {
-    resultMessage = "No receiverPartyId identified, finishing"
+    resultMessage = "No receiverPartyId identified for envio ${envioId}, rutEmisor: ${rutEmisorCaratula}, rutReceptor: ${rutReceptorCaratula}"
     processed = true
     newEnvioStatusId = 'Ftde-ReceiverUnknown'
     processingMessages.add(resultMessage)
     ec.logger.warn(resultMessage)
-    processed = false
-    newEnvioStatusId = null
     return
 }
 
