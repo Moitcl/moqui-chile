@@ -346,6 +346,43 @@ See `runtime/component/agent-os/.claude/skills/moqui-testing/references/testing_
 
 ---
 
+## Party Resolution in DTE Processing
+
+### `get#PartyIdByRut` Parameter Semantics
+
+The `get#PartyIdByRut` service (`mchile.GeneralServices`) has two role-related parameters with **distinct purposes**:
+
+| Parameter | Purpose | Example |
+|-----------|---------|---------|
+| `roleTypeId` | **Filter** lookup results to parties with this role | `roleTypeId:'OrgInternal'` — only match internal orgs |
+| `createRoleTypeId` | **Assign** this role when creating a new party (default: `Vendor`) | `createRoleTypeId:'Supplier'` — new party gets Supplier role |
+
+**Common mistake**: Passing `roleTypeId:'Customer'` when you mean `createRoleTypeId:'Customer'`. The former filters the lookup (excluding parties without a Customer role), the latter sets the role on newly created parties.
+
+### EnvioDte Receiver Lookup
+
+In `get#PartyIdProcessingDetailForEnvio`, the receiver of an incoming EnvioDte must be an internal organization. The lookup uses `roleTypeId:'OrgInternal'` to disambiguate when multiple parties share the same RUT (e.g., a tenant's party vs. a ChileCompra-owned copy):
+
+```xml
+<service-call name="mchile.GeneralServices.get#PartyIdByRut"
+    in-map="[idValue:envio.rutReceptor, roleTypeId:'OrgInternal', ...]"/>
+```
+
+The issuer lookup does **not** filter by role (external parties can have various roles).
+
+### DTE Loading (`loadDteFromDom.groovy`)
+
+When loading individual DTEs, issuer/receiver disambiguation uses `organizationPartyIdAsOwnerWhenCreating` (owner-based filtering) rather than role filtering, because the receiver isn't always OrgInternal:
+
+```groovy
+// Issuer: use createRoleTypeId (not roleTypeId) for the create path
+partyIdByRutMap = [idValue:rutEmisor, createRoleTypeId:'Supplier', ...]
+
+// Receiver: use createRoleTypeId (not roleTypeId) for the create path
+receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut")
+    .parameters([idValue:rutReceptor, createRoleTypeId:'Customer', ...]).call().partyId
+```
+
 ## Related Files
 
 ### Core Generation
