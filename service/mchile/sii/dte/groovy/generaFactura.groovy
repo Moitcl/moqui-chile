@@ -454,6 +454,24 @@ if (totalIva == null) {
     ec.message.addError("Error en Iva, recibido de detalles: ${totalIva}, calculado: ${calculatedIva}")
 }
 
+// Gross mode post-hoc adjustment: if rounding causes MontoItem sum to differ from
+// invoice.invoiceTotal, adjust the largest MontoItem. This handles both import-originated
+// items (where ajusteDecimal is skipped in gross conversion) and EECA-originated items
+// (where half-peso net prices may round differently in gross).
+if (generarXmlMontosBrutos && invoice) {
+    BigDecimal expectedTotal = invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP)
+    BigDecimal computedGross = ((totalBrutoRounded?:0) as BigDecimal) + ((totalExento?:0) as BigDecimal) - ((descuentoGlobalExento?:0) as BigDecimal) + ((recargoGlobalExento?:0) as BigDecimal)
+    BigDecimal diff = expectedTotal - computedGross.setScale(0, RoundingMode.HALF_UP)
+    if (diff != 0 && diff.abs() <= detalleList.size()) {
+        def largestDetalle = detalleList.findAll { it.montoItem != null }.max { it.montoItem }
+        if (largestDetalle) {
+            largestDetalle.montoItem = (largestDetalle.montoItem as BigDecimal) + diff
+            totalBrutoRounded = (totalBrutoRounded as BigDecimal) + diff
+            ec.logger.info("Adjusted gross MontoItem by ${diff} peso(s) for round-trip rounding consistency")
+        }
+    }
+}
+
 // Calculate totalInvoice after IVA is finalized
 if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null) {
     if (generarXmlMontosBrutos) {

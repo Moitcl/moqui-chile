@@ -305,11 +305,11 @@ class MoquiDTEUtils {
                     // Convert unit price to gross first, then compute MontoItem = round(PrcItem × QtyItem)
                     // Round priceItem to 6 decimal places to avoid floating-point precision issues
                     // (e.g., 836.134... × 1.19 = 994.999999... should become 995.000000)
+                    // Skip ajusteDecimal: in gross mode, round(qty × grossPrice) naturally produces the
+                    // correct MontoItem. Any ±1 peso rounding discrepancy is handled by a post-hoc
+                    // adjustment in generaFactura.groovy against invoice.invoiceTotal.
                     priceItem = (priceItem * (1+vatTaxRate)).setScale(6, RoundingMode.HALF_UP)
-                    // Include ajusteDecimal scaled to gross (EECA rounding adjustment must be preserved)
-                    // This ensures half-peso unit prices (e.g., qty=3 × 16806.5 + 0.5 = 50420) calculate correctly
-                    BigDecimal ajusteDecimalGross = ajusteDecimal ? (ajusteDecimal * (1+vatTaxRate)) : 0
-                    totalItem = ((quantity ?: 1) * priceItem + ajusteDecimalGross).setScale(0, RoundingMode.HALF_UP)
+                    totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
                 }
             }
 

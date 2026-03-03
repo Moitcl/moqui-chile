@@ -65,22 +65,48 @@ When unit prices result in non-integer line totals (e.g., qty=3 × 16806.5 = 504
 2. **Creates sub-item** with `itemTypeEnumId="ItemDteRoundingAdjust"` and `ajusteDecimal` field
 3. **Net total becomes rounded**: 50419.5 + 0.5 = 50420
 
-### Critical: Preserve ajusteDecimal Through GROSS Conversion (Orders Only)
+### Gross Mode: Always Skip ajusteDecimal + Post-hoc Adjustment
 
-In `prepareDetails()`, when converting NET to GROSS mode **for order-originated items**, the `ajusteDecimal` must be included:
+In `prepareDetails()`, gross mode **always skips** `ajusteDecimal`. The natural gross rounding `round(qty × grossPrice, 0)` produces the correct MontoItem in most cases. Any ±1 peso discrepancy is corrected by a **post-hoc adjustment** in `generaFactura.groovy`.
 
 ```groovy
-// CORRECT for orders: Include ajusteDecimal scaled to gross
+// prepareDetails() gross mode: always skip ajusteDecimal
 priceItem = (priceItem * (1+vatTaxRate)).setScale(6, RoundingMode.HALF_UP)
-BigDecimal ajusteDecimalGross = ajusteDecimal ? (ajusteDecimal * (1+vatTaxRate)) : 0
-totalItem = ((quantity ?: 1) * priceItem + ajusteDecimalGross).setScale(0, RoundingMode.HALF_UP)
-
-// WRONG for orders: Loses the rounding adjustment
 totalItem = ((quantity ?: 1) * priceItem).setScale(0, RoundingMode.HALF_UP)
-// Result: 3 × 19999.735 = 59999 instead of 60000
 ```
 
-**IMPORTANT: For invoices, enforce adjustments are SKIPPED in gross mode** (see next section).
+**Why skip ajusteDecimal in gross mode?** Two sources of `ItemDteRoundingAdjust` exist, and neither benefits from gross scaling:
+
+| Source | ajusteDecimal Purpose | Gross Scaling Effect |
+|--------|----------------------|---------------------|
+| **EECA** (orders) | Rounds non-integer net total (50419.5 → 50420) | ×1.19 may push gross MontoItem ±1 from correct value |
+| **DTE import** (Boletas) | Bridges net+IVA to MntTotal gap | ×1.19 corrupts the natural gross rounding |
+
+**Post-hoc adjustment** (`generaFactura.groovy`, before totalInvoice calculation): compares sum of gross MontoItems against `invoice.invoiceTotal`. If off by ±N pesos (N = item count), adjusts the **largest MontoItem**:
+
+```groovy
+if (generarXmlMontosBrutos && invoice) {
+    BigDecimal expectedTotal = invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP)
+    BigDecimal computedGross = (totalBrutoRounded?:0) + (totalExento?:0) - ...
+    BigDecimal diff = expectedTotal - computedGross.setScale(0, RoundingMode.HALF_UP)
+    if (diff != 0 && diff.abs() <= detalleList.size()) {
+        // Adjust largest MontoItem to match invoice total
+        largestDetalle.montoItem += diff
+        totalBrutoRounded += diff
+    }
+}
+```
+
+**Example — EECA order with half-peso price:**
+- Net: qty=3 × 16806.5, ajusteDecimal=0.5, invoiceTotal=60000
+- Gross without ajuste: round(3 × 19999.735) = 59999
+- Post-hoc: diff = 60000 - 59999 = 1 → adjust largest MontoItem +1 → 60000 ✓
+
+**Example — Boleta import round-trip:**
+- Original Boleta: PrcItem=1701, QtyItem=4, MontoItem=6804
+- Import: netPrice=1429.41176, ajusteDecimal=0.52, invoiceTotal=10112
+- Gross without ajuste: round(4 × 1700.999994) = 6804 → total=10112
+- Post-hoc: diff = 0 → no adjustment needed ✓
 
 ### Invoice-Side Rounding: enforce#RoundedTotalInvoiceItem
 
@@ -88,32 +114,51 @@ Unlike orders (which use an EECA), invoices get rounding adjustments **during DT
 
 **Why not an EECA?** Invoice items are created in many contexts (non-DTE invoices, foreign currency, etc.). Rounding adjustments are only needed for CLP invoices destined for DTE generation.
 
-**Critical: enforce is SKIPPED for gross mode DTEs.** When net rounding adjustments (`ajusteDecimal`) are scaled by ×1.19 for gross mode, they corrupt the natural gross rounding that `round(qty × grossPrice, 0)` produces. Example:
-- Net: qty=2 × 1148.7395 = 2297.479, montoItem=2297, adjustment=-0.48
-- Gross WITHOUT adjust: round(2 × 1367.000005) = round(2734.00001) = 2734 (correct)
-- Gross WITH adjust: round(2734.00001 + (-0.48×1.19)) = round(2733.429) = 2733 (wrong!)
+**Critical: enforce is SKIPPED for gross mode DTEs.** The gross conversion handles rounding naturally via `round(qty × grossPrice)`, and any residual ±1 peso error is corrected by the post-hoc adjustment.
+
+### Tax Recalculation Must Be Skipped for Gross-Mode NC/ND
+
+In `generate#DteFromInvoice`, `calculate#SalesTaxForInvoice` is called for Credit/Debit Memos to compute IVA. **This must be skipped when `useGrossMode=true`.**
+
+**Why?** For gross-mode imports (Boletas), the `ItemDteRoundingAdjust` modifies the net amount. Recalculating IVA from the adjusted net produces a different value than the original DTE's IVA:
+- Original Boleta: MntNeto=3176, IVA=603, MntTotal=3780
+- Import adjustment: 0.53 → adjusted net sum ≈ 3177
+- Recalculated IVA: round(3177 × 0.19) = 604 (wrong, should be 603)
+- This causes invoice total to become 3781 instead of 3780
+
+```xml
+<if condition="skipSalesTaxCalculation || useGrossMode"><then>
+    <log message="Skipping Tax calculation for invoice ${invoiceId}${useGrossMode ? ' (gross mode)' : ''}"/>
+</then><else>
+    <service-call name="mchile.TaxServices.calculate#SalesTaxForInvoice" in-map="[invoiceId:invoiceId]"/>
+</else></if>
+```
 
 **Flow (net mode — Facturas, Notas de Crédito referencing Facturas):**
 ```
 generate#DteFromInvoice
   → enforce#RoundedTotalInvoiceItem    ← creates adjustments
   → get#InvoiceDisplayInfo             ← invoiceTotal now includes adjustments
+  → calculate#SalesTaxForInvoice       ← recalculates IVA (net mode only)
   → get#InvoiceItemsForDte             ← picks up ItemDteRoundingAdjust subitems → sets ajusteDecimal
   → prepareDetails()                   ← includes ajusteDecimal → totalNeto == totalNetoRounded
-  → generaFactura.groovy               ← validation at line 503 passes
+  → generaFactura.groovy               ← validation passes
 ```
 
 **Flow (gross mode — Boletas, NCs referencing Boletas):**
 ```
 generate#DteFromInvoice
-  → [skip enforce, delete existing adjustments]
-  → get#InvoiceDisplayInfo             ← invoiceTotal is net items + VAT
-  → get#InvoiceItemsForDte             ← no adjustments, ajusteDecimal=null
-  → prepareDetails()                   ← converts net→gross, round(qty×gross) is naturally integer
-  → generaFactura/Boleta.groovy        ← gross backward derivation of MntNeto/IVA
+  → [skip enforce]                     ← no new adjustments created
+  → get#InvoiceDisplayInfo             ← invoiceTotal includes import adjustments + original IVA
+  → [skip tax recalculation]           ← preserves original DTE's IVA
+  → get#InvoiceItemsForDte             ← import adjustments may exist as ajusteDecimal
+  → prepareDetails()                   ← skips ajusteDecimal in gross, round(qty×gross) is natural
+  → generaFactura.groovy               ← post-hoc adjustment if needed, backward derivation of MntNeto/IVA
 ```
 
-**Idempotent**: Deletes all existing `ItemDteRoundingAdjust` items for the invoice before creating new ones, safe for DTE generation retries.
+**Note**: Existing `ItemDteRoundingAdjust` items from Boleta imports are NOT deleted. They remain on the invoice but are ignored by `prepareDetails()` in gross mode. The post-hoc adjustment in `generaFactura.groovy` ensures the correct total regardless.
+
+**Idempotent**: `enforce#RoundedTotalInvoiceItem` deletes all existing `ItemDteRoundingAdjust` items before creating new ones (net mode only), safe for DTE generation retries.
 
 ### NC/ND Gross Mode Inheritance via Invoice.montosBrutos
 

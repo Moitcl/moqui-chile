@@ -274,8 +274,8 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- Persist gross/net mode on the invoice -->
             <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, montosBrutos:useGrossMode ? 'Y' : 'N']"/>
 
-            <!-- Skip enforce for gross mode: existing EECA rounding adjustments (ajusteDecimal) are needed
-                 for correct gross MontoItem calculation (ajusteDecimal*1.19 ensures gross total matches invoice total) -->
+            <!-- Skip enforce for gross mode: gross MontoItem = round(qty × grossPrice) without ajusteDecimal.
+                 Any ±1 peso rounding discrepancy is handled by post-hoc adjustment in generaFactura.groovy. -->
             <if condition="!useGrossMode">
                 <service-call name="mchile.sii.dte.DteInternalServices.enforce#RoundedTotalInvoiceItem" in-map="[invoiceId:invoiceId]"/>
             </if>
@@ -283,9 +283,19 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="mantle.account.InvoiceServices.get#InvoiceDisplayInfo" in-map="[invoiceId:invoiceId]" out-map="context"/>
 
             <!-- Calculate Sales Tax for Credit and Debit Memos -->
+            <!-- Skip tax calculation when explicitly requested OR when gross mode invoice already has IVA:
+                 the imported IVA from the original DTE is authoritative. Recalculating from adjusted net
+                 items would produce a different IVA due to rounding (e.g., net 3177 × 0.19 = 604, but
+                 original DTE had IVA 603). For manually-created gross mode NCs without existing IVA,
+                 tax calculation is needed. -->
             <if condition="invoice.invoiceTypeEnumId in ['InvoiceCreditMemo', 'InvoiceDebitMemo', 'InvoiceCreditMemoExport', 'InvoiceDebitMemoExport']">
-                <if condition="skipSalesTaxCalculation"><then>
-                    <log message="Skipping Tax calculation for invoice ${invoiceId}"/>
+                <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="existingVatItems" limit="1">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="itemTypeEnumId" value="ItemVatTax"/>
+                </entity-find>
+                <set field="hasExistingVat" from="existingVatItems as boolean"/>
+                <if condition="skipSalesTaxCalculation || (useGrossMode &amp;&amp; hasExistingVat)"><then>
+                    <log message="Skipping Tax calculation for invoice ${invoiceId}${useGrossMode ? ' (gross mode, existing IVA found)' : ''}"/>
                 </then><else>
                     <log message="Calculating Tax for invoice ${invoiceId}"/>
                     <service-call name="mchile.TaxServices.calculate#SalesTaxForInvoice" in-map="[invoiceId:invoiceId]"/>
@@ -1572,6 +1582,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="razonAnulacion" default-value="Anulación de Documento"/>
             <parameter name="formatoPdf" default-value="carta"/>
             <parameter name="draft" type="Boolean" default="false"/>
+            <parameter name="sendToSii" type="Boolean" default="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="cancellingFiscalTaxDocumentId"><description>ID del documento fiscal de anulación generado (Nota de Crédito o Nota de Débito)</description></parameter>
@@ -1633,7 +1644,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- Generate fiscal document from invoice -->
             <service-call name="mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice" in-map="[invoiceId:invoiceId, fiscalTaxDocumentTypeEnumId:cancellingDocType,
-                        formatoPdf:formatoPdf, skipSalesTaxCalculation:true, skipIvaMismatchCalculation:true, draft:draft]" out-map="dteResult"/>
+                        formatoPdf:formatoPdf, skipSalesTaxCalculation:true, skipIvaMismatchCalculation:true, draft:draft, sendToSii:sendToSii]" out-map="dteResult"/>
 
             <if condition="draft"><then>
                 <script>

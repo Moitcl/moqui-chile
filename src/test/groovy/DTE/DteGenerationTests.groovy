@@ -2797,6 +2797,218 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         totalFieldsChecked += 4
         logger.info("✓ Credit Note from Invoice with exento values test completed")
     }
+
+    def "RT-007 - Credit Note from imported Boleta preserves gross totals"() {
+        given: "A Boleta with gross-mode pricing where MntNeto + IVA != MntTotal (rounding gap)"
+        // This tests the case where ajusteDecimal from Boleta import should NOT cause
+        // the NC's MontoItem to overshoot when converted to gross mode.
+        // Original bug: ajusteDecimal (0.53) * 1.19 = 0.6307 pushed MontoItem from 3780 to 3781
+        // Real data: PrcItem=1890, QtyItem=2, MontoItem=3780, MntNeto=3176, IVA=603, MntTotal=3780
+
+        when: "Generate a Boleta with gross amounts that create a rounding gap"
+        // Use preciosIncluyenIva: true with a gross price of 1890 per unit, qty 2
+        // This gives MntTotal=3780, MntNeto=3176, IVA=603 (3176+603=3779, 1-peso gap)
+        List detailList = [
+            [description: "SOMNIL 10MG", quantity: 2, amount: 1890]
+        ]
+
+        Map boletaResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test NC Gross Receiver",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Test Address 123",
+                comunaReceptor: "Santiago",
+                detailList: detailList,
+                sendToSii: false,
+                preciosIncluyenIva: true
+            ]).call()
+
+        String originalBoletaId = boletaResult.fiscalTaxDocumentId
+        createdFiscalTaxDocumentIds.add(originalBoletaId)
+
+        then: "Original Boleta created without errors"
+        !ec.message.hasError()
+        originalBoletaId
+
+        when: "Get original Boleta attributes"
+        Map originalAttributes = getDteAttributes(originalBoletaId)
+
+        then: "Boleta should have MntTotal = 3780"
+        originalAttributes != null
+        originalAttributes.montoTotal == 3780
+
+        when: "Import the Boleta by parsing its XML and creating an invoice"
+        Document boletaDoc = getDteXml(originalBoletaId)
+        Element boletaElement = boletaDoc.getDocumentElement()
+
+        Map parseResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.parse#Dte")
+            .parameters([dte: boletaElement])
+            .call()
+
+        Map invoiceFromLoadResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.create#InvoiceFromDte")
+            .parameters([
+                fiscalTaxDocumentId: originalBoletaId,
+                parsedDteXmlMap: parseResult
+            ]).call()
+
+        String invoiceId = invoiceFromLoadResult.invoiceId
+        createdInvoiceIds.add(invoiceId)
+
+        then: "Invoice should be created from the imported Boleta"
+        !ec.message.hasError()
+        invoiceId
+
+        when: "Verify the invoice has the expected rounding adjustment item"
+        List invoiceItems = ec.entity.find("mantle.account.invoice.InvoiceItem")
+            .condition("invoiceId", invoiceId)
+            .list()
+        EntityValue roundingItem = invoiceItems.find { it.itemTypeEnumId == "ItemDteRoundingAdjust" }
+
+        then: "Invoice should contain ItemDteRoundingAdjust to bridge the gross/net gap"
+        roundingItem != null
+        logger.info("Rounding adjustment amount: ${roundingItem.amount}")
+
+        when: "Mark the original Boleta as accepted by SII (required for cancel#Dte)"
+        EntityValue fiscalDoc = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", originalBoletaId)
+            .one()
+        fiscalDoc.sentAuthStatusId = 'Ftd-SentAuthAccepted'
+        fiscalDoc.update()
+
+        and: "Cancel the Boleta to generate a Nota de Credito"
+        Map cancelResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.cancel#Dte")
+            .parameters([
+                fiscalTaxDocumentId: originalBoletaId,
+                sendToSii: false
+            ]).call()
+
+        String creditNoteId = cancelResult.cancellingFiscalTaxDocumentId
+        if (creditNoteId) createdFiscalTaxDocumentIds.add(creditNoteId)
+
+        then: "Credit Note should be created without errors"
+        !ec.message.hasError()
+        creditNoteId
+
+        when: "Get Credit Note attributes"
+        Map creditNoteAttributes = getDteAttributes(creditNoteId)
+
+        then: "Credit Note montoTotal MUST equal original Boleta montoTotal (3780, not 3781)"
+        creditNoteAttributes != null
+        creditNoteAttributes.fiscalTaxDocumentTypeEnumId == 'Ftdt-61'
+        creditNoteAttributes.montoTotal == originalAttributes.montoTotal
+
+        logger.info("Original Boleta:  MntTotal=${originalAttributes.montoTotal}, MntNeto=${originalAttributes.montoNeto}, IVA=${originalAttributes.iva}")
+        logger.info("Credit Note:      MntTotal=${creditNoteAttributes.montoTotal}, MntNeto=${creditNoteAttributes.montoNeto}, IVA=${creditNoteAttributes.iva}")
+
+        cleanup:
+        totalFieldsChecked += 3
+        logger.info("RT-007 Credit Note from imported Boleta gross totals test completed")
+    }
+
+    def "RT-007b - Credit Note from imported multi-item Boleta preserves gross totals"() {
+        given: "A Boleta with 2 items where MntNeto+IVA != MntTotal (no exact decomposition exists)"
+        // Real data: Boleta 615152, MntTotal=10112, MntNeto=8497, IVA=1614 (8497+1614=10111, 1-peso gap)
+        // Item 1: PrcItem=1701, QtyItem=4, MontoItem=6804
+        // Item 2: PrcItem=1654, QtyItem=2, MontoItem=3308
+        // Bug: Without fix, round(4×1429.41176×1.19 + 0.52×1.19) = round(6804.619) = 6805 (wrong)
+
+        when: "Generate a Boleta with two items"
+        List detailList = [
+            [description: "UROSTOP 2MG", quantity: 4, amount: 1701],
+            [description: "CRANBERRY (VD)", quantity: 2, amount: 1654]
+        ]
+
+        Map boletaResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test NC Gross Multi-Item",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Test Address 123",
+                comunaReceptor: "Santiago",
+                detailList: detailList,
+                sendToSii: false,
+                preciosIncluyenIva: true
+            ]).call()
+
+        String originalBoletaId = boletaResult.fiscalTaxDocumentId
+        createdFiscalTaxDocumentIds.add(originalBoletaId)
+
+        then: "Original Boleta created without errors"
+        !ec.message.hasError()
+        originalBoletaId
+
+        when: "Get original Boleta attributes"
+        Map originalAttributes = getDteAttributes(originalBoletaId)
+
+        then: "Boleta should have MntTotal = 10112"
+        originalAttributes != null
+        originalAttributes.montoTotal == 10112
+
+        when: "Import the Boleta by parsing its XML and creating an invoice"
+        Document boletaDoc = getDteXml(originalBoletaId)
+        Element boletaElement = boletaDoc.getDocumentElement()
+
+        Map parseResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.parse#Dte")
+            .parameters([dte: boletaElement])
+            .call()
+
+        Map invoiceFromLoadResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.create#InvoiceFromDte")
+            .parameters([
+                fiscalTaxDocumentId: originalBoletaId,
+                parsedDteXmlMap: parseResult
+            ]).call()
+
+        String invoiceId = invoiceFromLoadResult.invoiceId
+        createdInvoiceIds.add(invoiceId)
+
+        then: "Invoice should be created from the imported Boleta"
+        !ec.message.hasError()
+        invoiceId
+
+        when: "Mark the original Boleta as accepted by SII"
+        EntityValue fiscalDoc = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", originalBoletaId)
+            .one()
+        fiscalDoc.sentAuthStatusId = 'Ftd-SentAuthAccepted'
+        fiscalDoc.update()
+
+        and: "Cancel the Boleta to generate a Nota de Credito"
+        Map cancelResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.cancel#Dte")
+            .parameters([
+                fiscalTaxDocumentId: originalBoletaId,
+                sendToSii: false
+            ]).call()
+
+        String creditNoteId = cancelResult.cancellingFiscalTaxDocumentId
+        if (creditNoteId) createdFiscalTaxDocumentIds.add(creditNoteId)
+
+        then: "Credit Note should be created without errors"
+        !ec.message.hasError()
+        creditNoteId
+
+        when: "Get Credit Note attributes"
+        Map creditNoteAttributes = getDteAttributes(creditNoteId)
+
+        then: "Credit Note montoTotal MUST equal original Boleta montoTotal (10112)"
+        creditNoteAttributes != null
+        creditNoteAttributes.fiscalTaxDocumentTypeEnumId == 'Ftdt-61'
+        creditNoteAttributes.montoTotal == originalAttributes.montoTotal
+
+        logger.info("Original Boleta:  MntTotal=${originalAttributes.montoTotal}")
+        logger.info("Credit Note:      MntTotal=${creditNoteAttributes.montoTotal}")
+
+        cleanup:
+        totalFieldsChecked += 3
+        logger.info("RT-007b Credit Note from imported multi-item Boleta test completed")
+    }
+
     // ====================================================================================================
     // ROUND-TRIP CONSISTENCY TEST HELPER METHODS
     // ====================================================================================================
