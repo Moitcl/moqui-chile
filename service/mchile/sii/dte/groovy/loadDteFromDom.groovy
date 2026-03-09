@@ -92,7 +92,7 @@ if (rutReceptorCaratula != null && rutReceptorCaratula != rutReceptor) {
 }
 
 existingDteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition([issuerPartyIdValue:rutEmisor, fiscalTaxDocumentTypeEnumId:dteMap.tipoDteEnumId, fiscalTaxDocumentNumber:dteMap.fiscalTaxDocumentNumber])
-        .disableAuthz().list()
+        .forUpdate(true).disableAuthz().list()
 isDuplicated = false
 
 receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptor, createUnknown:createUnknownReceiver,
@@ -311,6 +311,8 @@ if (pdfBytes) {
                                                                                              documentContent:dteMap.pdfBytes]).call()
 }
 
+// Re-read from DB with lock in case dte was cached from an earlier read
+dte = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", fiscalTaxDocumentId).forUpdate(true).disableAuthz().one()
 invoiceId = dte?.invoiceId
 
 if (invoiceId == null) {
