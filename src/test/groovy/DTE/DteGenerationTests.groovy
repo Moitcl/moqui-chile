@@ -2858,6 +2858,11 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         String invoiceId = invoiceFromLoadResult.invoiceId
         createdInvoiceIds.add(invoiceId)
 
+        // Link invoice to FiscalTaxDocument (as loadDteFromDom.groovy normally does)
+        ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+            .parameters([fiscalTaxDocumentId: originalBoletaId, invoiceId: invoiceId])
+            .disableAuthz().call()
+
         then: "Invoice should be created from the imported Boleta"
         !ec.message.hasError()
         invoiceId
@@ -2967,6 +2972,11 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
 
         String invoiceId = invoiceFromLoadResult.invoiceId
         createdInvoiceIds.add(invoiceId)
+
+        // Link invoice to FiscalTaxDocument (as loadDteFromDom.groovy normally does)
+        ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+            .parameters([fiscalTaxDocumentId: originalBoletaId, invoiceId: invoiceId])
+            .disableAuthz().call()
 
         then: "Invoice should be created from the imported Boleta"
         !ec.message.hasError()
