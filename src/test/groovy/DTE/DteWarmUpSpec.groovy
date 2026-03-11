@@ -111,6 +111,15 @@ class DteWarmUpSpec extends Specification {
         xmlRr.exists
     }
 
+    def "warm-up keystore exists"() {
+        when:
+        def ksRr = ec.resource.getLocationReference("component://MoquiChile/resource/dte/warmup/warmup-keystore.p12")
+
+        then:
+        ksRr != null
+        ksRr.exists
+    }
+
     def "warm-up XSL templates exist"() {
         when:
         def paginaRr = ec.resource.getLocationReference("component://MoquiChile/resource/dte/templates/plantilla_pagina.xsl")

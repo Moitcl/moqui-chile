@@ -16,8 +16,10 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="warmUp" noun="DteGeneration" authenticate="anonymous-all">
         <description>
-            Warms up the DTE PDF generation pipeline by executing a fake PDF generation.
-            This pre-loads JVM classes, XSL templates, and Apache FOP to reduce first-DTE latency.
+            Warms up the DTE generation pipeline by executing a fake PDF generation, XML signing,
+            schema validation, and signature verification. This pre-loads JVM classes, XSL templates,
+            Apache FOP, XMLSignatureFactory, PKCS12 keystore handling, XSD schema compilation,
+            and XPath-based signature verification to reduce first-DTE latency.
             Called at startup by DteWarmUpToolFactory when MoitDteWarmUpEnabled is true.
         </description>
         <actions>
@@ -146,6 +148,55 @@ along with this software (see the LICENSE.md file). If not, see
                         xmlStreamContinuo?.close()
                         pdfContinuo.close()
                     }
+                }
+
+                // --- Phase 2: XML Signing Warm-up ---
+                // Load throwaway keystore for signing warm-up
+                def ksLocation = "component://MoquiChile/resource/dte/warmup/warmup-keystore.p12"
+                def ksRr = ec.resource.getLocationReference(ksLocation)
+                if (ksRr?.exists) {
+                    try {
+                        def ks = java.security.KeyStore.getInstance("PKCS12")
+                        def ksStream = ksRr.openStream()
+                        ks.load(ksStream, "warmup".toCharArray())
+                        ksStream.close()
+                        def warmupKey = (java.security.PrivateKey) ks.getKey("warmup", "warmup".toCharArray())
+                        def warmupCert = (java.security.cert.X509Certificate) ks.getCertificate("warmup")
+
+                        // Re-parse the warm-up XML for signing (sign modifies the DOM in-place)
+                        def xmlBytes = ec.resource.getLocationReference(xmlLocation).openStream().readAllBytes()
+                        def signDoc = cl.moit.dte.MoquiDTEUtils.parseDocument(xmlBytes)
+
+                        // Sign the DTE document (warms up XMLSignatureFactory, DOMSignContext, RSA-SHA1, canonicalization)
+                        def signedBytes = cl.moit.dte.MoquiDTEUtils.sign(signDoc, "#Dte-WarmUp", warmupKey, warmupCert, "#Dte-WarmUp", "Documento")
+
+                        ec.logger.info("Warm-up: XML digital signature completed")
+
+                        // --- Phase 3: Schema Validation Warm-up ---
+                        // Validate the signed DTE against DTE_v10.xsd (warms up SchemaFactory, XSD compilation, Validator)
+                        if (signedBytes != null) {
+                            try {
+                                cl.moit.dte.MoquiDTEUtils.validateDocumentSii(ec, signedBytes, 'http://www.sii.cl/SiiDte DTE_v10.xsd')
+                                ec.logger.info("Warm-up: DTE schema validation (DTE_v10.xsd) completed")
+                            } catch (Exception schemaEx) {
+                                ec.logger.warn("Warm-up: DTE schema validation failed (non-fatal): ${schemaEx.message}")
+                            }
+
+                            // --- Phase 4: Signature Verification Warm-up ---
+                            // Verify the signature (warms up XPathFactory, DOMValidateContext, XMLSignature unmarshal+verify)
+                            try {
+                                def verifyDoc = cl.moit.dte.MoquiDTEUtils.parseDocument(signedBytes)
+                                cl.moit.dte.MoquiDTEUtils.verifySignature(verifyDoc, "/sii:DTE/sii:Documento", "./sii:Encabezado/sii:IdDoc/sii:FchEmis/text()")
+                                ec.logger.info("Warm-up: Signature verification completed")
+                            } catch (Exception verifyEx) {
+                                ec.logger.warn("Warm-up: Signature verification failed (non-fatal): ${verifyEx.message}")
+                            }
+                        }
+                    } catch (Exception signEx) {
+                        ec.logger.warn("Warm-up: XML signing warm-up failed (non-fatal): ${signEx.message}")
+                    }
+                } else {
+                    ec.logger.warn("Warm-up: Keystore not found at ${ksLocation}, skipping signing/validation warm-up")
                 }
             ]]></script>
 
