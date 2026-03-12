@@ -222,6 +222,23 @@ if (totalNeto != null) {
         // Then derive MntNeto and IVA backwards from MntTotal
         totalInvoice = (totalBrutoRounded?:0) + (totalExento?:0)
 
+        // Gross mode post-hoc adjustment (same pattern as generaFactura.groovy):
+        // if rounding causes gross MontoItem sum to differ from invoice.invoiceTotal,
+        // adjust the largest MontoItem by ±1 peso.
+        if (invoice) {
+            BigDecimal expectedTotal = invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP)
+            BigDecimal diff = expectedTotal - (totalInvoice as BigDecimal).setScale(0, RoundingMode.HALF_UP)
+            if (diff != 0 && diff.abs() <= detalleList.size()) {
+                def largestDetalle = detalleList.findAll { it.montoItem != null }.max { it.montoItem }
+                if (largestDetalle) {
+                    largestDetalle.montoItem = (largestDetalle.montoItem as BigDecimal) + diff
+                    totalBrutoRounded = (totalBrutoRounded as BigDecimal) + diff
+                    totalInvoice = (totalInvoice as BigDecimal) + diff
+                    ec.logger.info("Adjusted Boleta gross MontoItem by ${diff} peso(s) for rounding consistency")
+                }
+            }
+        }
+
         BigDecimal afectoTotal = (totalInvoice - (totalExento?:0)) as BigDecimal
 
         // Find MntNeto, IVA such that MntNeto + IVA = afectoTotal and IVA ≈ round(MntNeto × vatRate)
