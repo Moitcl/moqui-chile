@@ -4,6 +4,7 @@ import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.HttpProxy;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.transport.HttpClientTransportOverHTTP;
+import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.io.ClientConnector;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.moqui.BaseException;
@@ -24,6 +25,7 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
 
     private final HttpClient httpClient;
     private final Cleaner.Cleanable cleanable;
+    private volatile boolean debugRequests = false;
 
     public ClientAuthRequestFactory(String certData, String password, String proxyHost, int proxyPort) throws KeyStoreException, CertificateException, IOException, NoSuchAlgorithmException {
         this(certData, password, proxyHost, proxyPort, false);
@@ -58,10 +60,41 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
         // use a default idle timeout of 15 seconds, should be lower than server idle timeouts which will vary by server but 30 seconds seems to be common
         httpClient.setIdleTimeout(15000);
         try { httpClient.start(); } catch (Exception e) { throw new BaseException("Error starting HTTP client", e); }
-        // Clear all protocol handlers AFTER start() to avoid Jetty 12 strict protocol compliance errors
-        // when servers return 401 without WWW-Authenticate header (e.g., SII Chile)
-        // Must be done after start() as handlers may be registered during initialization
-        httpClient.getProtocolHandlers().clear();
+        // Remove only authentication protocol handlers to avoid Jetty 12 strict protocol compliance errors
+        // when servers return 401 without WWW-Authenticate header (e.g., SII Chile).
+        // Keep RedirectProtocolHandler so HTTP 302 redirects are followed (required for SII's
+        // multi-server redirect chains: www1.sii.cl → zeus.sii.cl → zeusr.sii.cl).
+        httpClient.getProtocolHandlers().remove("www-authenticate");
+        httpClient.getProtocolHandlers().remove("proxy-authenticate");
+
+        // Log outgoing request headers for debugging WAF issues (only when debugRequests is enabled)
+        httpClient.getRequestListeners().addSuccessListener((request) -> {
+            if (!debugRequests) return;
+            String url = request.getURI().toString();
+            if (url.contains("sii.cl")) {
+                StringBuilder sb = new StringBuilder();
+                sb.append("Outgoing request: ").append(request.getMethod()).append(" ").append(url).append("\n");
+                int cookieHeaderCount = 0;
+                for (HttpField field : request.getHeaders()) {
+                    if ("cookie".equalsIgnoreCase(field.getName())) {
+                        cookieHeaderCount++;
+                        sb.append("  ").append(field.getName()).append(": ").append(field.getValue().length()).append(" chars\n");
+                    }
+                }
+                if (cookieHeaderCount > 1) {
+                    sb.append("  WARNING: ").append(cookieHeaderCount).append(" Cookie headers detected!\n");
+                }
+                sb.append("  Headers: ");
+                for (HttpField field : request.getHeaders()) {
+                    if (!"cookie".equalsIgnoreCase(field.getName())) {
+                        sb.append(field.getName()).append("=").append(
+                            field.getValue().length() > 50 ? field.getValue().substring(0, 50) + "..." : field.getValue()
+                        ).append("; ");
+                    }
+                }
+                logger.info(sb.toString());
+            }
+        });
 
         // Register cleanup action (must use static inner class to avoid preventing GC)
         cleanable = cleaner.register(this, new CleanupAction(httpClient));
@@ -76,6 +109,8 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
     }
 
     HttpClient getHttpClient() { return httpClient; }
+
+    public void setDebugRequests(boolean debugRequests) { this.debugRequests = debugRequests; }
 
     @Override public void destroy() {
         cleanable.clean(); // Cancel automatic cleanup since we're doing it explicitly
