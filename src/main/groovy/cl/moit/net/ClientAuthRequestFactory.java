@@ -54,7 +54,7 @@ public class ClientAuthRequestFactory implements RestClient.RequestFactory {
         // Use HTTP/1.1 transport explicitly - SII servers don't properly support HTTP/2 ALPN negotiation
         httpClient = new HttpClient(new HttpClientTransportOverHTTP(clientConnector));
         if (proxyHost != null && proxyPort != 0)
-            httpClient.getProxyConfiguration().getProxies().add(new HttpProxy(proxyHost, proxyPort));
+            httpClient.getProxyConfiguration().addProxy(new HttpProxy(proxyHost, proxyPort));
         // use a default idle timeout of 15 seconds, should be lower than server idle timeouts which will vary by server but 30 seconds seems to be common
         httpClient.setIdleTimeout(15000);
         try { httpClient.start(); } catch (Exception e) { throw new BaseException("Error starting HTTP client", e); }
