@@ -23,13 +23,16 @@ import org.slf4j.LoggerFactory
  *
  * When MoitDteWarmUpEnabled PartySettingType is set to "true" for any party,
  * this factory will execute the warmUp#DteGeneration service to pre-load:
- * - JVM classes for PDF generation (Apache FOP, XSL-FO templates)
- * - Okapibarcode PDF417 library
- * - XML digital signature pipeline (XMLSignatureFactory, RSA-SHA1)
- * - XSD schema compilation (DTE_v10.xsd via SchemaFactory)
- * - Signature verification (XPathFactory, DOMValidateContext)
+ * - Phase 1-2: PDF generation pipeline (Apache FOP, XSL-FO templates, Okapibarcode PDF417)
+ * - Phase 3: XML digital signature pipeline (XMLSignatureFactory, RSA-SHA1, PKCS12 keystore)
+ * - Phase 4: XSD schema compilation and signature verification (DTE_v10.xsd, XPathFactory)
+ * - Phase 5: Groovy script pre-compilation (generaBoleta, generaFactura, loadDteFromDom, etc.)
+ * - Phase 6: XML actions pre-compilation for inline services in the DTE issuance chain
+ * - Phase 7: REST API resource pre-loading (avoids lazy scan of component directories)
+ * - Phase 8: Entity SQL cache and DB connection pool warming
  *
- * This reduces first-DTE generation latency by pre-warming JIT compilation paths.
+ * This reduces first-DTE generation latency by pre-warming JIT compilation paths,
+ * eliminating Groovy runtime compilation, and warming caches on first request.
  */
 class DteWarmUpToolFactory implements ToolFactory<Object> {
     protected final static Logger logger = LoggerFactory.getLogger(DteWarmUpToolFactory.class)

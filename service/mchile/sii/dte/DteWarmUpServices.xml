@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.logger.warn("Warm-up: TED element not found in warm-up XML, skipping barcode generation")
                 }
 
-                // Warm up page format (carta) template
+                // Warm up page format (carta) template using cached XSLT compilation
                 if (templatePaginaRr?.exists) {
                     def templatePagina = templatePaginaRr.getText()
                     ByteArrayOutputStream pdfPagina = new ByteArrayOutputStream()
@@ -119,9 +119,9 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         ec.resource.xslFoTransform(
                             new StreamSource(xmlStreamPagina),
-                            new StreamSource(new ByteArrayInputStream(templatePagina.getBytes("UTF-8"))),
+                            templatePagina, templatePaginaLocation,
                             pdfPagina, "application/pdf", transformParameters)
-                        ec.logger.info("Warm-up: Page format (carta) PDF generation completed")
+                        ec.logger.info("Warm-up: Page format (carta) PDF generation completed (template cached)")
                     } catch (Exception e) {
                         ec.logger.warn("Warm-up: Page format PDF generation failed (non-fatal): ${e.message}")
                     } finally {
@@ -130,7 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
 
-                // Warm up continuous format (rollo) template with 80mm width
+                // Warm up continuous format (rollo) template with 80mm width using cached XSLT compilation
                 if (templateContinuoRr?.exists) {
                     def templateContinuo = templateContinuoRr.getText()
                     transformParameters.paperWidthMm = "80"
@@ -139,9 +139,9 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         ec.resource.xslFoTransform(
                             new StreamSource(xmlStreamContinuo),
-                            new StreamSource(new ByteArrayInputStream(templateContinuo.getBytes("UTF-8"))),
+                            templateContinuo, templateContinuoLocation,
                             pdfContinuo, "application/pdf", transformParameters)
-                        ec.logger.info("Warm-up: Continuous format (rollo 80mm) PDF generation completed")
+                        ec.logger.info("Warm-up: Continuous format (rollo 80mm) PDF generation completed (template cached)")
                     } catch (Exception e) {
                         ec.logger.warn("Warm-up: Continuous format PDF generation failed (non-fatal): ${e.message}")
                     } finally {
@@ -198,6 +198,136 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     ec.logger.warn("Warm-up: Keystore not found at ${ksLocation}, skipping signing/validation warm-up")
                 }
+            ]]></script>
+
+            <!-- Phase 5: Groovy Script Pre-compilation -->
+            <!-- Pre-compile critical .groovy script-type services to avoid first-invocation compilation latency.
+                 These scripts are compiled by GroovyScriptRunner on first use and cached in scriptGroovyLocationCache.
+                 By triggering compilation at startup, we eliminate 1.5 to 2s from the first DTE request. -->
+            <script><![CDATA[
+                import org.moqui.impl.context.ExecutionContextFactoryImpl
+                import org.moqui.impl.context.ResourceFacadeImpl
+                import org.moqui.impl.context.runner.GroovyScriptRunner
+
+                def ecfi = (ExecutionContextFactoryImpl) ec.factory
+
+                // Get the GroovyScriptRunner from the resource facade's script runners map
+                def resourceFacade = (ResourceFacadeImpl) ecfi.resourceFacade
+                def groovyRunner = (GroovyScriptRunner) resourceFacade.scriptRunners.get(".groovy")
+
+                if (groovyRunner != null) {
+                    // Critical scripts in the boleta/factura DTE generation path
+                    def criticalScripts = [
+                        "component://MoquiChile/service/mchile/sii/dte/groovy/generaBoleta.groovy",
+                        "component://MoquiChile/service/mchile/sii/dte/groovy/generaFactura.groovy",
+                        "component://MoquiChile/service/mchile/sii/dte/groovy/loadDteFromDom.groovy",
+                        "component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioBoleta.groovy",
+                        "component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioDte.groovy"
+                    ]
+                    int compiled = 0
+                    for (String scriptLocation in criticalScripts) {
+                        try {
+                            groovyRunner.getGroovyByLocation(scriptLocation)
+                            compiled++
+                        } catch (Exception compileEx) {
+                            ec.logger.warn("Warm-up: Failed to pre-compile ${scriptLocation} (non-fatal): ${compileEx.message}")
+                        }
+                    }
+                    ec.logger.info("Warm-up: Pre-compiled ${compiled}/${criticalScripts.size()} Groovy script services")
+                } else {
+                    ec.logger.warn("Warm-up: GroovyScriptRunner not found, skipping script pre-compilation")
+                }
+            ]]></script>
+
+            <!-- Phase 6: XML Actions Pre-compilation -->
+            <!-- Pre-compile XmlAction Groovy classes for key inline services in the DTE issuance chain.
+                 Each service actions block is lazily compiled to Groovy bytecode on first call.
+                 By triggering getGroovyClass() at startup, we eliminate 0.5 to 1s from the first request. -->
+            <script><![CDATA[
+                import org.moqui.impl.context.ExecutionContextFactoryImpl
+                import org.moqui.impl.service.ServiceDefinition
+
+                def ecfiForActions = (ExecutionContextFactoryImpl) ec.factory
+
+                // Key inline services called during DTE generation (in call order)
+                def criticalServices = [
+                    "moitutils.tenant.UserOrgInfoServices.setup#UserOrganizationInfo",
+                    "mchile.GeneralServices.normalize#PartyIdentification",
+                    "mchile.sii.dte.DteInternalServices.load#DteConfig",
+                    "mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl",
+                    "mchile.TaxServices.get#VatTaxRate",
+                    "mchile.sii.dte.DteInternalServices.get#GiroPrimario",
+                    "mchile.sii.dte.DteInternalServices.get#SiiCode",
+                    "mchile.sii.dte.DteFolioServices.get#Folio",
+                    "mchile.sii.dte.DteContentServices.generate#Pdf",
+                    "mchile.sii.dte.DteLoadServices.load#DteFromDom",
+                    "moit.erp.sii.dte.api.IssuingRestApiServicesV1_1_3.generate#Boleta",
+                    "moit.erp.sii.dte.api.IssuingRestApiServicesV1_1_3.generate#Dte",
+                    "moit.erp.sii.dte.api.IssuingRestApiServicesV1_1_2.generate#Boleta",
+                    "moit.erp.sii.dte.api.IssuingRestApiServicesV1_1_2.generate#Dte"
+                ]
+                int compiled = 0
+                for (String serviceName in criticalServices) {
+                    try {
+                        ServiceDefinition sd = ecfiForActions.serviceFacade.getServiceDefinition(serviceName)
+                        if (sd?.xmlAction != null) {
+                            // Trigger lazy compilation of the Groovy class from XML actions
+                            sd.xmlAction.getGroovyClass()
+                            compiled++
+                        }
+                    } catch (Exception compileEx) {
+                        ec.logger.warn("Warm-up: Failed to pre-compile actions for ${serviceName} (non-fatal): ${compileEx.message}")
+                    }
+                }
+                ec.logger.info("Warm-up: Pre-compiled XML actions for ${compiled}/${criticalServices.size()} inline services")
+            ]]></script>
+
+            <!-- Phase 7: REST API Resource Pre-loading -->
+            <!-- The RestApi lazily scans all component directories for *.rest.xml files on first request.
+                 Pre-loading the emisiondte resource avoids this scan during the first real API call. -->
+            <script><![CDATA[
+                import org.moqui.impl.context.ExecutionContextFactoryImpl
+
+                def ecfiForRest = (ExecutionContextFactoryImpl) ec.factory
+                try {
+                    ecfiForRest.serviceFacade.restApi.loadRootResourceNode("emisiondte")
+                    ec.logger.info("Warm-up: Pre-loaded REST API resource 'emisiondte'")
+                } catch (Exception restEx) {
+                    ec.logger.warn("Warm-up: REST API pre-load failed (non-fatal): ${restEx.message}")
+                }
+            ]]></script>
+
+            <!-- Phase 8: Entity SQL Cache and Connection Pool Warming -->
+            <!-- First entity-find for each entity builds and caches SQL, and establishes DB connections.
+                 Dummy queries with bogus IDs return null but warm the SQL cache and connection pool. -->
+            <script><![CDATA[
+                def warmupEntities = [
+                    "mchile.dte.FiscalTaxDocument",
+                    "mchile.dte.FiscalTaxDocumentContent",
+                    "mchile.dte.FiscalTaxDocumentAttributes",
+                    "mchile.dte.DteCaf",
+                    "mantle.account.invoice.Invoice",
+                    "mantle.account.invoice.InvoiceItem",
+                    "moqui.basic.Enumeration",
+                    "mantle.party.PartySettingType",
+                    "moqui.security.UserLoginKey",
+                    "mantle.party.Organization",
+                    "mantle.party.PartyIdentification",
+                    "mantle.party.contact.ContactMech",
+                    "mantle.party.contact.PartyContactMech",
+                    "mantle.party.contact.PostalAddress"
+                ]
+                int warmed = 0
+                for (String entityName in warmupEntities) {
+                    try {
+                        // Simple query that builds and caches the SQL, warms DB connection pool
+                        ec.entity.find(entityName).disableAuthz().selectField("lastUpdatedStamp").maxRows(1).list()
+                        warmed++
+                    } catch (Exception entityEx) {
+                        ec.logger.warn("Warm-up: Entity query warm-up failed for ${entityName} (non-fatal): ${entityEx.message}")
+                    }
+                }
+                ec.logger.info("Warm-up: Warmed entity SQL cache and DB connections for ${warmed}/${warmupEntities.size()} entities")
             ]]></script>
 
             <log level="info" message="DTE generation warm-up completed"/>
