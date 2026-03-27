@@ -44,7 +44,7 @@ if (rutEmisor in reserved.rutList) {
 partyIdByRutMap = [idValue:rutEmisor, createUnknown:createUnknownIssuer,
                    organizationPartyIdAsOwnerWhenCreating:organizationPartyIdAsOwnerWhenCreating, additionalAllowedOwnerPartyIdList:additionalAllowedOwnerPartyIdList,
                    razonSocial:dteMap.razonSocialEmisor, createRoleTypeId:'Supplier', giro:dteMap.giroEmisor, direccion:dteMap.direccionOrigen, comuna:dteMap.comunaOrigen,
-                   ciudad:dteMap.ciudadOrigen, failOnDuplicate:false]
+                   ciudad:dteMap.ciudadOrigen]
 issuerPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters(partyIdByRutMap).call().partyId
 issuerTaxName = null
 if (!issuerPartyId) {
@@ -98,7 +98,7 @@ isDuplicated = false
 receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptor, createUnknown:createUnknownReceiver,
                      organizationPartyIdAsOwnerWhenCreating:organizationPartyIdAsOwnerWhenCreating, razonSocial:dteMap.razonSocialReceptor,
                      additionalAllowedOwnerPartyIdList:additionalAllowedOwnerPartyIdList, createRoleTypeId:'Customer', giro:dteMap.giroReceptor, direccion:dteMap.direccionReceptor,
-                     comuna:dteMap.comunaReceptor, ciudad:dteMap.ciudadReceptor, failOnDuplicate: false]).call().partyId
+                     comuna:dteMap.comunaReceptor, ciudad:dteMap.ciudadReceptor]).call().partyId
 receiver = ec.entity.find("mantle.party.PartyDetail").condition("partyId", receiverPartyId).one()
 
 // Verify and update PostalTax address if needed

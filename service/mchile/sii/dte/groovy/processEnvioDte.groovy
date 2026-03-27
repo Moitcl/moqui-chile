@@ -94,7 +94,7 @@ receptor = setDte.DTE[0].Documento.Encabezado.Receptor
 if (rutReceptorCaratula != receptor.RUTRecep.text()) {
     if (rutReceptorCaratula in ['60803000-K', '60803000-k']) {
         ec.logger.warn("Rut receptor de carátula es del SII en lugar del receptor")
-        receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:receptor.RUTRecep.text(), createUnknown:false, failOnDuplicate:false]).call()
+        receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:receptor.RUTRecep.text(), createUnknown:false]).call()
         receiverPartyId = receiverRutResult.partyId
     } else {
         ec.logger.error("Rut receptor de carátula (${rutReceptorCaratula} y DTE (${receptor.RUTRecep.text()}) no coinciden")
@@ -146,17 +146,21 @@ discrepancyCount = 0
 allDuplicated = (dteNodeList.length > 0)
 dteNodeList.each { org.w3c.dom.Node domNode ->
     recepcion = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters(context+[domNode:domNode]).call()
-    if (issuerPartyId == null)
-        issuerPartyId = recepcion.issuerPartyId
-    else if (issuerPartyId != recepcion.issuerPartyId) {
-        processingMessage = "No se soporta EnvíoDTE con varios emisores: ${issuerPartyId}, ${recepcion.issuerPartyId}"
-        ec.message.addError(processingMessage)
+    if (recepcion.issuerPartyId != null) {
+        if (issuerPartyId == null)
+            issuerPartyId = recepcion.issuerPartyId
+        else if (issuerPartyId != recepcion.issuerPartyId) {
+            processingMessage = "No se soporta EnvíoDTE con varios emisores: ${issuerPartyId}, ${recepcion.issuerPartyId}"
+            ec.message.addError(processingMessage)
+        }
     }
-    if (receiverPartyId == null)
-        receiverPartyId = recepcion.receiverPartyId
-    else if (receiverPartyId != recepcion.receiverPartyId) {
-        processingMessage = "No se soporta EnvíoDTE con varios receptores"
-        ec.message.addError(processingMessage)
+    if (recepcion.receiverPartyId != null) {
+        if (receiverPartyId == null)
+            receiverPartyId = recepcion.receiverPartyId
+        else if (receiverPartyId != recepcion.receiverPartyId) {
+            processingMessage = "No se soporta EnvíoDTE con varios receptores"
+            ec.message.addError(processingMessage)
+        }
     }
 
     if (!recepcion.isDuplicated)
@@ -164,9 +168,13 @@ dteNodeList.each { org.w3c.dom.Node domNode ->
     recepcionList.add(recepcion)
     if (recepcion.estadoRecepDte == 2) rejectionCount++
     if (recepcion.estadoRecepDte == 1) discrepancyCount++
-    ec.message.clearErrors()
     if (recepcion.internalErrors == null || recepcion.internalErrors.size() == 0)
         processedItems++
+}
+
+if (ec.message.hasError()) {
+    processingMessages.addAll(ec.message.errors)
+    return
 }
 
 if (allDuplicated) {

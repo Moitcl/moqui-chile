@@ -382,10 +382,11 @@ along with this software (see the LICENSE.md file). If not, see
             </else-if></if>
             <!-- Not Found, check whether need to create -->
             <if condition="createUnknown"><then>
-                <set field="semaphoreParameter" value="${ownerPartyId}-${idValue}"/>
+                <set field="semaphorePartyId" from="organizationPartyIdAsOwnerWhenCreating ?: '_NA_'"/>
+                <set field="semaphoreParameter" value="${semaphorePartyId}-${idValue}"/>
                 <service-call name="mchile.GeneralServices.create#UnknownOrganization" in-map="[ownerPartyId:(organizationPartyIdAsOwnerWhenCreating?:'_NA_'),
                                 organizationName:razonSocial, taxOrganizationName:razonSocial, roleTypeId:createRoleTypeId, giro:giro, idValue:idValue, comuna:comuna,
-                                ciudad:ciudad, direccion:direccion, semaphoreParameter:semaphoreParameter]" out-map="context"/>
+                                ciudad:ciudad, direccion:direccion, semaphoreParameter:semaphoreParameter, semaphorePartyId:semaphorePartyId]" out-map="context"/>
                 <set field="created" from="true"/>
             </then><else-if condition="failOnNotFound">
                 <return error="true" message="No existe organización con RUT ${idValue} definida en el sistema"/>
@@ -405,11 +406,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="ciudad"/>
             <parameter name="direccion"/>
             <parameter name="partyIdTypeEnumId" default-value="PtidNationalTaxId"/>
+            <parameter name="semaphorePartyId"><description>Party ID to lock for TOCTOU prevention (typically tenant root); falls back to ownerPartyId</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="partyId"/>
         </out-parameters>
         <actions>
+            <!-- Lock tenant/owner Party row to serialize concurrent create attempts across transactions (TOCTOU prevention) -->
+            <entity-find-one entity-name="mantle.party.Party" value-field="lockPartyEv" for-update="true">
+                <field-map field-name="partyId" from="semaphorePartyId ?: ownerPartyId"/>
+            </entity-find-one>
             <!-- Check to see if it was created during semaphore wait -->
             <entity-find entity-name="mantle.party.PartyIdentification" list="identificationList">
                 <econdition field-name="idValue"/>
