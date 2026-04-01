@@ -47,10 +47,11 @@ if (namespace == "http://www.sii.cl/SiiDte") {
     }
     if (!validSignature) {
         ec.logger.info("Verifying with namespace")
-        new cl.moit.dte.XmlNamespaceTranslator().addTranslation(null, "http://www.sii.cl/SiiDte").addTranslation("", "http://www.sii.cl/SiiDte").translateNamespaces(doc2)
-        dteBytes = MoquiDTEUtils.getRawXML(doc2, true)
+        // Add SII namespace to root element via string replacement (same approach as the
+        // "has namespace" branch uses to strip it). XmlNamespaceTranslator fails with
+        // NOT_FOUND_ERR because it renames attribute nodes which breaks DOM constraints.
+        dteBytes = new String(dteBytes, "ISO-8859-1").replaceFirst("<DTE ", "<DTE xmlns=\"http://www.sii.cl/SiiDte\" ").replaceFirst("<DTE>", "<DTE xmlns=\"http://www.sii.cl/SiiDte\">").getBytes("ISO-8859-1")
         doc2 = MoquiDTEUtils.parseDocument(dteBytes)
-        domNode = doc2.getDocumentElement()
         try {validSignature = MoquiDTEUtils.verifySignature(doc2, documentPathWithNamespace, signatureTimestampPathWithNamespace)} catch (Exception e) {
             ec.logger.error("Verifying signature: ${e.toString()}")
         }
