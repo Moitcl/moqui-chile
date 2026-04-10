@@ -4,14 +4,35 @@
         <q-tooltip>Organización Activa</q-tooltip>
         <q-menu><q-list dense>
             <q-item v-if="activeOrg" clickable v-close-popup @click="updateActive(null)"><q-item-section>Quitar Organización Activa</q-item-section></q-item>
-            <q-item v-for="userOrg in userOrgList" :key="userOrg.pseudoId" clickable v-close-popup @click="updateActive(userOrg.partyId)"><q-item-section>
-                {{userOrg.pseudoId}}: {{userOrg.organizationName}}</q-item-section></q-item>
+            <q-item v-if="showSearch">
+                <q-item-section><q-input dense outlined v-model="searchFilter" placeholder="Buscar..." clearable @clear="searchFilter=''">
+                    <template v-slot:prepend><q-icon name="search"/></template>
+                </q-input></q-item-section>
+            </q-item>
+            <q-item v-for="userOrg in filteredOrgList" :key="userOrg.partyId" clickable v-close-popup @click="updateActive(userOrg.partyId)"><q-item-section>
+                {{userOrg.organizationName}}</q-item-section></q-item>
         </q-list></q-menu>
     </q-btn>
 </template>
 <script>
 module.exports = {
-    data: function() { return { activeOrg:null, userOrgList:null } },
+    data: function() { return { activeOrg:null, userOrgList:null, searchFilter:'' } },
+    computed: {
+        showSearch: function() { return this.userOrgList && this.userOrgList.length >= 5; },
+        filteredOrgList: function() {
+            if (!this.userOrgList) return null;
+            var enabled = this.userOrgList.filter(function(org) { return org.disabled !== 'Y'; });
+            var sorted = enabled.sort(function(a, b) {
+                return (a.organizationName || '').localeCompare(b.organizationName || '');
+            });
+            if (!this.searchFilter) return sorted;
+            var filter = this.searchFilter.toLowerCase();
+            return sorted.filter(function(org) {
+                return (org.organizationName && org.organizationName.toLowerCase().indexOf(filter) >= 0) ||
+                       (org.pseudoId && org.pseudoId.toLowerCase().indexOf(filter) >= 0);
+            });
+        }
+    },
     methods: {
         updateActive: function(partyId) {
             var vm = this;
