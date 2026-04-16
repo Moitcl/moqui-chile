@@ -113,14 +113,18 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.addError("Valor markBlockedUpTo fuera de rango: ${markBlockedUpTo} no está dentro del rango del CAF de ${inicio} hasta ${fin}")
                 }
                 for (int folio = inicio; folio <= fin; folio++) {
-                    fiscalTaxDocumentId = "$tipoDte-$rutNoDv-$folio"
+                    fiscalTaxDocumentId = "$tipoDte-$rutNoDv-$folio".toString()
+                    // Skip if FiscalTaxDocument already exists (re-obtain scenario)
+                    existingFtd = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", fiscalTaxDocumentId).disableAuthz().one()
+                    if (existingFtd) continue
                     if (markBlockedUpTo == null || folio > markBlockedUpTo)
                         statusId = 'Ftd-NotIssued'
                     else
                         statusId = 'Ftd-Blocked'
                     createMap = [fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId, fiscalTaxDocumentNumber:folio, issuerPartyId:partyId,
                                  issuerPartyIdTypeEnumId:'PtidNationalTaxId', issuerPartyIdValue:rut, statusId:statusId, sentAuthStatusId:'Ftd-NotSentAuth', sentRecStatusId:'Ftd-NotSentRec']
-                    context.putAll(ec.service.sync().name("create#mchile.dte.FiscalTaxDocument").parameters(createMap).call())
+                    result = ec.service.sync().name("create#mchile.dte.FiscalTaxDocument").parameters(createMap).call()
+                    if (result) context.putAll(result)
                 }
                 ]]></script>
             <if condition="activateCaf"><service-call name="mchile.sii.dte.DteFolioServices.activate#Caf" in-map="context"/></if>
@@ -634,6 +638,257 @@ along with this software (see the LICENSE.md file). If not, see
                 docRr.putBytes(response.bytes())
                 ]]></script>
 
+            <service-call name="mchile.sii.dte.DteFolioServices.load#CafInternal" in-map="[partyId:partyId, contentLocation:contentLocation, activateCaf:activateCaf]" out-map="context"/>
+        </actions>
+    </service>
+
+    <service verb="list" noun="IssuedCafs">
+        <description>Query SII for all previously issued CAFs (timbrajes) for a party. Uses of_consulta_folios endpoint.</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cafList" type="List"><description>List of Maps with keys: codDocto, tipoDocumento, folioDesde, folioHasta, fechaAutorizacion, cantidadFolios</description></parameter>
+        </out-parameters>
+        <actions>
+            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
+            <set field="isProduction" from="dteIsProductionByPartyId[partyId]"/>
+            <set field="hostName" from="isProduction ? 'palena.sii.cl' : 'maullin.sii.cl'"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:partyId]" out-map="context"/>
+            <set field="rutEmp" from="rutOrganizacion.substring(0,rutOrganizacion.length()-2)"/>
+            <set field="dvEmp" from="rutOrganizacion.substring(rutOrganizacion.length()-1, rutOrganizacion.length()).toUpperCase()"/>
+            <set field="cafList" from="[]"/>
+            <set field="siiAccessLogMap" from="[partyId:partyId, purposeEnumId:'SiiapEmisionDte', authenticationTypeEnumId:'SiiaatCertificate', resultEnumId:'SiiartSuccess']"/>
+            <script><![CDATA[
+                import org.moqui.util.RestClient
+                import cl.moit.sii.SiiAuthenticator
+
+                // SII of_consulta_folios is a two-step form:
+                // Step 1: POST to of_consulta_folios → returns form with RUT and document type dropdown
+                // Step 2: POST to of_consulta2_folio with RUT + COD_DOCTO → returns table with CAF history
+                // We query each document type separately to get all CAFs
+
+                docTypes = ['33', '34', '52', '56', '61', '110', '111', '112', '43', '46', '39', '41']
+
+                SiiAuthenticator authenticator = new SiiAuthenticator().setCertData(certData).setCertPass(passCert)
+                try {
+                    RestClient restClient = authenticator.restClient
+
+                    for (codDocto in docTypes) {
+                        restClient.method("POST").text("RUT_EMP=${rutEmp}&DV_EMP=${dvEmp}&COD_DOCTO=${codDocto}&PAGINA=1&ACEPTAR=Consultar").uri("https://${hostName}/cvc_cgi/dte/of_consulta2_folio")
+                        response = restClient.call()
+                        responseText = new String(response.bytes(), "iso-8859-1")
+
+                        // Extract document type name from intro text: "para<b> FACTURA ELECTRONICA</b>"
+                        def docNameMatcher = responseText =~ /(?i)para\s*<b>\s*([^<]+)\s*<\/b>/
+                        String tipoDocumento = docNameMatcher ? docNameMatcher[0][1].trim() : "Tipo ${codDocto}"
+
+                        // Parse HTML table rows from of_consulta2_folio response
+                        // SII table columns: Fecha | Cantidad | Folio Inicial | Folio Final | Mandatario
+                        // Each cell wrapped in <font class="texto"> with whitespace
+                        def rowMatcher = responseText =~ /(?is)<tr>\s*<td[^>]*>\s*<font[^>]*>\s*([\d-]+)\s*<\/font>\s*<\/td>\s*<td[^>]*>\s*<font[^>]*>\s*(\d+)\s*<\/font>\s*<\/td>\s*<td[^>]*>\s*<font[^>]*>\s*(\d+)\s*<\/font>\s*<\/td>\s*<td[^>]*>\s*<font[^>]*>\s*(\d+)\s*<\/font>\s*<\/td>\s*<td[^>]*>\s*<font[^>]*>\s*([^<]+)\s*<\/font>\s*<\/td>\s*<\/tr>/
+                        def matches = rowMatcher.findAll()
+                        if (matches) {
+                            matches.each { match ->
+                                cafList.add([
+                                    codDocto: codDocto,
+                                    tipoDocumento: tipoDocumento,
+                                    folioDesde: Integer.parseInt(match[3].trim()),
+                                    folioHasta: Integer.parseInt(match[4].trim()),
+                                    fechaAutorizacion: match[1].trim(),
+                                    cantidadFolios: Integer.parseInt(match[2].trim())
+                                ])
+                            }
+                        }
+                    }
+
+                    if (!cafList) {
+                        ec.logger.warn("No CAF rows matched from any document type query")
+                    }
+                } catch (Exception e) {
+                    siiAccessLogMap.errorMessage = e.message
+                    siiAccessLogMap.resultEnumId = authenticator.failureEnumId ?: 'SiiartRestClientFailure'
+                    ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+                    ec.message.addError("Error consultando folios en SII: ${e.message}")
+                    return
+                } finally {
+                    try { authenticator.closeSession() } catch (Exception ce) {
+                        ec.logger.error("Error closing session: ${ce.message}")
+                    }
+                }
+                ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+            ]]></script>
+        </actions>
+    </service>
+
+    <service verb="reobtain" noun="Caf">
+        <description>Re-obtain (re-download) a previously issued CAF from SII. Uses rf_reobtencion2_folios endpoint.</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="codDocto" required="true"><description>SII document type code (e.g., 33, 34, 52, 61, 110)</description></parameter>
+            <parameter name="folioDesde" type="Integer" required="true"/>
+            <parameter name="folioHasta" type="Integer" required="true"/>
+            <parameter name="fechaAutorizacion"><description>Authorization date in dd-MM-yyyy format (used to select the correct CAF row from SII)</description></parameter>
+            <parameter name="activateCaf" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cafId"/>
+        </out-parameters>
+        <actions>
+            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
+            <set field="isProduction" from="dteIsProductionByPartyId[partyId]"/>
+            <set field="hostName" from="isProduction ? 'palena.sii.cl' : 'maullin.sii.cl'"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:partyId]" out-map="context"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl" in-map="[partyId:partyId]" out-map="storageUrlOut"/>
+            <set field="storageBaseUrl" from="storageUrlOut.baseUrl"/>
+            <set field="rutEmp" from="rutOrganizacion.substring(0,rutOrganizacion.length()-2)"/>
+            <set field="dvEmp" from="rutOrganizacion.substring(rutOrganizacion.length()-1, rutOrganizacion.length()).toUpperCase()"/>
+            <set field="siiAccessLogMap" from="[partyId:partyId, purposeEnumId:'SiiapEmisionDte', authenticationTypeEnumId:'SiiaatCertificate', resultEnumId:'SiiartSuccess']"/>
+            <script><![CDATA[
+                import org.moqui.util.RestClient
+                import cl.moit.sii.SiiAuthenticator
+
+                SiiAuthenticator authenticator = new SiiAuthenticator().setCertData(certData).setCertPass(passCert)
+                try {
+                    RestClient restClient = authenticator.restClient
+
+                    // Step 1: POST to rf_reobtencion2_folios (step 2 of the SII form — step 1 is just the RUT/doctype form)
+                    // This returns a table of available CAFs for re-obtain, with download links
+                    restClient.method("POST").text("RUT_EMP=${rutEmp}&DV_EMP=${dvEmp}&COD_DOCTO=${codDocto}&PAGINA=1&ACEPTAR=Consultar").uri("https://${hostName}/cvc_cgi/dte/rf_reobtencion2_folios")
+                    response = restClient.call()
+                    responseText = new String(response.bytes(), "iso-8859-1")
+                    ec.logger.info("reobtain step 1 response length: ${responseText.length()}")
+                    new File("/tmp/sii_reobtain_step1.html").text = responseText
+
+                    // Look for a download link or form that contains the folio range we want
+                    // The page should have links/forms to rf_reobtencion3_folios or of_genera_archivo for each CAF
+                    // Extract hidden fields and the action URL
+                    def actionMatcher = responseText =~ /(?i)<form[^>]*action="([^"]*)"[^>]*>/
+                    String nextAction = actionMatcher ? actionMatcher[0][1] : null
+                    ec.logger.info("reobtain next action: ${nextAction}")
+
+                    // The page contains multiple rows, each with hidden fields for a specific CAF.
+                    // We need to find the row matching our target folio range (folioDesde/folioHasta).
+                    // Extract the common fields (RUT, COD_DOCTO, PAGINA) and the per-row fields (FOLIO_INI, FOLIO_FIN, DIA, MES, ANO, CANT_DOCTOS).
+                    // Strategy: find the <input> block that has FOLIO_INI matching our folioDesde.
+                    // Each row's hidden fields are grouped together in the HTML.
+                    def allInputs = []
+                    def inputMatcher = responseText =~ /(?i)<input\s+[^>]*name="([^"]*)"[^>]*value\s*=\s*"([^"]*)"/
+                    inputMatcher.findAll().each { match -> allInputs.add([name:match[1], value:match[2]]) }
+                    // Also reverse order
+                    def inputMatcher2 = responseText =~ /(?i)<input\s+[^>]*value\s*=\s*"([^"]*)"[^>]*name="([^"]*)"/
+                    inputMatcher2.findAll().each { match -> allInputs.add([name:match[2], value:match[1]]) }
+
+                    // Build fieldValues: use common fields from page, but override folio-specific fields
+                    fieldValues = [:]
+                    allInputs.each { inp ->
+                        // For fields that vary per row, only take the first occurrence as default
+                        if (!fieldValues.containsKey(inp.name)) fieldValues[inp.name] = inp.value
+                    }
+                    // Override with our target folio range and date — this is the key fix
+                    fieldValues.FOLIO_INI = folioDesde.toString()
+                    fieldValues.FOLIO_FIN = folioHasta.toString()
+                    fieldValues.CANT_DOCTOS = (folioHasta - folioDesde + 1).toString()
+                    fieldValues.RUT_EMP = rutEmp
+                    fieldValues.DV_EMP = dvEmp
+                    fieldValues.COD_DOCTO = codDocto
+                    // Parse fechaAutorizacion (dd-MM-yyyy) to set DIA/MES/ANO fields
+                    if (fechaAutorizacion) {
+                        def dateParts = fechaAutorizacion.split('-')
+                        if (dateParts.length == 3) {
+                            fieldValues.DIA = dateParts[0]
+                            fieldValues.MES = dateParts[1]
+                            fieldValues.ANO = dateParts[2]
+                        }
+                    }
+                    ec.logger.info("reobtain fields (with target folio override): ${fieldValues}")
+
+                    // Step 2: POST to rf_reobtencion3_folios (confirmation page)
+                    if (!nextAction) nextAction = "/cvc_cgi/dte/rf_reobtencion3_folios"
+                    String confirmUrl = nextAction.startsWith("http") ? nextAction : "https://${hostName}${nextAction}"
+                    fieldValues.ACEPTAR = 'Reobtener'
+                    params = fieldValues.collect { key, value -> "${key}=${value}"}.join("&")
+                    ec.logger.info("reobtain step 2 params: ${params}, url: ${confirmUrl}")
+                    restClient.text(params).uri(confirmUrl)
+                    response = restClient.call()
+                    responseText = new String(response.bytes(), "iso-8859-1")
+
+                    // Step 3: Extract form from confirmation page and POST to rf_genera_folio
+                    def actionMatcher2 = responseText =~ /(?i)<form[^>]*action="([^"]*)"[^>]*>/
+                    String downloadAction = actionMatcher2 ? actionMatcher2[0][1] : "/cvc_cgi/dte/rf_genera_folio"
+                    String downloadUrl = downloadAction.startsWith("http") ? downloadAction : "https://${hostName}${downloadAction}"
+
+                    fieldValues = [:]
+                    def hiddenMatcher3 = responseText =~ /(?i)<input\s+name="([^"]*)"[^>]*value\s*=\s*"([^"]*)"/
+                    hiddenMatcher3.findAll().each { match -> fieldValues[match[1]] = match[2] }
+                    def hiddenMatcher4 = responseText =~ /(?i)<input\s+[^>]*value\s*=\s*"([^"]*)"[^>]*name="([^"]*)"/
+                    hiddenMatcher4.findAll().each { match -> if (!fieldValues.containsKey(match[2])) fieldValues[match[2]] = match[1] }
+
+                    fieldValues.ACEPTAR = 'Solicitar+Folios'
+                    params = fieldValues.collect { key, value -> "${key}=${value}"}.join("&")
+                    ec.logger.info("reobtain step 3 params: ${params}, url: ${downloadUrl}")
+                    restClient.text(params).uri(downloadUrl)
+                    response = restClient.call()
+
+                    // Step 4: The response from rf_genera_folio may contain another form to of_genera_archivo, or may be the CAF XML directly
+                    caf = new String(response.bytes(), "iso-8859-1")
+                    if (!caf.startsWith('<?xml')) {
+                        // Check for download link/form (similar to request#NewCaf step 4)
+                        ec.logger.info("reobtain step 3 response (not XML yet): ${caf.take(500)}")
+                        def actionMatcher3 = caf =~ /(?i)<form[^>]*action="([^"]*)"[^>]*>/
+                        if (actionMatcher3) {
+                            String finalUrl = actionMatcher3[0][1]
+                            if (!finalUrl.startsWith("http")) finalUrl = "https://${hostName}${finalUrl}"
+                            fieldValues = [:]
+                            def hiddenMatcher5 = caf =~ /(?i)<input\s+name="([^"]*)"[^>]*value\s*=\s*"([^"]*)"/
+                            hiddenMatcher5.findAll().each { match -> fieldValues[match[1]] = match[2] }
+                            def hiddenMatcher6 = caf =~ /(?i)<input\s+[^>]*value\s*=\s*"([^"]*)"[^>]*name="([^"]*)"/
+                            hiddenMatcher6.findAll().each { match -> if (!fieldValues.containsKey(match[2])) fieldValues[match[2]] = match[1] }
+                            fieldValues.ACEPTAR = 'AQUI'
+                            params = fieldValues.collect { key, value -> "${key}=${value}"}.join("&")
+                            ec.logger.info("reobtain step 4 params: ${params}, url: ${finalUrl}")
+                            restClient.text(params).uri(finalUrl)
+                            response = restClient.call()
+                            caf = new String(response.bytes(), "iso-8859-1")
+                        }
+                    }
+                    if (!caf.startsWith('<?xml version="1.0"?>\n<AUTORIZACION>\n<CAF')) {
+                        ec.logger.warn("reobtain#Caf: response is not CAF XML. Status: ${response.statusCode}, length: ${caf.length()}")
+                        ec.logger.info("reobtain#Caf response: ${caf}")
+                        ec.message.addError("No se pudo re-obtener CAF desde SII. Revise los folios solicitados.")
+                        return
+                    }
+
+                    // Extract filename
+                    contentDisposition = response.headers().get("Content-Disposition")
+                    if (contentDisposition) {
+                        matcher = contentDisposition[0] =~ /filename=([^;]+)/
+                        if (matcher) {
+                            fileName = matcher[0][1]
+                        }
+                    }
+                    if (!fileName) {
+                        fileName = "CAF-${codDocto}-${folioDesde}-${folioHasta}.xml"
+                    }
+
+                    // Store file
+                    contentLocation = "${storageBaseUrl}/caf/${partyId}/${fileName}"
+                    docRr = ec.resource.getLocationReference(contentLocation)
+                    docRr.putBytes(response.bytes())
+                } catch (Exception e) {
+                    siiAccessLogMap.errorMessage = e.message
+                    siiAccessLogMap.resultEnumId = authenticator.failureEnumId ?: 'SiiartRestClientFailure'
+                    ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+                    ec.message.addError("Error re-obteniendo CAF desde SII: ${e.message}")
+                    return
+                } finally {
+                    try { authenticator.closeSession() } catch (Exception ce) {
+                        ec.logger.error("Error closing session: ${ce.message}")
+                    }
+                }
+                ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+            ]]></script>
+            <check-errors/>
             <service-call name="mchile.sii.dte.DteFolioServices.load#CafInternal" in-map="[partyId:partyId, contentLocation:contentLocation, activateCaf:activateCaf]" out-map="context"/>
         </actions>
     </service>

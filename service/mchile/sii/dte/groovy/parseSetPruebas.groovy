@@ -94,7 +94,7 @@ while (line != null) {
             } else if (fiscalTaxDocumentTypeEnumId == 'Ftdt-111') {
                 expectedLines = ['RAZON REFERENCIA\tANULA NOTA DE CREDITO', '(**) VER INSTRUCCIONES AL CONTRIBUYENTE EN SET BASICO FACTURA DE EXPORTACION (2).']
             } else if (fiscalTaxDocumentTypeEnumId == 'Ftdt-110') {
-
+                expectedLines = []
             } else {
                 ec.message.addError("unrecognized fiscalTaxDocumentTypeEnumId: ${fiscalTaxDocumentTypeEnumId}")
             }
