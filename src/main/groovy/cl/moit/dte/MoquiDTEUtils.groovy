@@ -62,6 +62,29 @@ class MoquiDTEUtils {
 
     protected final static Logger logger = LoggerFactory.getLogger(MoquiDTEUtils.class)
 
+    // Cached thread-safe factory instances to prevent metaspace growth from repeated factory instantiation
+    private static final TransformerFactory cachedTransformerFactory = TransformerFactory.newInstance()
+    private static final DocumentBuilderFactory cachedDocBuilderFactory = createCachedDocBuilderFactory()
+    private static final DocumentBuilderFactory cachedCanonicalDocBuilderFactory = createCachedCanonicalDocBuilderFactory()
+
+    private static DocumentBuilderFactory createCachedDocBuilderFactory() {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance()
+        factory.setNamespaceAware(true)
+        factory.setIgnoringElementContentWhitespace(false)
+        factory.setValidating(false)
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-dtd-grammar", false)
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+        return factory
+    }
+
+    private static DocumentBuilderFactory createCachedCanonicalDocBuilderFactory() {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance()
+        factory.setNamespaceAware(true)
+        factory.setIgnoringElementContentWhitespace(true)
+        factory.setIgnoringComments(true)
+        return factory
+    }
+
     public static HashMap<String, Object> prepareDetails(ExecutionContext ec, String fiscalTaxDocumentTypeEnumId, List<HashMap> detailList, String detailType, String issuerPartyId, BigDecimal vatTaxRate) throws BaseArtifactException {
         return prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, detailType, null, issuerPartyId, false, false, vatTaxRate)
     }
@@ -711,13 +734,14 @@ class MoquiDTEUtils {
         return getRawXML(doc, "ISO-8859-1", addPreamble)
     }
     public static String getStringXML(org.w3c.dom.Node doc, boolean addPreamble) {
-        TransformerFactory transformerFactory = TransformerFactory.newInstance();
-        Transformer transformer;
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             if (addPreamble)
                 baos.write("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n".getBytes("UTF-8"));
-            transformer = transformerFactory.newTransformer();
+            Transformer transformer
+            synchronized (cachedTransformerFactory) {
+                transformer = cachedTransformerFactory.newTransformer()
+            }
             transformer.setOutputProperty(OutputKeys.INDENT, "no");
             transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
             transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
@@ -759,23 +783,27 @@ class MoquiDTEUtils {
         return parseDocument(inputStream, false)
     }
     public static org.w3c.dom.Document parseDocument(InputStream inputStream, boolean validating) {
-        String JAXP_SCHEMA_LANGUAGE = "http://java.sun.com/xml/jaxp/properties/schemaLanguage"
-        String W3C_XML_SCHEMA = "http://www.w3.org/2001/XMLSchema"
-        String JAXP_SCHEMA_SOURCE = "http://java.sun.com/xml/jaxp/properties/schemaSource"
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        factory.setNamespaceAware(true);
-        factory.setIgnoringElementContentWhitespace(false);
-        factory.setValidating(validating)
-        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-dtd-grammar", false);
-        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        DocumentBuilderFactory factory
         if (validating) {
-            factory.setAttribute(JAXP_SCHEMA_LANGUAGE, W3C_XML_SCHEMA);
+            String JAXP_SCHEMA_LANGUAGE = "http://java.sun.com/xml/jaxp/properties/schemaLanguage"
+            String W3C_XML_SCHEMA = "http://www.w3.org/2001/XMLSchema"
+            factory = DocumentBuilderFactory.newInstance()
+            factory.setNamespaceAware(true)
+            factory.setIgnoringElementContentWhitespace(false)
+            factory.setValidating(true)
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-dtd-grammar", false)
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            factory.setAttribute(JAXP_SCHEMA_LANGUAGE, W3C_XML_SCHEMA)
+        } else {
+            factory = cachedDocBuilderFactory
         }
 
         DocumentBuilder builder;
         String errorMessage = ""
         try {
-            builder = factory.newDocumentBuilder();
+            synchronized (factory) {
+                builder = factory.newDocumentBuilder()
+            }
             Document doc = builder.parse(inputStream);
             return doc;
         } catch (ParserConfigurationException e) {
@@ -793,46 +821,37 @@ class MoquiDTEUtils {
 
     public static byte[] canonicalizeXml(org.w3c.dom.Node node) {
         try {
-            // Create a normalized XML representation for comparison
-            // This approach normalizes the XML structure without requiring external libraries
-            
-            // First, normalize the document structure
             if (node instanceof Document) {
                 ((Document) node).normalizeDocument()
             } else if (node.getOwnerDocument() != null) {
                 node.getOwnerDocument().normalizeDocument()
             }
-            
-            // Use transformer to serialize with consistent settings
-            TransformerFactory tf = TransformerFactory.newInstance()
-            Transformer transformer = tf.newTransformer()
-            
-            // Set consistent output properties for comparison
+
+            Transformer transformer
+            synchronized (cachedTransformerFactory) {
+                transformer = cachedTransformerFactory.newTransformer()
+            }
             transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
             transformer.setOutputProperty(OutputKeys.INDENT, "no")
             transformer.setOutputProperty(OutputKeys.METHOD, "xml")
             transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8")
-            
-            // Transform to string first to normalize text content
+
             StringWriter sw = new StringWriter()
             transformer.transform(new DOMSource(node), new StreamResult(sw))
             String xmlString = sw.toString()
-            
-            // Parse back and serialize again to ensure consistent structure
-            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance()
-            dbf.setNamespaceAware(true)
-            dbf.setIgnoringElementContentWhitespace(true)
-            dbf.setIgnoringComments(true)
-            DocumentBuilder db = dbf.newDocumentBuilder()
+
+            DocumentBuilder db
+            synchronized (cachedCanonicalDocBuilderFactory) {
+                db = cachedCanonicalDocBuilderFactory.newDocumentBuilder()
+            }
             Document doc = db.parse(new ByteArrayInputStream(xmlString.getBytes("UTF-8")))
             doc.normalizeDocument()
-            
-            // Final serialization
+
             ByteArrayOutputStream baos = new ByteArrayOutputStream()
             transformer.transform(new DOMSource(doc), new StreamResult(baos))
-            
+
             return baos.toByteArray()
-            
+
         } catch (Exception e) {
             logger.error("Error canonicalizing XML", e)
             throw new RuntimeException("Error canonicalizing XML: " + e.getMessage(), e)

@@ -58,131 +58,134 @@ public class RemoteXmlsoapServiceRunner implements ServiceRunner {
         }
 
         SOAPConnection connection = SOAPConnectionFactory.newInstance().createConnection()
+        try {
+            SOAPMessage message = jakarta.xml.soap.MessageFactory.newInstance().createMessage();
+            SOAPPart soapPart = message.getSOAPPart();
+            SOAPEnvelope envelope = soapPart.getEnvelope();
+            SOAPHeader header = envelope.getHeader();
+            SOAPBody body = envelope.getBody();
+            header.detachNode();
 
-        SOAPMessage message = jakarta.xml.soap.MessageFactory.newInstance().createMessage();
-        SOAPPart soapPart = message.getSOAPPart();
-        SOAPEnvelope envelope = soapPart.getEnvelope();
-        SOAPHeader header = envelope.getHeader();
-        SOAPBody body = envelope.getBody();
-        header.detachNode();
-
-        Map<String, Object> serviceParams = (Map<String, Object>)parameters.get("xmlRpcServiceParams")
-        if (serviceParams) {
-            parameters.remove("xmlRpcServiceParams")
-        }
-        boolean debug = serviceParams?.debug
-        if (debug)
-            logger.info("Debug mode is ON")
-        String parameterOrder = serviceParams?.parameterOrder
-
-        String methodNamespace = serviceParams?.methodNamespace
-        String methodNamespacePrefix = serviceParams?.methodNamespacePrefix
-
-        boolean proxy = serviceParams?.proxy
-        URL endpoint = new URL(location);
-
-        if (proxy) {
-            logger.info("Proxy mode is ON ")
-            Proxy proxyhost = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(serviceParams?.proxyhost, serviceParams?.proxyport))
-            endpoint = new URL(null, location, new ProxyUrlStreamHandler(proxyhost));
-        } else if (debug)
-            logger.info("Proxy mode is OFF")
-
-        Map<String, Object> basicAuthAttributes = (Map<String, Object>)parameters.get("xmlRpcBasicAuthentication")
-        if (basicAuthAttributes) {
-            if (debug) logger.info("user: ${basicAuthAttributes.user}, pass: ${basicAuthAttributes.pass}")
-            String authString = "Basic ${basicAuthAttributes.user}:${basicAuthAttributes.pass}"
-            message.getMimeHeaders().addHeader("Authorization", "Basic " + Base64.mimeEncoder.encode(authString.getBytes()))
-            parameters.remove("xmlRpcBasicAuthentication")
-        }
-
-        if (serviceParams?.mimeHeaders instanceof Map) {
-            serviceParams.mimeHeaders.each { key, value ->
-                message.getMimeHeaders().addHeader(key, value)
+            Map<String, Object> serviceParams = (Map<String, Object>)parameters.get("xmlRpcServiceParams")
+            if (serviceParams) {
+                parameters.remove("xmlRpcServiceParams")
             }
-        }
+            boolean debug = serviceParams?.debug
+            if (debug)
+                logger.info("Debug mode is ON")
+            String parameterOrder = serviceParams?.parameterOrder
 
-        /*
-        Map<String, Object> soapConfig = (Map<String, Object>)parameters.get("xmlRpcSoapAttributes")
-        if (soapConfig) {
-            if (soapConfig['version'] == 'v1.1') ;
-            parameters.remove("xmlRpcSoapAttributes")
-        }
-         */
+            String methodNamespace = serviceParams?.methodNamespace
+            String methodNamespacePrefix = serviceParams?.methodNamespacePrefix
 
-        Map<String, Object> envelopeAttributes = (Map<String, Object>)parameters.get("xmlRpcEnvelopeAttributes")
-        String soapActionNamespace = null
-        if (envelopeAttributes) {
-            parameters.remove("xmlRpcEnvelopeAttributes")
-            envelopeAttributes.each { key, value ->
-                // Don't add xmlns to envelope - it should go on the method element
-                if (key == "xmlns") {
-                    soapActionNamespace = value
-                    // Use this as the method namespace if not explicitly set
-                    if (!methodNamespace) methodNamespace = value
-                } else {
-                    envelope.addAttribute(envelope.createName(key), value)
+            boolean proxy = serviceParams?.proxy
+            URL endpoint = new URL(location);
+
+            if (proxy) {
+                logger.info("Proxy mode is ON ")
+                Proxy proxyhost = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(serviceParams?.proxyhost, serviceParams?.proxyport))
+                endpoint = new URL(null, location, new ProxyUrlStreamHandler(proxyhost));
+            } else if (debug)
+                logger.info("Proxy mode is OFF")
+
+            Map<String, Object> basicAuthAttributes = (Map<String, Object>)parameters.get("xmlRpcBasicAuthentication")
+            if (basicAuthAttributes) {
+                if (debug) logger.info("user: ${basicAuthAttributes.user}, pass: ${basicAuthAttributes.pass}")
+                String authString = "Basic ${basicAuthAttributes.user}:${basicAuthAttributes.pass}"
+                message.getMimeHeaders().addHeader("Authorization", "Basic " + Base64.mimeEncoder.encode(authString.getBytes()))
+                parameters.remove("xmlRpcBasicAuthentication")
+            }
+
+            if (serviceParams?.mimeHeaders instanceof Map) {
+                serviceParams.mimeHeaders.each { key, value ->
+                    message.getMimeHeaders().addHeader(key, value)
                 }
             }
-        }
 
-        // Add SOAPAction header (required by many SOAP services)
-        String soapAction = serviceParams?.soapAction
-        if (!soapAction && soapActionNamespace) {
-            soapAction = soapActionNamespace + method
-        }
-        if (soapAction) {
-            message.getMimeHeaders().addHeader("SOAPAction", soapAction)
-            if (debug) logger.info("SOAPAction: ${soapAction}")
-        }
+            /*
+            Map<String, Object> soapConfig = (Map<String, Object>)parameters.get("xmlRpcSoapAttributes")
+            if (soapConfig) {
+                if (soapConfig['version'] == 'v1.1') ;
+                parameters.remove("xmlRpcSoapAttributes")
+            }
+             */
 
-        Name bodyName = envelope.createName(method, methodNamespacePrefix, methodNamespace);
-
-        SOAPBodyElement bodyElement = body.addBodyElement(bodyName);
-        if (parameterOrder) {
-            Map newParameters = [:]
-            parameterOrder.split(" ").each {
-                if (parameters.containsKey(it)) {
-                    newParameters.put(it, parameters[it])
-                    parameters.remove(it)
+            Map<String, Object> envelopeAttributes = (Map<String, Object>)parameters.get("xmlRpcEnvelopeAttributes")
+            String soapActionNamespace = null
+            if (envelopeAttributes) {
+                parameters.remove("xmlRpcEnvelopeAttributes")
+                envelopeAttributes.each { key, value ->
+                    // Don't add xmlns to envelope - it should go on the method element
+                    if (key == "xmlns") {
+                        soapActionNamespace = value
+                        // Use this as the method namespace if not explicitly set
+                        if (!methodNamespace) methodNamespace = value
+                    } else {
+                        envelope.addAttribute(envelope.createName(key), value)
+                    }
                 }
             }
-            newParameters.putAll(parameters)
-            parameters = newParameters
-        }
-        addToBodyElement(bodyElement, parameters)
 
-        if (debug) logger.info("Parameters: ${parameters}")
-        //if (debug) logger.info("ContentType: ${message.version}; ${msg.encoding}")
-        if (debug) logger.info("XML String: ${envelope.toString()}")
-
-        SOAPMessage response
-        int attempt = 1
-        boolean succeeded = false
-        while (!succeeded && attempt <= reattemptAmount + 1) {
-            try {
-                response = connection.call(message, endpoint);
-                succeeded = true
-            } catch (SOAPException e) {
-                logger.warn("Received exception in SOAP call: ${e.message}")
-                if (attempt <= reattemptAmount) {
-                    logger.warn("Will reattempt SOAP call after ${reattemptPauseMilliseconds} ms")
-                    Thread.sleep(reattemptPauseMilliseconds)
-                } else {
-                    logger.error("Giving up on SOAP call after ${attempt} attempt${attempt > 1 ? 's' : ''}")
-                    return
-                }
+            // Add SOAPAction header (required by many SOAP services)
+            String soapAction = serviceParams?.soapAction
+            if (!soapAction && soapActionNamespace) {
+                soapAction = soapActionNamespace + method
             }
-            attempt++
+            if (soapAction) {
+                message.getMimeHeaders().addHeader("SOAPAction", soapAction)
+                if (debug) logger.info("SOAPAction: ${soapAction}")
+            }
+
+            Name bodyName = envelope.createName(method, methodNamespacePrefix, methodNamespace);
+
+            SOAPBodyElement bodyElement = body.addBodyElement(bodyName);
+            if (parameterOrder) {
+                Map newParameters = [:]
+                parameterOrder.split(" ").each {
+                    if (parameters.containsKey(it)) {
+                        newParameters.put(it, parameters[it])
+                        parameters.remove(it)
+                    }
+                }
+                newParameters.putAll(parameters)
+                parameters = newParameters
+            }
+            addToBodyElement(bodyElement, parameters)
+
+            if (debug) logger.info("Parameters: ${parameters}")
+            //if (debug) logger.info("ContentType: ${message.version}; ${msg.encoding}")
+            if (debug) logger.info("XML String: ${envelope.toString()}")
+
+            SOAPMessage response
+            int attempt = 1
+            boolean succeeded = false
+            while (!succeeded && attempt <= reattemptAmount + 1) {
+                try {
+                    response = connection.call(message, endpoint);
+                    succeeded = true
+                } catch (SOAPException e) {
+                    logger.warn("Received exception in SOAP call: ${e.message}")
+                    if (attempt <= reattemptAmount) {
+                        logger.warn("Will reattempt SOAP call after ${reattemptPauseMilliseconds} ms")
+                        Thread.sleep(reattemptPauseMilliseconds)
+                    } else {
+                        logger.error("Giving up on SOAP call after ${attempt} attempt${attempt > 1 ? 's' : ''}")
+                        return
+                    }
+                }
+                attempt++
+            }
+
+            SOAPPart sp = response.getSOAPPart();
+            SOAPBody resultBody = sp.getEnvelope().getBody();
+
+            Map resultMap = toMap(resultBody)
+            if (debug) logger.info("XML Result: ${resultMap}")
+
+            return resultMap
+        } finally {
+            connection.close()
         }
-
-        SOAPPart sp = response.getSOAPPart();
-        SOAPBody resultBody = sp.getEnvelope().getBody();
-
-        Map resultMap = toMap(resultBody)
-        if (debug) logger.info("XML Result: ${resultMap}")
-
-        return resultMap
 
     }
 

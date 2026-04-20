@@ -75,17 +75,24 @@ ${new String(fileBytes, "ISO-8859-1")}\r
 """
 
 RestClient.RequestFactory requestFactory = new RestClient.SimpleRequestFactory(false, false)
-requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 (compatible; PROG 1.0; Windows NT 5.0; YComp 5.0.2.4)"))
-RestClient restClient = new RestClient().uri(uploadUrl).method("POST").withRequestFactory(requestFactory)
-restClient.addHeader("Host", uploadUrl.getHost())
-if (proxyHost != null && proxyPort != 0) {
-    restClient.withRequestFactory(new cl.moit.net.ProxyRequestFactory(proxyHost, proxyPort))
-}
-restClient.addHeader("Cookie", "TOKEN=${token}").acceptContentType("*/*").contentType("multipart/form-data; boundary=${boundary}")
-restClient.text(body).encoding("ISO-8859-1")
+RestClient.RequestFactory proxyFactory = null
+try {
+    requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 (compatible; PROG 1.0; Windows NT 5.0; YComp 5.0.2.4)"))
+    RestClient restClient = new RestClient().uri(uploadUrl).method("POST").withRequestFactory(requestFactory)
+    restClient.addHeader("Host", uploadUrl.getHost())
+    if (proxyHost != null && proxyPort != 0) {
+        proxyFactory = new cl.moit.net.ProxyRequestFactory(proxyHost, proxyPort)
+        restClient.withRequestFactory(proxyFactory)
+    }
+    restClient.addHeader("Cookie", "TOKEN=${token}").acceptContentType("*/*").contentType("multipart/form-data; boundary=${boundary}")
+    restClient.text(body).encoding("ISO-8859-1")
 
-RestResponse response = restClient.call()
-xmlResponse = response.text()
+    RestResponse response = restClient.call()
+    xmlResponse = response.text()
+} finally {
+    requestFactory.destroy()
+    proxyFactory?.destroy()
+}
 
 groovy.xml.XmlParser parser = new groovy.xml.XmlParser(false, true)
 xmlDoc = null

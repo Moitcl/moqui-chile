@@ -61,21 +61,25 @@ ${new String(fileBytes, "ISO-8859-1")}\r
 """
 
 RestClient.RequestFactory requestFactory = new RestClient.SimpleRequestFactory(false, false)
-requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
-RestClient restClient = new RestClient().uri(requestUrl).method("POST").withRequestFactory(requestFactory)
-restClient.addHeader("Host", requestUrl.getHost()).addHeader("Cookie", "TOKEN=${token}").acceptContentType("application/json").contentType("multipart/form-data; boundary=${boundary}")
-restClient.text(body).encoding("ISO-8859-1")
+cl.moit.net.ProxyRequestFactory proxyFactory = null
+try {
+    requestFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
+    RestClient restClient = new RestClient().uri(requestUrl).method("POST").withRequestFactory(requestFactory)
+    restClient.addHeader("Host", requestUrl.getHost()).addHeader("Cookie", "TOKEN=${token}").acceptContentType("application/json").contentType("multipart/form-data; boundary=${boundary}")
+    restClient.text(body).encoding("ISO-8859-1")
 
-//proxyHost = "192.168.26.56"
-//proxyPort = 9090
-if (proxyHost != null && proxyPort != 0) {
-    cl.moit.net.ProxyRequestFactory rf = new cl.moit.net.ProxyRequestFactory(proxyHost, proxyPort)
-    rf.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
-    restClient.withRequestFactory(rf)
+    if (proxyHost != null && proxyPort != 0) {
+        proxyFactory = new cl.moit.net.ProxyRequestFactory(proxyHost, proxyPort)
+        proxyFactory.getHttpClient().setUserAgentField(new HttpField(HttpHeader.USER_AGENT, "Mozilla/4.0 ( compatible; PROG 1.0; Windows NT)"))
+        restClient.withRequestFactory(proxyFactory)
+    }
+
+    RestClient.RestResponse response = restClient.call()
+    respSII = response.text()
+} finally {
+    requestFactory.destroy()
+    proxyFactory?.destroy()
 }
-
-RestClient.RestResponse response = restClient.call()
-respSII = response.text()
 
 // Check if the response is a "Ya existe" message with X-Location URL
 if (respSII.contains("Ya existe X-Location:")) {
