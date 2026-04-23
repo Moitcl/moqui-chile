@@ -165,6 +165,19 @@ class SiiAuthenticator {
         return null
     }
 
+    /** Closes the SII session and destroys the underlying RequestFactory and its Jetty HttpClient
+     *  thread pool. Must be called when the authenticator is no longer needed. */
+    public void cleanup() {
+        try { closeSession() }
+        catch (Exception e) { logger.error("Error closing SII session during cleanup", e) }
+        if (requestFactory != null) {
+            try { requestFactory.destroy() }
+            catch (Exception e) { logger.error("Error destroying SiiAuthenticator requestFactory", e) }
+            requestFactory = null
+        }
+        restClient = null
+    }
+
     public RestClient createRestClient() {
         RestClient restClient = new RestClient()
         RestClient.RestResponse response
