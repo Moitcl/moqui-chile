@@ -176,6 +176,9 @@ class SiiAuthenticator {
             requestFactory = null
         }
         restClient = null
+        siiCookiesAdded = false
+        originalCookieStore = null
+        sessionClosed = false
     }
 
     public RestClient createRestClient() {
