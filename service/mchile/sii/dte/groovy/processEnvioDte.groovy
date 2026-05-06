@@ -96,6 +96,18 @@ if (rutReceptorCaratula != receptor.RUTRecep.text()) {
         ec.logger.warn("Rut receptor de carátula es del SII en lugar del receptor")
         receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:receptor.RUTRecep.text(), createUnknown:false]).call()
         receiverPartyId = receiverRutResult.partyId
+        // get#PartyIdProcessingDetailForEnvio computed organizationPartyIdAsOwnerWhenCreating from the carátula's RutReceptor
+        // (the SII), so the owner ended up null. Recompute from the real receiver so loadDteFromDom can scope its
+        // get#PartyIdByRut lookups by ownerPartyId instead of seeing every globally-duplicate party.
+        if (receiverPartyId) {
+            topAncestorMap = ec.service.sync().name("moitutils.tenant.UserOrgInfoServices.get#TopAncestor").parameters([partyIdList:[receiverPartyId]]).call()
+            organizationPartyIdAsOwnerWhenCreating = topAncestorMap.parentPartyId ?: receiverPartyId
+            additionalAllowedOwnerPartyIdList = ['_NA_', organizationPartyIdAsOwnerWhenCreating]
+            if (createUnknownIssuer && receiverPartyId != organizationPartyIdAsOwnerWhenCreating)
+                additionalAllowedOwnerPartyIdList.add(receiverPartyId)
+            if (createUnknownReceiver && issuerPartyId != null && issuerPartyId != organizationPartyIdAsOwnerWhenCreating)
+                additionalAllowedOwnerPartyIdList.add(issuerPartyId)
+        }
     } else {
         ec.logger.error("Rut receptor de carátula (${rutReceptorCaratula} y DTE (${receptor.RUTRecep.text()}) no coinciden")
         estadoRecepEnv = 2
