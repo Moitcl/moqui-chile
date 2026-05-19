@@ -369,33 +369,39 @@ descuentoORecargoGlobalList.each { dor ->
     } catch (Exception e) {
         ec.message.addError("Valor inválido para recargo o descuento: ${dor.valor}")
     }
+    // For fixed-amount (non-%) discounts/surcharges, `valor` is in the document/origin currency
+    // (e.g. USD on a Factura de Exportación). The Clp-suffix accumulators must use `dor.monto`,
+    // which is the pre-converted CLP equivalent. The non-Clp variants stay in origin currency via
+    // `valorOrigin`. For percentage discounts (esPorcentaje), `valor` is a percent and `totalNeto`/
+    // `totalExento` are in origin currency, so both sides use the same expression.
+    BigDecimal montoClp = (dor.monto != null) ? (dor.monto as BigDecimal) : null
     if (dor.tipo == 'D') {
         if (descuentoORecargoAfecto)
             if (dor.montoOrigin != null) {
-                descuentoGlobalAfecto = (descuentoGlobalAfecto?:0.0) + (valorOrigin * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
-                descuentoGlobalAfectoClp = (descuentoGlobalAfecto?:0.0) + (valor * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
+                descuentoGlobalAfecto = (descuentoGlobalAfecto?:0.0) + (esPorcentaje ? (valorOrigin * 0.01 * totalNeto) : valorOrigin)
+                descuentoGlobalAfectoClp = (descuentoGlobalAfectoClp?:0.0) + (esPorcentaje ? (valor * 0.01 * totalNeto) : (montoClp ?: valor))
             } else {
                 descuentoGlobalAfecto = (descuentoGlobalAfecto?:0.0) + (valor * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
             }
         else
             if (dor.montoOrigin != null) {
-                descuentoGlobalExento = (descuentoGlobalExento?:0.0) + (valorOrigin * (esPorcentaje ? (0.01 * totalExento) : 1.0))
-                descuentoGlobalExentoClp = (descuentoGlobalExento?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
+                descuentoGlobalExento = (descuentoGlobalExento?:0.0) + (esPorcentaje ? (valorOrigin * 0.01 * totalExento) : valorOrigin)
+                descuentoGlobalExentoClp = (descuentoGlobalExentoClp?:0.0) + (esPorcentaje ? (valor * 0.01 * totalExento) : (montoClp ?: valor))
             } else {
                 descuentoGlobalExento = (descuentoGlobalExento?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
             }
     } else if (dor.tipo == 'R') {
         if (descuentoORecargoAfecto)
             if (dor.montoOrigin != null) {
-                recargoGlobalAfecto = (recargoGlobalAfecto?:0.0) + (valorOrigin * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
-                recargoGlobalAfectoClp = (recargoGlobalAfectoClp?:0.0) + (valor * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
+                recargoGlobalAfecto = (recargoGlobalAfecto?:0.0) + (esPorcentaje ? (valorOrigin * 0.01 * totalNeto) : valorOrigin)
+                recargoGlobalAfectoClp = (recargoGlobalAfectoClp?:0.0) + (esPorcentaje ? (valor * 0.01 * totalNeto) : (montoClp ?: valor))
             } else {
                 recargoGlobalAfecto = (recargoGlobalAfecto?:0.0) + (valor * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
             }
         else
             if (dor.montoOrigin != null) {
-                recargoGlobalExento = (recargoGlobalExento?:0.0) + (valorOrigin * (esPorcentaje ? (0.01 * totalExento) : 1.0))
-                recargoGlobalExentoClp = (recargoGlobalExentoClp?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
+                recargoGlobalExento = (recargoGlobalExento?:0.0) + (esPorcentaje ? (valorOrigin * 0.01 * totalExento) : valorOrigin)
+                recargoGlobalExentoClp = (recargoGlobalExentoClp?:0.0) + (esPorcentaje ? (valor * 0.01 * totalExento) : (montoClp ?: valor))
             } else {
                 recargoGlobalExento = (recargoGlobalExento?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
             }
