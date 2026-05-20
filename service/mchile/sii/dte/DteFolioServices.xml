@@ -188,58 +188,87 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
 
-            <entity-find entity-name="mantle.party.PartyIdentification" list="partyIdentificationList">
-                <econdition field-name="partyId"/>
-                <econdition field-name="partyIdTypeEnumId" value="PtidNationalTaxId"/>
-            </entity-find>
-            <if condition="!partyIdentificationList.idValue[0]">
-                <return error="true" message="Organización $partyId no tiene RUT definido"/>
+            <!-- RUT lookup inherits from parent rollup automatically -->
+            <service-call name="mchile.GeneralServices.get#RutForParty"
+                          in-map="[partyId:partyId, failIfNotFound:false]" out-map="rutMap"/>
+            <if condition="!rutMap?.rutSinFormato">
+                <return error="true" message="Organización ${partyId} no tiene RUT definido"/>
             </if>
-            <set field="rutEmisor" from="partyIdentificationList.idValue[0]"/>
 
-            <!-- Se filtra por CAF activo (PK) para el tipo de DTE -->
-            <entity-find entity-name="mchile.dte.Caf" list="cafEntryList" for-update="true">
-                <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
-                <econdition field-name="issuerPartyId" from="partyId"/>
-                <econdition field-name="activo" value="true"/>
-                <order-by field-name="desde"/>
-            </entity-find>
+            <!-- Build the chain of party IDs to try for CAF lookup: requested party,
+                 then ancestors via PrtOrgRollup. Folios may be registered to a
+                 parent (e.g. tenant) and consumed by siblings sharing the same RUT. -->
+            <set field="folioOwnerCandidateList" from="[partyId]"/>
+            <set field="currentLookupPartyId" from="partyId"/>
+            <script><![CDATA[
+                int maxDepth = 10
+                while (maxDepth-- > 0) {
+                    def parentRel = ec.entity.find("mantle.party.PartyRelationship")
+                            .condition([relationshipTypeEnumId:'PrtOrgRollup', fromPartyId:currentLookupPartyId])
+                            .conditionDate(null, null).one()
+                    if (!parentRel) break
+                    if (folioOwnerCandidateList.contains(parentRel.toPartyId)) break
+                    folioOwnerCandidateList.add(parentRel.toPartyId)
+                    currentLookupPartyId = parentRel.toPartyId
+                }
+            ]]></script>
 
             <entity-find-one entity-name="moqui.basic.Enumeration" value-field="enumEv" auto-field-map="[enumId:fiscalTaxDocumentTypeEnumId]"/>
             <service-call name="mchile.sii.dte.DteFolioServices.get#MaximaFechaAutorizacion" out-map="context"/>
-            <iterate list="cafEntryList" entry="cafEntry">
-                <if condition="cafEntry.fechaAutorizacion.before(maximaFechaAutorizacion)">
-                    <message type="warning">CAF ${cafEntry.cafId} expirado, no se considera</message>
-                    <service-call name="mchile.sii.dte.DteFolioServices.deactivate#Caf" in-map="[cafId:cafEntry.cafId]"/>
-                    <continue/>
-                </if>
-                <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="availableList" for-update="true">
+
+            <iterate list="folioOwnerCandidateList" entry="cafOwnerPartyId">
+                <!-- CAF activo for this candidate owner -->
+                <entity-find entity-name="mchile.dte.Caf" list="cafEntryList" for-update="true">
                     <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
-                    <econdition field-name="issuerPartyId" from="partyId"/>
-                    <econdition field-name="fiscalTaxDocumentNumber" operator="greater-equals" from="cafEntry.desde"/>
-                    <econdition field-name="fiscalTaxDocumentNumber" operator="less-equals" from="cafEntry.hasta"/>
-                    <econdition field-name="statusId" value="Ftd-NotIssued"/>
-                    <select-field field-name="fiscalTaxDocumentNumber"/>
-                    <order-by field-name="fiscalTaxDocumentNumber"/>
+                    <econdition field-name="issuerPartyId" from="cafOwnerPartyId"/>
+                    <econdition field-name="activo" value="true"/>
+                    <order-by field-name="desde"/>
                 </entity-find>
-                <if condition="availableList"><then>
-                    <set field="folio" from="availableList.first().fiscalTaxDocumentNumber"/>
-                    <set field="cafFragment" from="cafEntry.cafFragment"/>
-                    <set field="privateKey" from="cafEntry.privateKey"/>
-                    <set field="keyType" from="cafEntry.keyType"/>
-                    <set field="rut" from="cafEntry.rut"/>
-                    <set field="razonSocial" from="cafEntry.razonSocial"/>
-                    <set field="desde" from="cafEntry.desde"/>
-                    <set field="hasta" from="cafEntry.hasta"/>
-                    <set field="fechaAutorizacion" from="cafEntry.fechaAutorizacion"/>
-                    <set field="cafEntry.lastFolioUsed" from="folio"/>
-                    <entity-update value-field="cafEntry"/>
-                    <return/>
-                </then><else>
-                    <!-- No folio available, mark as inactive -->
-                    <message>Código de Asignación de Folios (CAF) ${cafEntry.cafId} utilizado completo, marcando como inactivo</message>
-                    <service-call name="mchile.sii.dte.DteFolioServices.deactivate#Caf" in-map="[cafId:cafEntry.cafId]"/>
-                </else></if>
+                <if condition="!cafEntryList"><continue/></if>
+
+                <iterate list="cafEntryList" entry="cafEntry">
+                    <if condition="cafEntry.fechaAutorizacion.before(maximaFechaAutorizacion)">
+                        <message type="warning">CAF ${cafEntry.cafId} expirado, no se considera</message>
+                        <service-call name="mchile.sii.dte.DteFolioServices.deactivate#Caf" in-map="[cafId:cafEntry.cafId]"/>
+                        <continue/>
+                    </if>
+                    <!-- Pre-allocated NotIssued placeholders carry the CAF owner's issuerPartyId. -->
+                    <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="availableList" for-update="true">
+                        <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
+                        <econdition field-name="issuerPartyId" from="cafOwnerPartyId"/>
+                        <econdition field-name="fiscalTaxDocumentNumber" operator="greater-equals" from="cafEntry.desde"/>
+                        <econdition field-name="fiscalTaxDocumentNumber" operator="less-equals" from="cafEntry.hasta"/>
+                        <econdition field-name="statusId" value="Ftd-NotIssued"/>
+                        <select-field field-name="fiscalTaxDocumentId"/>
+                        <select-field field-name="fiscalTaxDocumentNumber"/>
+                        <order-by field-name="fiscalTaxDocumentNumber"/>
+                    </entity-find>
+                    <if condition="availableList"><then>
+                        <set field="folio" from="availableList.first().fiscalTaxDocumentNumber"/>
+                        <set field="cafFragment" from="cafEntry.cafFragment"/>
+                        <set field="privateKey" from="cafEntry.privateKey"/>
+                        <set field="keyType" from="cafEntry.keyType"/>
+                        <set field="rut" from="cafEntry.rut"/>
+                        <set field="razonSocial" from="cafEntry.razonSocial"/>
+                        <set field="desde" from="cafEntry.desde"/>
+                        <set field="hasta" from="cafEntry.hasta"/>
+                        <set field="fechaAutorizacion" from="cafEntry.fechaAutorizacion"/>
+                        <set field="cafEntry.lastFolioUsed" from="folio"/>
+                        <entity-update value-field="cafEntry"/>
+                        <!-- If the placeholder belonged to a parent, rebind its issuerPartyId
+                             to the requesting party so subsequent issuance logic finds it. -->
+                        <if condition="cafOwnerPartyId != partyId">
+                            <set field="ftdToBind" from="availableList.first()"/>
+                            <set field="ftdToBind.issuerPartyId" from="partyId"/>
+                            <entity-update value-field="ftdToBind"/>
+                        </if>
+                        <return/>
+                    </then><else>
+                        <!-- No folio available, mark as inactive -->
+                        <message>Código de Asignación de Folios (CAF) ${cafEntry.cafId} utilizado completo, marcando como inactivo</message>
+                        <service-call name="mchile.sii.dte.DteFolioServices.deactivate#Caf" in-map="[cafId:cafEntry.cafId]"/>
+                    </else></if>
+                </iterate>
             </iterate>
             <return error="true" message="No hay folios disponibles para DTE tipo ${enumEv.description} (${enumEv.enumCode})"/>
         </actions>

@@ -42,31 +42,17 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="found" from="false"/>
-            <entity-find-one entity-name="mchile.dte.PartyDteParams" value-field="dteParams">
-                <field-map field-name="partyId" from="partyId"/>
-            </entity-find-one>
+            <!-- Child overrides parent field-by-field via resolve#EffectivePartyDteParams. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                          in-map="[partyId:partyId, excludeParentOrganizationPartyIdList:excludeParentOrganizationPartyIdList]"
+                          out-map="effectiveLookup"/>
+            <set field="dteParams" from="effectiveLookup?.dteParams"/>
 
             <if condition="!dteParams">
-                <entity-find entity-name="mantle.party.PartyFromAndToRelationship" list="parentOrganizationList" distinct="true">
-                    <econdition field-name="relationshipTypeEnumId" value="PrtOrgRollup"/>
-                    <econdition field-name="fromPartyId" from="partyId"/>
-                    <econdition field-name="fromDisabled" value="N" or-null="true"/>
-                    <econdition field-name="toPartyId" operator="not-in" from="excludeParentOrganizationPartyIdList" ignore-if-empty="true"/>
-                    <econdition field-name="toDisabled" value="N" or-null="true"/>
-                    <date-filter/>
-                </entity-find>
-                <if condition="!excludeParentOrganizationPartyIdList">
-                    <set field="excludeParentOrganizationPartyIdList" from="[]"/>
-                </if>
-                <script>excludeParentOrganizationPartyIdList.add(partyId)</script>
-                <iterate list="parentOrganizationList" entry="parentOrganization">
-                    <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="context+[partyId:parentOrganization.toPartyId, failIfNotFound:false]"
-                                  out-map="context"/>
-                    <if condition="found"><return/></if>
-                </iterate>
                 <if condition="failIfNotFound">
                     <message error="true">Organización ${partyId} no tiene datos para DTE</message>
                 </if>
+                <return/>
             </if>
 
             <set field="found" from="true"/>
@@ -171,6 +157,69 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
             <set field="tokenBoleta" from="dteParams?.tokenBoleta"/>
             <set field="tokenBoletaLastUsage" from="dteParams?.tokenBoletaLastUsage"/>
+        </actions>
+    </service>
+
+    <service verb="resolve" noun="EffectivePartyDteParams">
+        <description>
+            Returns a PartyDteParams value (in-memory, not persisted) whose fields are the
+            child's overlaid onto the closest ancestor's via PrtOrgRollup. Returns null
+            if neither child nor any ancestor has a PartyDteParams row.
+            Used by load#DteConfig to implement child-overrides-parent semantics.
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="excludeParentOrganizationPartyIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="dteParams" type="org.moqui.entity.EntityValue"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.PartyDteParams" value-field="ownDteParams">
+                <field-map field-name="partyId" from="partyId"/>
+            </entity-find-one>
+
+            <if condition="!excludeParentOrganizationPartyIdList">
+                <set field="excludeParentOrganizationPartyIdList" from="[]"/>
+            </if>
+            <script>excludeParentOrganizationPartyIdList.add(partyId)</script>
+
+            <entity-find entity-name="mantle.party.PartyFromAndToRelationship" list="parentList" distinct="true">
+                <econdition field-name="relationshipTypeEnumId" value="PrtOrgRollup"/>
+                <econdition field-name="fromPartyId" from="partyId"/>
+                <econdition field-name="fromDisabled" value="N" or-null="true"/>
+                <econdition field-name="toPartyId" operator="not-in" from="excludeParentOrganizationPartyIdList" ignore-if-empty="true"/>
+                <econdition field-name="toDisabled" value="N" or-null="true"/>
+                <date-filter/>
+            </entity-find>
+
+            <set field="parentDteParams" from="null"/>
+            <iterate list="parentList" entry="parentRel">
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                              in-map="[partyId:parentRel.toPartyId, excludeParentOrganizationPartyIdList:excludeParentOrganizationPartyIdList]"
+                              out-map="parentResult"/>
+                <if condition="parentResult?.dteParams">
+                    <set field="parentDteParams" from="parentResult.dteParams"/>
+                    <break/>
+                </if>
+            </iterate>
+
+            <if condition="!ownDteParams &amp;&amp; !parentDteParams">
+                <return/>
+            </if>
+
+            <script><![CDATA[
+                Map effectiveMap = [:]
+                if (parentDteParams) effectiveMap.putAll(parentDteParams.getMap())
+                if (ownDteParams) {
+                    ownDteParams.getMap().each { k, v ->
+                        if (v != null) effectiveMap.put(k, v)
+                    }
+                }
+                effectiveMap.partyId = partyId
+                dteParams = ec.entity.makeValue("mchile.dte.PartyDteParams")
+                dteParams.setAll(effectiveMap)
+            ]]></script>
         </actions>
     </service>
 
