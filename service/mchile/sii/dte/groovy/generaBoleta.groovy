@@ -511,7 +511,8 @@ if (!draft) {
     dteEv.statusId = "Ftd-Issued"
     dteEv.issuedByUserId = ec.user.userId
     dteEv.sentAuthStatusId = "Ftd-NotSentAuth"
-    dteEv.sentRecStatusId = "Ftd-NotSentRec"
+    // Self-issued DTE (SII certification): receiver === issuer, no external delivery needed
+    dteEv.sentRecStatusId = (rutReceptor?.trim() == rutOrganizacion) ? "Ftd-ReceiverAck" : "Ftd-NotSentRec"
     dteEv.invoiceId = invoiceId
     dteEv.shipmentId = shipmentId
     Date date = new Date()

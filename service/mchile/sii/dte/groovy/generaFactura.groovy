@@ -132,6 +132,31 @@ if (tipoDte in ['33', '46', '43']) {
     totalBruto = detMap.totalBruto
     totalBrutoRounded = detMap.totalBrutoRounded
     totalIva = detMap.totalIva
+    // Liquidación 43: comisiones afecto IVA is emitted separately in <Comisiones>/<ValComIVA>,
+    // not in <Totales>/<IVA>. prepareDetails sums all ItemVatTax (including the IVA on
+    // ItemExpCommissionFee) into totalIva, so subtract the comisiones afecto IVA here to
+    // restore detail-only IVA. Mirrors what totalNetoRounded already represents.
+    if (tipoDte == '43' && comisionesList && totalIva != null) {
+        BigDecimal comisionesIva = (comisionesList.sum { (it.valorComisionIva ?: 0) as BigDecimal } ?: 0) as BigDecimal
+        if (comisionesIva != 0) {
+            totalIva = ((totalIva as BigDecimal) - comisionesIva)
+        }
+    }
+    // Factura de Compra (Ftdt-46) and its NCs (Ftdt-61 referencing a Ftdt-46): under cambio de
+    // sujeto the buyer retains the IVA. Per SII formula
+    //     MntTotal = MntNeto + IVA + MntExe − Σ ImptoReten.MontoImp
+    // the <IVA> element must still be emitted and equal to the retained amount; the matching
+    // <ImptoReten> cancels it out, leaving MntTotal = MntNeto + MntExe (what the buyer pays).
+    if (impuestoRetenido && tipoDte in ['46', '61']) {
+        BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
+        if (retencionTotal > 0) {
+            totalIva = retencionTotal
+            // The detail-derived totalIva was 0 (no ItemVatTax on retention invoices), so the
+            // "received >= calculated" check would still pass; explicit skip protects callers that
+            // pre-populate totalIva.
+            skipIvaMismatchCalculation = true
+        }
+    }
     if (detMap.totalExento > 0) {
         totalExento = detMap.totalExento
         totalExentoRounded = detMap.totalExentoRounded
@@ -172,13 +197,19 @@ if (tipoDte in ['33', '46', '43']) {
     if (detMap.originCurrencyUomId) {
         currencyUomId = detMap.originCurrencyUomId
         tipoMoneda = uomToSiiCurrencyMap[detMap.originCurrencyUomId]
-        /*
-        if (totalesOtraMonedaMap == null)
-            totalesOtraMonedaMap = [:]
-        totalesOtraMonedaMap.codigo = tipoMoneda
-        if (detMap.totalExentoOriginCurrency)
-            totalExento = detMap.totalExentoOriginCurrency
-         */
+        // Build mandatory <OtraMoneda> block with CLP equivalents. TpoCambio is the CLP-per-foreign-unit
+        // multiplier; derived from the parallel CLP totals prepareDetails accumulated for each item.
+        BigDecimal foreignExento = (detMap.totalExento ?: 0) as BigDecimal
+        BigDecimal clpExento = (detMap.totalExentoClp ?: 0) as BigDecimal
+        if (foreignExento > 0 && clpExento > 0) {
+            BigDecimal tipoCambio = (clpExento.divide(foreignExento, 4, RoundingMode.HALF_UP)).setScale(0, RoundingMode.HALF_UP)
+            if (totalesOtraMonedaMap == null) totalesOtraMonedaMap = [:]
+            totalesOtraMonedaMap.codigo = 'PESO CL'
+            totalesOtraMonedaMap.tipoCambio = tipoCambio
+            // Exports have no IVA: MntExeOtrMnda == MntTotOtrMnda == sum(originAmount × tipoCambio).
+            totalesOtraMonedaMap.montoExento = clpExento.setScale(0, RoundingMode.HALF_UP)
+            totalesOtraMonedaMap.montoTotal = clpExento.setScale(0, RoundingMode.HALF_UP)
+        }
     }
     else
         tipoMoneda = uomToSiiCurrencyMap['CLP']
@@ -427,7 +458,14 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
     montoIVARecuperable = totalIva
 } else {
-    if (totalExentoClp != null)
+    // For export DTEs with foreign currency invoices (totalExentoClp set), <Totales>/<MntTotal>
+    // must be in the document currency (USD), not CLP. The CLP equivalent goes in <OtraMoneda>.
+    // For non-export exempt DTEs (Ftdt-34/41 in CLP), totalExento and totalExentoClp are
+    // identical so the choice doesn't matter.
+    boolean isExportForeignCurrency = (tipoDte in ['110', '111', '112'] && totalExentoClp != null)
+    if (isExportForeignCurrency)
+        totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+    else if (totalExentoClp != null)
         totalInvoice = (totalExentoClp?:0.0) - (descuentoGlobalExentoClp?:0.0) + (recargoGlobalExentoClp?:0.0)
     else
         totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
@@ -454,7 +492,10 @@ if (generarXmlMontosBrutos) {
 }
 
 if (totalIva == null) {
-    if (!(tipoDte in ['110', '111', '112']))
+    // Skip default-to-calculatedIva for export DTEs (no IVA) and Ftdt-46/61 under full retention
+    // (IVA is reported separately in <ImptoReten>, not in <Totales>/<IVA>).
+    boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61'])
+    if (!(tipoDte in ['110', '111', '112']) && !retentionMode)
         totalIva = calculatedIva
 } else if (!skipIvaMismatchCalculation && (totalIva - calculatedIva) > 0) {
     ec.message.addError("Error en Iva, recibido de detalles: ${totalIva}, calculado: ${calculatedIva}")
@@ -522,10 +563,38 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
 }
 
+// Liquidación 43: add comisiones (Neto + IVA + Exento) to MntTotal. The <Comisiones> block
+// reports these separately, but MntTotal must include them for invoice-balance consistency.
+if (tipoDte == '43' && comisionesList && totalInvoice != null) {
+    BigDecimal comisionesAporte = (comisionesList.sum {
+        ((it.valorComisionNeto ?: 0) as BigDecimal) + ((it.valorComisionIva ?: 0) as BigDecimal) + ((it.valorComisionExento ?: 0) as BigDecimal)
+    } ?: 0) as BigDecimal
+    if (comisionesAporte != 0) {
+        totalInvoice = (totalInvoice as BigDecimal) + comisionesAporte
+    }
+}
+
+// Factura de Compra (Ftdt-46) and NCs that reference one: per SII formula
+//     MntTotal = MntNeto + IVA + MntExe − Σ ImptoReten.MontoImp
+// the retention is subtracted from MntTotal. Because we set totalIva = retentionTotal above,
+// the net effect leaves totalInvoice at MntNeto + MntExe (the buyer's payable).
+if (impuestoRetenido && tipoDte in ['46', '61'] && totalInvoice != null) {
+    BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
+    if (retencionTotal != 0) {
+        totalInvoice = (totalInvoice as BigDecimal) - retencionTotal
+    }
+}
+
 // Chequeo de valores entre Invoice y calculados
 if (invoice) {
-    if (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) != totalInvoice.setScale(0, RoundingMode.HALF_UP)) {
-        ec.message.addError("No coinciden valores totales de DTE, calculado: ${ec.l10n.formatCurrency(totalInvoice, invoice.currencyUomId)}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, invoice.currencyUomId)}")
+    // For export DTEs in foreign currency, totalInvoice is the foreign-currency MntTotal but
+    // invoice.invoiceTotal is in CLP. Compare against the CLP equivalent we accumulated instead.
+    BigDecimal totalInvoiceForCompare = totalInvoice
+    if (tipoDte in ['110', '111', '112'] && totalExentoClp != null) {
+        totalInvoiceForCompare = ((totalExentoClp ?: 0) as BigDecimal) - ((descuentoGlobalExentoClp ?: 0) as BigDecimal) + ((recargoGlobalExentoClp ?: 0) as BigDecimal)
+    }
+    if (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) != totalInvoiceForCompare.setScale(0, RoundingMode.HALF_UP)) {
+        ec.message.addError("No coinciden valores totales de DTE, calculado: ${ec.l10n.formatCurrency(totalInvoiceForCompare, invoice.currencyUomId)}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, invoice.currencyUomId)}")
     }
 }
 
@@ -931,11 +1000,13 @@ if (detalleList) {
                     UnmdRef(detalle.unidadMedidaReferencia)
                 if (detalle.precioUnidadReferencia)
                     PrcRef(detalle.precioUnidadReferencia)
-                if (detalle.quantity != null)
-                    if (tipoDte == '43')
-                        QtyItem(detalle.cantidadDocumentosLiquidados)
-                    else
-                        QtyItem(detalle.quantity)
+                // Per SII, MontoItem must equal QtyItem × PrcItem (signs included). For Liquidación 43
+                // grouped lines we emit QtyItem = cantidadDocumentosLiquidados and adjust PrcItem to
+                // (MontoItem / QtyItem) per-doc average so the SII validator's product check passes.
+                // Default to 1 when the upstream item has no quantity — SII treats missing QtyItem as 0
+                // and rejects the line with "Valor Detalle Distinto a Precio * Cantidad".
+                def emitQtyItem = (tipoDte == '43') ? detalle.cantidadDocumentosLiquidados : (detalle.quantity ?: 1)
+                QtyItem(emitQtyItem)
                 detalle.subcantidad.each { subcant ->
                     SubCantidad {
                         SubQty(subcant.quantity)
@@ -950,8 +1021,16 @@ if (detalleList) {
                     FchVencim(detalle.fechaVencimiento)
                 if (detalle.uom)
                     UnmdItem(detalle.uom)
-                if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0")
-                    PrcItem((detalle.priceItem as BigDecimal).setScale(6, java.math.RoundingMode.FLOOR))
+                if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0") {
+                    // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem
+                    // equals MontoItem (within rounding), and emit absolute value (sign carried via
+                    // TpoDocLiq). For other types, emit priceItem as-is.
+                    BigDecimal prcItemToEmit = detalle.priceItem as BigDecimal
+                    if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0)
+                        prcItemToEmit = (prcItemToEmit / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
+                    if (tipoDte == '43') prcItemToEmit = prcItemToEmit.abs()
+                    PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
+                }
                 if (detalle.otraMoneda)
                     OtrMnda {
                         PrcOtrMon(detalle.otraMoneda.precio)
@@ -987,7 +1066,12 @@ if (detalleList) {
                 detalle.codigoImpuestoAdicional.each { codigoImpuestoAdicional ->
                     CodImpAdic(codigoImpuestoAdicional)
                 }
-                MontoItem((detalle.montoItem as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP))
+                // Liquidación 43: SII validates MontoItem == QtyItem × PrcItem with both factors
+                // positive. The line's sign is conveyed by TpoDocLiq (=33 add, =60 subtract). Emit
+                // absolute value for tipoDte 43 so the SII product-check passes.
+                BigDecimal montoItemToEmit = (detalle.montoItem as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+                if (tipoDte == '43') montoItemToEmit = montoItemToEmit.abs()
+                MontoItem(montoItemToEmit)
             }
         }
     }
@@ -1096,12 +1180,12 @@ if (comisionesList) {
                 Glosa(comision.glosa)
                 if (comision.tasa)
                     TasaComision(comision.tasa)
-                if (comision.valorComisionNeto)
-                    ValComNeto(comision.valorComisionNeto)
-                if (comision.valorComisionExento)
-                    ValComExe(comision.valorComisionExento)
+                // Per DTE_v10.xsd, both ValComNeto and ValComExe are required (no minOccurs="0")
+                // for per-line Comisiones; ValComIVA is optional. Default missing sides to 0.
+                ValComNeto(comision.valorComisionNeto ?: 0)
+                ValComExe(comision.valorComisionExento ?: 0)
                 if (comision.valorComisionIva)
-                    ValComIva(comision.valorComisionIva)
+                    ValComIVA(comision.valorComisionIva)
             }
         }
     }
@@ -1274,7 +1358,8 @@ if (!draft) {
     dteEv.statusId = "Ftd-Issued"
     dteEv.issuedByUserId = ec.user.userId
     dteEv.sentAuthStatusId = "Ftd-NotSentAuth"
-    dteEv.sentRecStatusId = "Ftd-NotSentRec"
+    // Self-issued DTE (SII certification): receiver === issuer, no external delivery needed
+    dteEv.sentRecStatusId = (rutReceptor?.trim() == rutOrganizacion) ? "Ftd-ReceiverAck" : "Ftd-NotSentRec"
     dteEv.invoiceId = invoiceId
     dteEv.shipmentId = shipmentId
     Timestamp ts = new Timestamp(fechaEmision.time)

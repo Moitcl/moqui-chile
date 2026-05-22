@@ -95,14 +95,21 @@ existingDteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition([issu
         .forUpdate(true).disableAuthz().list()
 isDuplicated = false
 
-receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptor, createUnknown:createUnknownReceiver,
-                     organizationPartyIdAsOwnerWhenCreating:organizationPartyIdAsOwnerWhenCreating, razonSocial:dteMap.razonSocialReceptor,
-                     additionalAllowedOwnerPartyIdList:additionalAllowedOwnerPartyIdList, createRoleTypeId:'Customer', giro:dteMap.giroReceptor, direccion:dteMap.direccionReceptor,
-                     comuna:dteMap.comunaReceptor, ciudad:dteMap.ciudadReceptor]).call().partyId
+// Self-issued DTE (SII certification scenarios): receiver === issuer, reuse issuer Party
+boolean selfIssued = (rutReceptor == rutEmisor)
+if (selfIssued) {
+    receiverPartyId = issuerPartyId
+    skipReceiverRazonSocialCheck = true
+} else {
+    receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:rutReceptor, createUnknown:createUnknownReceiver,
+                         organizationPartyIdAsOwnerWhenCreating:organizationPartyIdAsOwnerWhenCreating, razonSocial:dteMap.razonSocialReceptor,
+                         additionalAllowedOwnerPartyIdList:additionalAllowedOwnerPartyIdList, createRoleTypeId:'Customer', giro:dteMap.giroReceptor, direccion:dteMap.direccionReceptor,
+                         comuna:dteMap.comunaReceptor, ciudad:dteMap.ciudadReceptor]).call().partyId
+}
 receiver = ec.entity.find("mantle.party.PartyDetail").condition("partyId", receiverPartyId).one()
 
-// Verify and update PostalTax address if needed
-if (receiverPartyId && dteMap.direccionReceptor) {
+// Verify and update PostalTax address if needed (skip for self-issued: issuer already has its own)
+if (!selfIssued && receiverPartyId && dteMap.direccionReceptor) {
     // Get current PostalTax address for receiver
     Map comunaResult = null
     if (dteMap.comunaReceptor)
@@ -356,6 +363,8 @@ if (errorMessages.size() > 0) {
 }
 
 updateDteMap = [fiscalTaxDocumentId:fiscalTaxDocumentId, invoiceId:invoiceId]
+if (selfIssued)
+    sentRecStatusId = 'Ftd-ReceiverAck'
 if (receiverIsInternalOrg)
     updateDteMap.sentRecStatusId=sentRecStatusId
 ec.service.sync().name("update#mchile.dte.FiscalTaxDocument").parameters(updateDteMap).call()
