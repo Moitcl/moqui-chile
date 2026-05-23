@@ -46,6 +46,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="codigosActividadEconomica"/>
             <parameter name="descuentoORecargoGlobalList" type="List"/>
             <parameter name="comisionesList" type="List"/>
+            <parameter name="impuestoRetenido" type="List">
+                <description>Lista de impuestos retenidos por el comprador en Facturas de Compra (Ftdt-46) bajo cambio de sujeto. Cada entrada: [tipo:'15', tasa:19, monto:...]. Cuando está poblado, &lt;IVA&gt; se omite de &lt;Totales&gt; y el monto retenido se emite en &lt;ImptoReten&gt;.</description>
+            </parameter>
+            <parameter name="ivaNoRetenido" type="BigDecimal"/>
             <parameter name="codigoInternoReceptor"/>
             <parameter name="pagosList" type="List"/>
             <parameter name="guiaExportacionMap" type="Map"/>
@@ -104,6 +108,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="codigosActividadEconomica"/>
             <parameter name="descuentoORecargoGlobalList" type="List"/>
             <parameter name="comisionesList" type="List"/>
+            <parameter name="impuestoRetenido" type="List">
+                <description>Lista de impuestos retenidos por el comprador en Facturas de Compra (Ftdt-46) bajo cambio de sujeto. Cada entrada: [tipo:'15', tasa:19, monto:...]. Cuando está poblado, &lt;IVA&gt; se omite de &lt;Totales&gt; y el monto retenido se emite en &lt;ImptoReten&gt;.</description>
+            </parameter>
+            <parameter name="ivaNoRetenido" type="BigDecimal"/>
             <parameter name="codigoInternoReceptor"/>
             <parameter name="pagosList" type="List"/>
             <parameter name="guiaExportacionMap" type="Map"/>
@@ -294,12 +302,29 @@ along with this software (see the LICENSE.md file). If not, see
                     <econdition field-name="itemTypeEnumId" value="ItemVatTax"/>
                 </entity-find>
                 <set field="hasExistingVat" from="existingVatItems as boolean"/>
-                <if condition="skipSalesTaxCalculation || (useGrossMode &amp;&amp; hasExistingVat)"><then>
-                    <log message="Skipping Tax calculation for invoice ${invoiceId}${useGrossMode ? ' (gross mode, existing IVA found)' : ''}"/>
+                <!-- Factura de Compra and NCs that reference one: IVA is replaced by ItemVatRetention; calculate#SalesTaxForInvoice
+                     would re-emit ItemVatTax and break the retention math. Skip when retention items exist. -->
+                <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="existingRetentionItems" limit="1">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="itemTypeEnumId" value="ItemVatRetention"/>
+                </entity-find>
+                <set field="hasExistingRetention" from="existingRetentionItems as boolean"/>
+                <if condition="skipSalesTaxCalculation || (useGrossMode &amp;&amp; hasExistingVat) || hasExistingRetention"><then>
+                    <log message="Skipping Tax calculation for invoice ${invoiceId}${hasExistingRetention ? ' (retention items found, Factura de Compra path)' : (useGrossMode ? ' (gross mode, existing IVA found)' : '')}"/>
                 </then><else>
                     <log message="Calculating Tax for invoice ${invoiceId}"/>
                     <service-call name="mchile.TaxServices.calculate#SalesTaxForInvoice" in-map="[invoiceId:invoiceId]"/>
                 </else></if>
+            </if>
+            <!-- Ftdt-46 sales-typed invoices: skip tax calc if retention items already on the invoice. -->
+            <if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-46' &amp;&amp; invoice.invoiceTypeEnumId == 'InvoiceSales'">
+                <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="ftdt46RetentionItems" limit="1">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="itemTypeEnumId" value="ItemVatRetention"/>
+                </entity-find>
+                <if condition="!ftdt46RetentionItems">
+                    <return error="true" message="Factura de Compra Ftdt-46 requires ItemVatRetention items on the invoice"/>
+                </if>
             </if>
 
             <!-- Return invoiceItemList, Applying discounts to parent when necessary -->
@@ -594,7 +619,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
             <if condition="!invoice"><return error="true" message="Could not find invoice ${invoiceId]"/></if>
-            <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-46', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']"><then>
+            <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']"><then>
                 <!-- DTEs de venta -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
                 <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
@@ -1192,6 +1217,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="invoiceItemList" type="List"/>
             <parameter name="descuentoORecargoGlobalList" type="List"/>
             <parameter name="comisionesList" type="List"/>
+            <parameter name="impuestoRetenido" type="List"/>
         </out-parameters>
         <actions>
             <!-- Items de invoice -->
@@ -1206,10 +1232,19 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="invoiceItemList" from="[]"/>
             <set field="descuentoORecargoGlobalList" from="[]"/>
             <set field="comisionesList" from="[]"/>
+            <!-- impuestoRetenido is left null when no retention items exist on the invoice. Export DTEs
+                 (Ftdt-110/111/112) include impuestoRetenido in their notAllowedFieldList and reject any
+                 non-null value (even empty list) for the field. -->
+            <set field="impuestoRetenido" from="null"/>
+            <set field="retencionMontoAcumulado" from="0" type="BigDecimal"/>
             <set field="numeroLineaDescuentoORecargoGlobal" from="0"/>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
             <iterate list="invoiceItemEVList" entry="invoiceItemEV">
-                <if condition="invoiceItemEV.itemTypeEnumId in ['ItemDiscount', 'ItemPromoDiscount', 'ItemSurcharge']"><then>
+                <if condition="invoiceItemEV.itemTypeEnumId == 'ItemVatRetention'"><then>
+                    <!-- Aggregate buyer-retained IVA for Ftdt-46 (cambio de sujeto, TipoImp=15). -->
+                    <set field="itemAmount" from="((invoiceItemEV.quantity?:1) * (invoiceItemEV.amount?:0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                    <set field="retencionMontoAcumulado" from="(retencionMontoAcumulado?:0) + itemAmount"/>
+                </then><else-if condition="invoiceItemEV.itemTypeEnumId in ['ItemDiscount', 'ItemPromoDiscount', 'ItemSurcharge']">
                     <if condition="invoiceItemEV.itemTypeEnumId in ['ItemDiscount', 'ItemPromoDiscount']"><then>
                         <set field="tipoDescuentoORecargo" value="D"/>
                         <set field="multiplier" from="-1"/>
@@ -1251,16 +1286,16 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="descuentoORecargoGlobal.indicadorExento" from="1"/>
                     </if>
                     <script>descuentoORecargoGlobalList.add(descuentoORecargoGlobal)</script>
-                </then><else-if condition="invoiceItemEV.itemTypeEnumId == 'ItemExpCommissionFee'">
+                </else-if><else-if condition="invoiceItemEV.itemTypeEnumId == 'ItemExpCommissionFee'">
                     <set field="invoiceItem" from="invoiceItemEV.getMap()"/>
                     <set field="comisionSeqNum" from="comisionesList.size() + 1"/>
                     <service-call name="mchile.sii.dte.DteInternalServices.check#Afecto" in-map="[issuerPartyId:issuerPartyId, productId:invoiceItem.productId]" out-map="context"/>
-                    <set field="comisionMap" from="[comisionSeqNum:comisionSeqNum, tipoMovimiento:'C', glosa:invoiceItem.description]"/>
+                    <set field="comisionMap" from="[seqNum:comisionSeqNum, tipoMovimiento:'C', glosa:invoiceItem.description]"/>
                     <if condition="afecto"><then>
-                        <set field="comisionMap.valorComisionNeto" from="invoiceItem.amount"/>
-                        <set field="comisionMap.valorComisionIva" from="invoiceItem.amount*vatTaxMap.taxRate"/>
+                        <set field="comisionMap.valorComisionNeto" from="(invoiceItem.amount as java.math.BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                        <set field="comisionMap.valorComisionIva" from="((invoiceItem.amount as java.math.BigDecimal) * (vatTaxMap.taxRate as java.math.BigDecimal)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
                     </then><else>
-                        <set field="comisionMap.valorComisionExento" from="invoiceItem.amount"/>
+                        <set field="comisionMap.valorComisionExento" from="(invoiceItem.amount as java.math.BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)"/>
                     </else></if>
                     <script>comisionesList.add(comisionMap)</script>
                 </else-if><else><!-- ceItemEV.description, -->
@@ -1321,6 +1356,11 @@ along with this software (see the LICENSE.md file). If not, see
                                 <return error="true" message="Invalid ItemLiquidacionDocumentDetail in invoice subItem, found enumId is not of type FiscalTaxDocumentType"/>
                             </else-if></if>
                             <set field="invoiceItem.tipoDocumentoLiquidacion" from="foundDteType.enumCode"/>
+                        </else-if><else-if condition="subitem.itemTypeEnumId == 'ItemVatRetention'">
+                            <!-- Ftdt-46 IVA retention attached as a child of the afecto base item.
+                                 Aggregate into the document-level impuestoRetenido total (TipoImp=15). -->
+                            <set field="subItemAmount" from="((subitem.quantity?:1) * (subitem.amount?:0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                            <set field="retencionMontoAcumulado" from="(retencionMontoAcumulado?:0) + subItemAmount"/>
                         </else-if><else>
                             <return error="true" message="Unknown itemTypeEnumId for subitem ${invoiceId}:${subitem.invoiceItemSeqId}: ${subitem.itemTypeEnumId}"/>
                         </else></if>
@@ -1349,6 +1389,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="comisionesList"><return error="true" message="Facturas de Exportación no deben tener comisiones"/></if>
                 <set field="comisionesList" from="null"/>
             </if>
+            <!-- Build impuestoRetenido from accumulated retention. SII TipoImp=15: IVA retenido total. -->
+            <log message="get#InvoiceItemsForDte debug (pre-build): invoiceId=${invoiceId}, fiscalTaxDocumentTypeEnumId=${fiscalTaxDocumentTypeEnumId}, retencionMontoAcumulado=${retencionMontoAcumulado}, invoiceItemList.size=${invoiceItemList?.size()}"/>
+            <if condition="(retencionMontoAcumulado ?: 0) != 0">
+                <set field="impuestoRetenido" from="[[tipo:'15', tasa:(vatTaxMap?.taxRate ? (vatTaxMap.taxRate * 100).setScale(0, java.math.RoundingMode.HALF_UP) : 19), monto:retencionMontoAcumulado]]"/>
+            </if>
+            <log message="get#InvoiceItemsForDte debug (post-build): impuestoRetenido=${impuestoRetenido}"/>
         </actions>
     </service>
 

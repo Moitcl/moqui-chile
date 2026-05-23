@@ -105,12 +105,19 @@ documentEvList.each { EntityValue dte ->
         if (referenceList.size() < 1)
             ec.message.addError("Less than 1 DT referenced in DTE ${dte.fiscalTaxDocumentId}")
         EntityValue reference = referenceList.get(0)
-        if ((reference.fiscalTaxDocumentTypeEnumId as String) in compraDteTypeList)
+        if ((reference.fiscalTaxDocumentTypeEnumId as String) in compraDteTypeList) {
             doc.emisor = '1'
+            // NC/ND that references a Factura de Compra inherits IndFactCompra=1 (buyer-issued under cambio de sujeto).
+            doc.indicadorFacturaCompra = '1'
+        }
         if (dte.fiscalTaxDocumentTypeEnumId in ['Ftdt-60', 'Ftdt-61'] && reference.codigoReferenciaEnumId == 'MCHRefDteCodeAnula') {
             doc.tipoDocumentoReferencia = ec.entity.find("moqui.basic.Enumeration").condition("enumId", reference.fiscalTaxDocumentTypeEnumId).one().enumCode
             doc.folioDocumentoReferencia = reference.folio
         }
+    }
+    // Factura de Compra itself always carries IndFactCompra=1 in the ventas register.
+    if ((dte.fiscalTaxDocumentTypeEnumId as String) in compraDteTypeList) {
+        doc.indicadorFacturaCompra = '1'
     }
     impuestoZonaFranca = false
     if (impuestoZonaFranca) {
