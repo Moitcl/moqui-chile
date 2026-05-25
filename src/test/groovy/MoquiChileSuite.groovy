@@ -38,6 +38,7 @@ import org.moqui.Moqui
     DTE.DteNetBrutoEquivalenceTests.class,               // Net/Bruto input equivalence tests + NC/ND gross mode inheritance
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
+    DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing

@@ -450,8 +450,8 @@ MntNeto: ${xmlData.mntNeto}, IVA: ${xmlData.iva}, MntNeto+IVA: ${calculatedTotal
                 ec.message.clearErrors()
             }
 
-            // Generate CAFs for Factura (tipo 33)
-            generateTestCaf("33", "Ftdt-33")
+            // Generate CAFs for Factura (tipo 33) via the shared service-based helper
+            TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-33", 1000)
 
             logger.info("Test data initialized: issuer=${testIssuerPartyId}, receiver=${testReceiverPartyId}")
         } finally {
@@ -459,101 +459,6 @@ MntNeto: ${xmlData.mntNeto}, IVA: ${xmlData.iva}, MntNeto+IVA: ${calculatedTotal
         }
     }
 
-    private void generateTestCaf(String tipoDte, String enumId) {
-        String cafId = "${testIssuerPartyId}-${tipoDte}-1"
-
-        EntityValue existingCaf = ec.entity.find("mchile.dte.Caf").condition("cafId", cafId).one()
-        if (existingCaf) {
-            logger.info("CAF already exists: ${cafId}")
-            return
-        }
-
-        Timestamp currentTimestamp = ec.user.nowTimestamp
-        String xmlDate = new java.text.SimpleDateFormat("yyyy-MM-dd").format(currentTimestamp)
-
-        String cafXml = """<CAF version="1.0">
-    <DA>
-        <RE>66666666-6</RE>
-        <RS>Test Half-Peso Organization</RS>
-        <TD>${tipoDte}</TD>
-        <RNG>
-            <D>1</D>
-            <H>1000</H>
-        </RNG>
-        <FA>${xmlDate}</FA>
-        <RSAPK>
-            <M>uX02i4mqmJ8hwWPwrRBJTBls5y3tylaSdXc9WQnkmUbnlHyGD2GH/zwSb5IYvOwGlChHtz0aKSITiPOiHTFfmw==</M>
-            <E>Aw==</E>
-        </RSAPK>
-        <IDK>100</IDK>
-    </DA>
-    <FRMA algoritmo="SHA1withRSA">Fsh0/AFUH8dCcSgvXjiIT2wfO9QLYp94KNvGbeKc46jEMj2XgLxq7tBv83rVJ2bIgwytLoJCHaUOi4OnpkVjyg==</FRMA>
-</CAF>"""
-
-        String publicKey = '''-----BEGIN PUBLIC KEY-----
-MFowDQYJKoZIhvcNAQEBBQADSQAwRgJBALl9NouJqpifIcFj8K0QSUwZbOct7cpW
-knV3PVkJ5JlG55R8hQ9ih/88Em+SGLzsLJQoR7c9GikiE4jzoh0xX5sCAQM=
------END PUBLIC KEY-----'''
-
-        String privateKey = '''-----BEGIN RSA PRIVATE KEY-----
-MIIBOgIBAAJBALl9NouJqpifIcFj8K0QSUwZbOct7cpWknV3PVkJ5JlG55R8hQ9i
-h/88Em+SGLzsLJQoR7c9GikiE4jzoh0xX5sCAQMCQHuozwexHGW/a9ZCoHNgMN1m
-SJoenobkYaOk05CxQxDYy64cThXXFJA5wsn/MTxMBUGpvx4fq3rJEB/6v3J8NXsC
-IQDxJBA2u1nUvzOjBm+h79bC0fGGA0RcJ6xUyQnXAtuE5QIhAMTrQdkzRhRnscs6
-I6zyo2HfuCMGyTzJSCaP8avum4p/AiEAoMK1edI74yoibK71Fp/kgeFLrqzYPW/I
-OIYGj1c9A0MCIQCDR4E7d4QNmnaHfBfIocJBP9AXWdt924VvCqEdSb0G/wIhAJ+3
-q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
------END RSA PRIVATE KEY-----'''
-
-        try {
-            ec.service.sync().name("create#mchile.dte.Caf")
-                    .parameters([
-                            cafId: cafId,
-                            fiscalTaxDocumentTypeEnumId: enumId,
-                            fechaAutorizacion: new java.sql.Date(currentTimestamp.time),
-                            issuerPartyId: testIssuerPartyId,
-                            activo: "true",
-                            desde: "1",
-                            hasta: "1000",
-                            cafFragment: cafXml,
-                            publicKey: publicKey,
-                            privateKey: privateKey
-                    ]).call()
-
-            logger.info("Created test CAF for type ${tipoDte}: ${cafId}")
-            createFiscalTaxDocumentsForCaf(tipoDte, "1", "1000")
-        } catch (Exception e) {
-            logger.warn("Could not create CAF for type ${tipoDte}: ${e.message}")
-        }
-    }
-
-    private void createFiscalTaxDocumentsForCaf(String tipoDte, String desde, String hasta) {
-        String rutNoDv = "66666666"
-        String rut = "66666666-6"
-        int inicio = Integer.parseInt(desde)
-        int fin = Integer.parseInt(hasta)
-
-        for (int folio = inicio; folio <= fin; folio++) {
-            String fiscalTaxDocumentId = "${tipoDte}-${rutNoDv}-${folio}"
-            try {
-                ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
-                        .parameters([
-                                fiscalTaxDocumentId: fiscalTaxDocumentId,
-                                fiscalTaxDocumentTypeEnumId: "Ftdt-${tipoDte}",
-                                fiscalTaxDocumentNumber: folio,
-                                issuerPartyId: testIssuerPartyId,
-                                issuerPartyIdTypeEnumId: 'PtidNationalTaxId',
-                                issuerPartyIdValue: rut,
-                                statusId: 'Ftd-NotIssued',
-                                sentAuthStatusId: 'Ftd-NotSentAuth',
-                                sentRecStatusId: 'Ftd-NotSentRec'
-                        ]).call()
-            } catch (Exception e) {
-                // Ignore if already exists
-            }
-        }
-        logger.info("Created FiscalTaxDocument entries for CAF range ${inicio}-${fin} type ${tipoDte}")
-    }
 
     private String createTestPkcs12Certificate() {
         try {
