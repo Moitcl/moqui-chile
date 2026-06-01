@@ -22,6 +22,17 @@ dteConstituyeVentaTypeList = ['Ftdt-101', 'Ftdt-102', 'Ftdt-109', 'Ftdt-110', 'F
 EntityValue invoice = null
 if (invoiceId) {
     invoice = ec.entity.find("mantle.account.invoice.Invoice").condition("invoiceId", invoiceId).forUpdate(true).one()
+    if (invoice == null) {
+        ec.message.addError("No se encuentra Invoice ${invoiceId}")
+        return
+    }
+}
+if (shipmentId) {
+    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", shipmentId).one()
+    if (shipment == null) {
+        ec.message.addError("No se encuentra Shipment ${shipmentId}")
+        return
+    }
 }
 if (invoiceId != null && fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeList) {
     existingDteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("invoiceId", invoiceId).condition("fiscalTaxDocumentTypeEnumId", "in", dteConstituyeVentaTypeList).list()
