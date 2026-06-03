@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory
 /**
  * Single source of truth for synthetic CAF setup in DTE tests.
  *
- * Delegates to the production service moit.dte.DteFolioTestServices.generate#TestCaf,
+ * Delegates to the service mchile.sii.dte.DteFolioTestServices.generate#TestCaf,
  * which generates a real RSA keypair, registers FiscalTaxDocument placeholders for
  * the entire folio range, and activates the CAF. Any regression in that path now
  * surfaces uniformly across the whole DTE test suite instead of hiding behind the
@@ -66,7 +66,7 @@ class TestCafHelper {
         }
 
         Map result = ec.service.sync()
-                .name("moit.dte.DteFolioTestServices.generate#TestCaf")
+                .name("mchile.sii.dte.DteFolioTestServices.generate#TestCaf")
                 .parameters([
                         partyId: partyId,
                         fiscalTaxDocumentTypeEnumId: fiscalTaxDocumentTypeEnumId,

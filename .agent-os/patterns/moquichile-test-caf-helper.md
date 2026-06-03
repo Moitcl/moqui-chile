@@ -11,7 +11,7 @@ static String ensureTestCaf(ExecutionContext ec,
                             int folioAmount = 1000)
 ```
 
-Under the hood it delegates to `moit.dte.DteFolioTestServices.generate#TestCaf`, which produces a real RSA keypair, registers `FiscalTaxDocument` rows for the full range, and activates the CAF in one call.
+Under the hood it delegates to `mchile.sii.dte.DteFolioTestServices.generate#TestCaf`, which produces a real RSA keypair, registers `FiscalTaxDocument` rows for the full range, and activates the CAF in one call.
 
 ## Why It Exists
 
@@ -26,7 +26,7 @@ Routing all test CAF creation through one helper means a regression in `generate
 
 1. **Reuse**: If an active CAF for `(partyId, ftdtEnum)` already exists with `fechaAutorizacion` within ~5 months, returns its `cafId` without creating another.
 2. **Cross-party RUT scoping**: Otherwise, computes the next safe `desde` by querying `Caf.hasta` for all CAFs that share this party's RUT and DTE type. This avoids FTD-ID collisions when two test parties use the same RUT (see [[moquichile-caf-folio-ftd-scoping]]).
-3. **Service call**: Invokes `moit.dte.DteFolioTestServices.generate#TestCaf` with the computed `desde` (or `null` if the RUT is fresh) and the requested `folioAmount`.
+3. **Service call**: Invokes `mchile.sii.dte.DteFolioTestServices.generate#TestCaf` with the computed `desde` (or `null` if the RUT is fresh) and the requested `folioAmount`.
 4. **Soft failure**: Logs a warning and clears errors on failure, returning `null` so callers can keep going (but typically the test will fail downstream when it tries to issue a DTE — that's the desired loud failure).
 
 ## Usage
@@ -60,6 +60,6 @@ The party must already have a valid `PartyIdentification` (RUT with correct chec
 ## Related
 
 - `MoquiChile/src/test/groovy/DTE/DteFolioTestServicesTests.groovy` — service-level regression test that exercises `generate#TestCaf` end-to-end (parses the produced key, signs a sample TED, verifies against the RSAPK).
-- `moit-dte/service/moit/dte/DteFolioTestServices.xml` — `generate#TestCaf` service.
+- `MoquiChile/service/mchile/sii/dte/DteFolioTestServices.xml` — `generate#TestCaf` service.
 - `MoquiChile/service/mchile/sii/dte/DteFolioServices.xml` — `load#CafInternal` and `get#Folio`.
 - [[moquichile-caf-folio-ftd-scoping]] — explains why RUT-scoped `desde` is necessary.

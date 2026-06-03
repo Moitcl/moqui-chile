@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="generate" noun="TestCaf">
+        <description>
+            Generate a synthetic CAF for the given party + DTE type and load it via load#CafInternal,
+            reserving the corresponding FiscalTaxDocument folios. Refuses to run on production systems
+            (moquichile.dte.systemIsProduction=true). Intended for Site Admin use on non-production
+            environments to seed folios without round-tripping to SII.
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="fiscalTaxDocumentTypeEnumId" required="true"/>
+            <parameter name="folioAmount" type="Integer" default-value="100"/>
+            <parameter name="desde" type="Integer"/>
+            <parameter name="activateCaf" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cafId"/>
+        </out-parameters>
+        <actions>
+            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="prodCheck"/>
+            <if condition="prodCheck.systemIsProduction">
+                <return error="true" message="No se permite generar CAF de prueba en un sistema marcado como producción."/>
+            </if>
+
+            <entity-find-one entity-name="moqui.basic.Enumeration" value-field="ftdType">
+                <field-map field-name="enumId" from="fiscalTaxDocumentTypeEnumId"/>
+            </entity-find-one>
+            <if condition="ftdType == null || ftdType.enumTypeId != 'FiscalTaxDocumentType'">
+                <return error="true" message="fiscalTaxDocumentTypeEnumId inválido: ${fiscalTaxDocumentTypeEnumId}"/>
+            </if>
+            <set field="tipoDte" from="ftdType.enumCode"/>
+
+            <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:partyId]" out-map="salidaRut"/>
+            <set field="rut" from="salidaRut.rutSinFormato"/>
+            <entity-find-one entity-name="mantle.party.Organization" value-field="organization">
+                <field-map field-name="partyId" from="partyId"/>
+            </entity-find-one>
+            <set field="razonSocial" from="organization?.organizationName ?: partyId"/>
+
+            <if condition="desde == null">
+                <entity-find entity-name="mchile.dte.Caf" list="existingCafs">
+                    <econdition field-name="issuerPartyId" from="partyId"/>
+                    <econdition field-name="fiscalTaxDocumentTypeEnumId" from="fiscalTaxDocumentTypeEnumId"/>
+                    <select-field field-name="hasta"/>
+                </entity-find>
+                <set field="maxHasta" from="existingCafs.collect { (it.hasta ?: '0') as int }.max() ?: 0"/>
+                <set field="desde" from="maxHasta + 1"/>
+            </if>
+            <set field="hasta" from="desde + folioAmount - 1"/>
+
+            <script><![CDATA[
+                import java.security.KeyPairGenerator
+                import java.security.KeyPair
+                import java.security.interfaces.RSAPublicKey
+                import java.security.interfaces.RSAPrivateKey
+                import java.text.SimpleDateFormat
+
+                KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA")
+                kpg.initialize(1024)
+                KeyPair kp = kpg.generateKeyPair()
+                RSAPublicKey pub = (RSAPublicKey) kp.getPublic()
+                RSAPrivateKey priv = (RSAPrivateKey) kp.getPrivate()
+
+                String modulusB64 = Base64.encoder.encodeToString(pub.modulus.toByteArray())
+                String exponentB64 = Base64.encoder.encodeToString(pub.publicExponent.toByteArray())
+                String publicKeyPem = "-----BEGIN PUBLIC KEY-----\n" +
+                        Base64.encoder.encodeToString(pub.encoded).replaceAll(".{64}", "\$0\n") +
+                        "\n-----END PUBLIC KEY-----\n"
+                // priv.encoded returns PKCS#8 DER bytes (Java JCE default).
+                // KeyHelper.parseKey dispatches on the PEM header — using the
+                // PKCS#1 header "BEGIN RSA PRIVATE KEY" would cause it to wrap
+                // these (already PKCS#8) bytes inside another PKCS#8 envelope.
+                String privateKeyPem = "-----BEGIN PRIVATE KEY-----\n" +
+                        Base64.encoder.encodeToString(priv.encoded).replaceAll(".{64}", "\$0\n") +
+                        "\n-----END PRIVATE KEY-----\n"
+
+                String today = new SimpleDateFormat("yyyy-MM-dd").format(new Date())
+                String frmaB64 = Base64.encoder.encodeToString(("test-frma-" + System.currentTimeMillis()).bytes)
+
+                StringBuilder sb = new StringBuilder()
+                sb.append('<?xml version="1.0" encoding="ISO-8859-1"?>\n')
+                sb.append('<AUTORIZACION>\n')
+                sb.append('  <CAF version="1.0">\n')
+                sb.append('    <DA>\n')
+                sb.append('      <RE>').append(rut).append('</RE>\n')
+                sb.append('      <RS>').append(razonSocial).append('</RS>\n')
+                sb.append('      <TD>').append(tipoDte).append('</TD>\n')
+                sb.append('      <RNG><D>').append(desde).append('</D><H>').append(hasta).append('</H></RNG>\n')
+                sb.append('      <FA>').append(today).append('</FA>\n')
+                sb.append('      <RSAPK><M>').append(modulusB64).append('</M><E>').append(exponentB64).append('</E></RSAPK>\n')
+                sb.append('      <IDK>100</IDK>\n')
+                sb.append('    </DA>\n')
+                sb.append('    <FRMA algoritmo="SHA1withRSA">').append(frmaB64).append('</FRMA>\n')
+                sb.append('  </CAF>\n')
+                sb.append('  <RSASK>').append(privateKeyPem).append('</RSASK>\n')
+                sb.append('  <RSAPUBK>').append(publicKeyPem).append('</RSAPUBK>\n')
+                sb.append('</AUTORIZACION>\n')
+
+                contentByteArray = sb.toString().getBytes("ISO-8859-1")
+                filename = "TEST-CAF-${tipoDte}-${desde}-${hasta}.xml".toString()
+            ]]></script>
+
+            <service-call name="mchile.sii.dte.DteFolioServices.load#CafInternal"
+                          in-map="[contentByteArray:contentByteArray, filename:filename, partyId:partyId, activateCaf:false]"
+                          out-map="loadOut"/>
+            <set field="cafId" from="loadOut.cafId"/>
+            <if condition="!cafId">
+                <return error="true" message="load#CafInternal did not return a cafId"/>
+            </if>
+            <if condition="activateCaf">
+                <script><![CDATA[
+                    cafField = ec.entity.find("mchile.dte.Caf").condition("cafId", cafId).disableAuthz().forUpdate(true).one()
+                    if (cafField == null) {
+                        ec.message.addError("CAF recién creado no encontrado: ${cafId}")
+                        return
+                    }
+                    cafField.activo = "true"
+                    cafField.update()
+                ]]></script>
+            </if>
+            <message>CAF de prueba generado: tipo ${tipoDte}, ${folioAmount} folios (rango ${desde}-${hasta}), cafId=${cafId}.</message>
+        </actions>
+    </service>
+
+</services>

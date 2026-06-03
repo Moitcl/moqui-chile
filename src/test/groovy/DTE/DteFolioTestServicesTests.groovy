@@ -15,7 +15,7 @@ import java.security.Signature
 import java.security.spec.RSAPublicKeySpec
 
 /**
- * Tests for moit.dte.DteFolioTestServices.generate#TestCaf.
+ * Tests for mchile.sii.dte.DteFolioTestServices.generate#TestCaf.
  *
  * Regression coverage for a bug where the synthesized PEM private key
  * was written with a PKCS#1 header ("-----BEGIN RSA PRIVATE KEY-----")
@@ -100,7 +100,7 @@ class DteFolioTestServicesTests extends Specification {
     def "generate#TestCaf produces a CAF whose private key signs a timbre"() {
         when: "we generate a synthetic CAF for the test issuer"
         Map result = ec.service.sync()
-                .name("moit.dte.DteFolioTestServices.generate#TestCaf")
+                .name("mchile.sii.dte.DteFolioTestServices.generate#TestCaf")
                 .parameters([
                         partyId: testIssuerPartyId,
                         fiscalTaxDocumentTypeEnumId: testFtdtEnum,
