@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <!--
+        Business-hours arithmetic on a configurable daily window + weekly mask + Chilean holiday set.
+
+        Calendar parameters used by every service:
+          - businessHourStart / businessHourEnd: java.sql.Time (HH:mm:ss in local zone)
+          - businessDayMask: 7-character Sun..Sat mask of Y/N (e.g. "NYYYYYN" = Mon-Fri)
+          - timeZone: IANA zone id (e.g. America/Santiago)
+          - holidayCategoryId: WorkEffort category id used to look up holidays
+            (e.g. HolidayChl, HolidayChlIrrenunciable). null = ignore holidays.
+          - organizationPartyId: optional, restricts holiday lookups to a specific org's
+            WorkEffort.ownerPartyId (typically left null for national holidays).
+
+        Holidays follow the mchile.HolidayServices model: WorkEffort rows with
+        purposeEnumId='WepHoliday' and allDayStart set to the holiday's date.
+    -->
+
+    <service verb="is" noun="BusinessTime">
+        <description>Returns whether the given instant falls inside the business calendar.
+            When out of business, also returns the next business-opening timestamp.</description>
+        <in-parameters>
+            <parameter name="checkDate" type="Timestamp" required="true"/>
+            <parameter name="businessHourStart" type="Time" default-value="09:00:00"/>
+            <parameter name="businessHourEnd" type="Time" default-value="18:00:00"/>
+            <parameter name="businessDayMask" default-value="NYYYYYN"/>
+            <parameter name="timeZone" default-value="America/Santiago"/>
+            <parameter name="holidayCategoryId"/>
+            <parameter name="organizationPartyId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="inBusiness" type="Boolean"/>
+            <parameter name="nextOpening" type="Timestamp"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            import java.time.*
+            import java.time.format.DateTimeFormatter
+
+            ZoneId zone = ZoneId.of(timeZone)
+            ZonedDateTime zdt = checkDate.toInstant().atZone(zone)
+            LocalTime winStart = businessHourStart.toLocalTime()
+            LocalTime winEnd = businessHourEnd.toLocalTime()
+            String mask = businessDayMask ?: 'NYYYYYN'
+
+            // Sun=1..Sat=7 (Calendar) but we use DayOfWeek MON=1..SUN=7; map to mask index Sun=0..Sat=6
+            int maskIdx = zdt.getDayOfWeek().getValue() % 7  // MON=1%7=1, SUN=7%7=0, SAT=6%7=6
+            boolean isBizDay = mask.length() > maskIdx && mask.charAt(maskIdx) == 'Y' as char
+            boolean isHoliday = false
+            if (isBizDay && (holidayCategoryId || organizationPartyId)) {
+                java.sql.Date dayDate = java.sql.Date.valueOf(zdt.toLocalDate())
+                org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
+                        .condition('purposeEnumId', 'WepHoliday')
+                        .condition('allDayStart', dayDate)
+                if (holidayCategoryId && organizationPartyId) {
+                    hFind = hFind.disjunction()
+                            .condition('ownerPartyId', organizationPartyId)
+                            .condition('workEffortCategoryId', holidayCategoryId)
+                            .endCondition()
+                } else if (holidayCategoryId) {
+                    hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
+                } else if (organizationPartyId) {
+                    hFind = hFind.condition('ownerPartyId', organizationPartyId)
+                }
+                isHoliday = hFind.count() > 0
+            }
+
+            LocalTime t = zdt.toLocalTime()
+            inBusiness = isBizDay && !isHoliday && !t.isBefore(winStart) && t.isBefore(winEnd)
+
+            if (inBusiness) {
+                nextOpening = checkDate
+            } else {
+                // Walk forward day-by-day until we find a business day; then return its window start.
+                ZonedDateTime candidate
+                if (isBizDay && !isHoliday && t.isBefore(winStart)) {
+                    candidate = zdt.with(winStart)
+                } else {
+                    candidate = zdt.toLocalDate().plusDays(1).atTime(winStart).atZone(zone)
+                }
+                for (int i = 0; i < 366; i++) {
+                    int idx = candidate.getDayOfWeek().getValue() % 7
+                    boolean bd = mask.length() > idx && mask.charAt(idx) == 'Y' as char
+                    boolean hd = false
+                    if (bd && (holidayCategoryId || organizationPartyId)) {
+                        java.sql.Date cd = java.sql.Date.valueOf(candidate.toLocalDate())
+                        org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
+                                .condition('purposeEnumId', 'WepHoliday')
+                                .condition('allDayStart', cd)
+                        if (holidayCategoryId && organizationPartyId) {
+                            hFind = hFind.disjunction()
+                                    .condition('ownerPartyId', organizationPartyId)
+                                    .condition('workEffortCategoryId', holidayCategoryId)
+                                    .endCondition()
+                        } else if (holidayCategoryId) {
+                            hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
+                        } else {
+                            hFind = hFind.condition('ownerPartyId', organizationPartyId)
+                        }
+                        hd = hFind.count() > 0
+                    }
+                    if (bd && !hd) {
+                        nextOpening = java.sql.Timestamp.from(candidate.toInstant())
+                        break
+                    }
+                    candidate = candidate.toLocalDate().plusDays(1).atTime(winStart).atZone(zone)
+                }
+            }
+        ]]></script></actions>
+    </service>
+
+    <service verb="add" noun="BusinessHours">
+        <description>Add a decimal number of business hours to startDate, honoring the daily window,
+            weekly mask, and holiday skip-set. Result is a wall-clock Timestamp. If startDate is outside
+            business hours, the clock is advanced to the next business-opening first.</description>
+        <in-parameters>
+            <parameter name="startDate" type="Timestamp" required="true"/>
+            <parameter name="hours" type="BigDecimal" required="true"/>
+            <parameter name="businessHourStart" type="Time" default-value="09:00:00"/>
+            <parameter name="businessHourEnd" type="Time" default-value="18:00:00"/>
+            <parameter name="businessDayMask" default-value="NYYYYYN"/>
+            <parameter name="timeZone" default-value="America/Santiago"/>
+            <parameter name="holidayCategoryId"/>
+            <parameter name="organizationPartyId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="dueDate" type="Timestamp"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            import java.time.*
+
+            ZoneId zone = ZoneId.of(timeZone)
+            LocalTime winStart = businessHourStart.toLocalTime()
+            LocalTime winEnd = businessHourEnd.toLocalTime()
+            String mask = businessDayMask ?: 'NYYYYYN'
+            long minutesLeft = Math.round((hours as BigDecimal) * 60 as double)
+            long dailyWindowMinutes = java.time.Duration.between(winStart, winEnd).toMinutes()
+
+            // Snap startDate to nextOpening if currently out of business
+            Map snap = ec.service.sync().name('mchile.BusinessHoursServices.is#BusinessTime')
+                    .parameters([checkDate: startDate, businessHourStart: businessHourStart,
+                                 businessHourEnd: businessHourEnd, businessDayMask: businessDayMask,
+                                 timeZone: timeZone, holidayCategoryId: holidayCategoryId,
+                                 organizationPartyId: organizationPartyId]).call()
+            ZonedDateTime cursor
+            if (snap.inBusiness) {
+                cursor = startDate.toInstant().atZone(zone)
+            } else {
+                cursor = ((java.sql.Timestamp) snap.nextOpening).toInstant().atZone(zone)
+            }
+
+            int safety = 0
+            while (minutesLeft > 0 && safety++ < 10000) {
+                // Minutes available today from cursor to winEnd
+                LocalTime ct = cursor.toLocalTime()
+                long availToday = java.time.Duration.between(ct, winEnd).toMinutes()
+                if (availToday <= 0) {
+                    // Roll to next business opening
+                    Map nx = ec.service.sync().name('mchile.BusinessHoursServices.is#BusinessTime')
+                            .parameters([checkDate: java.sql.Timestamp.from(cursor.plusMinutes(1).toInstant()),
+                                         businessHourStart: businessHourStart, businessHourEnd: businessHourEnd,
+                                         businessDayMask: businessDayMask, timeZone: timeZone,
+                                         holidayCategoryId: holidayCategoryId,
+                                         organizationPartyId: organizationPartyId]).call()
+                    cursor = ((java.sql.Timestamp) nx.nextOpening).toInstant().atZone(zone)
+                    continue
+                }
+                if (minutesLeft <= availToday) {
+                    cursor = cursor.plusMinutes(minutesLeft)
+                    minutesLeft = 0
+                } else {
+                    minutesLeft -= availToday
+                    // Advance to next day's opening
+                    ZonedDateTime nextDayStart = cursor.toLocalDate().plusDays(1).atTime(winStart).atZone(zone)
+                    Map nx = ec.service.sync().name('mchile.BusinessHoursServices.is#BusinessTime')
+                            .parameters([checkDate: java.sql.Timestamp.from(nextDayStart.toInstant()),
+                                         businessHourStart: businessHourStart, businessHourEnd: businessHourEnd,
+                                         businessDayMask: businessDayMask, timeZone: timeZone,
+                                         holidayCategoryId: holidayCategoryId,
+                                         organizationPartyId: organizationPartyId]).call()
+                    cursor = ((java.sql.Timestamp) nx.nextOpening).toInstant().atZone(zone)
+                }
+            }
+            dueDate = java.sql.Timestamp.from(cursor.toInstant())
+        ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="BusinessMinutesBetween">
+        <description>Count business minutes elapsed between fromDate and toDate on the given calendar.
+            Useful for translating wall-clock elapsed time into SLA-elapsed time.</description>
+        <in-parameters>
+            <parameter name="fromDate" type="Timestamp" required="true"/>
+            <parameter name="toDate" type="Timestamp" required="true"/>
+            <parameter name="businessHourStart" type="Time" default-value="09:00:00"/>
+            <parameter name="businessHourEnd" type="Time" default-value="18:00:00"/>
+            <parameter name="businessDayMask" default-value="NYYYYYN"/>
+            <parameter name="timeZone" default-value="America/Santiago"/>
+            <parameter name="holidayCategoryId"/>
+            <parameter name="organizationPartyId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="businessMinutes" type="Long"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            import java.time.*
+
+            if (!fromDate || !toDate || !toDate.after(fromDate)) {
+                businessMinutes = 0L
+                return
+            }
+            ZoneId zone = ZoneId.of(timeZone)
+            LocalTime winStart = businessHourStart.toLocalTime()
+            LocalTime winEnd = businessHourEnd.toLocalTime()
+            String mask = businessDayMask ?: 'NYYYYYN'
+
+            ZonedDateTime cursor = fromDate.toInstant().atZone(zone)
+            ZonedDateTime end = toDate.toInstant().atZone(zone)
+            long total = 0L
+            int safety = 0
+            while (cursor.isBefore(end) && safety++ < 10000) {
+                LocalDate day = cursor.toLocalDate()
+                int idx = cursor.getDayOfWeek().getValue() % 7
+                boolean bd = mask.length() > idx && mask.charAt(idx) == 'Y' as char
+                boolean hd = false
+                if (bd && (holidayCategoryId || organizationPartyId)) {
+                    java.sql.Date cd = java.sql.Date.valueOf(day)
+                    org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
+                            .condition('purposeEnumId', 'WepHoliday')
+                            .condition('allDayStart', cd)
+                    if (holidayCategoryId && organizationPartyId) {
+                        hFind = hFind.disjunction()
+                                .condition('ownerPartyId', organizationPartyId)
+                                .condition('workEffortCategoryId', holidayCategoryId)
+                                .endCondition()
+                    } else if (holidayCategoryId) {
+                        hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
+                    } else {
+                        hFind = hFind.condition('ownerPartyId', organizationPartyId)
+                    }
+                    hd = hFind.count() > 0
+                }
+                if (bd && !hd) {
+                    ZonedDateTime dayWinStart = day.atTime(winStart).atZone(zone)
+                    ZonedDateTime dayWinEnd = day.atTime(winEnd).atZone(zone)
+                    ZonedDateTime segStart = cursor.isAfter(dayWinStart) ? cursor : dayWinStart
+                    ZonedDateTime segEnd = end.isBefore(dayWinEnd) ? end : dayWinEnd
+                    if (segStart.isBefore(segEnd)) {
+                        total += java.time.Duration.between(segStart, segEnd).toMinutes()
+                    }
+                }
+                cursor = day.plusDays(1).atStartOfDay(zone)
+            }
+            businessMinutes = total
+        ]]></script></actions>
+    </service>
+</services>
