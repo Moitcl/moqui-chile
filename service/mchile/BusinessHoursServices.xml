@@ -62,10 +62,10 @@ warranty.
                         .condition('purposeEnumId', 'WepHoliday')
                         .condition('allDayStart', dayDate)
                 if (holidayCategoryId && organizationPartyId) {
-                    hFind = hFind.disjunction()
-                            .condition('ownerPartyId', organizationPartyId)
-                            .condition('workEffortCategoryId', holidayCategoryId)
-                            .endCondition()
+                    hFind = hFind.condition(ec.entity.conditionFactory.makeCondition(
+                            [ownerPartyId: organizationPartyId, workEffortCategoryId: holidayCategoryId],
+                            org.moqui.entity.EntityCondition.ComparisonOperator.EQUALS,
+                            org.moqui.entity.EntityCondition.JoinOperator.OR))
                 } else if (holidayCategoryId) {
                     hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
                 } else if (organizationPartyId) {
@@ -97,10 +97,10 @@ warranty.
                                 .condition('purposeEnumId', 'WepHoliday')
                                 .condition('allDayStart', cd)
                         if (holidayCategoryId && organizationPartyId) {
-                            hFind = hFind.disjunction()
-                                    .condition('ownerPartyId', organizationPartyId)
-                                    .condition('workEffortCategoryId', holidayCategoryId)
-                                    .endCondition()
+                            hFind = hFind.condition(ec.entity.conditionFactory.makeCondition(
+                                    [ownerPartyId: organizationPartyId, workEffortCategoryId: holidayCategoryId],
+                                    org.moqui.entity.EntityCondition.ComparisonOperator.EQUALS,
+                                    org.moqui.entity.EntityCondition.JoinOperator.OR))
                         } else if (holidayCategoryId) {
                             hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
                         } else {
@@ -155,6 +155,12 @@ warranty.
             if (snap.inBusiness) {
                 cursor = startDate.toInstant().atZone(zone)
             } else {
+                if (snap.nextOpening == null) {
+                    ec.message.addError(ec.resource.expand(
+                        'add#BusinessHours: no business day found within 366 days for mask=${businessDayMask}, holidayCategoryId=${holidayCategoryId}, organizationPartyId=${organizationPartyId}',
+                        ''))
+                    return
+                }
                 cursor = ((java.sql.Timestamp) snap.nextOpening).toInstant().atZone(zone)
             }
 
@@ -171,6 +177,12 @@ warranty.
                                          businessDayMask: businessDayMask, timeZone: timeZone,
                                          holidayCategoryId: holidayCategoryId,
                                          organizationPartyId: organizationPartyId]).call()
+                    if (nx.nextOpening == null) {
+                        ec.message.addError(ec.resource.expand(
+                            'add#BusinessHours: no next business opening found rolling forward from ${cursor}',
+                            ''))
+                        return
+                    }
                     cursor = ((java.sql.Timestamp) nx.nextOpening).toInstant().atZone(zone)
                     continue
                 }
@@ -187,6 +199,12 @@ warranty.
                                          businessDayMask: businessDayMask, timeZone: timeZone,
                                          holidayCategoryId: holidayCategoryId,
                                          organizationPartyId: organizationPartyId]).call()
+                    if (nx.nextOpening == null) {
+                        ec.message.addError(ec.resource.expand(
+                            'add#BusinessHours: no next business opening found from ${nextDayStart}',
+                            ''))
+                        return
+                    }
                     cursor = ((java.sql.Timestamp) nx.nextOpening).toInstant().atZone(zone)
                 }
             }
