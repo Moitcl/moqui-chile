@@ -1127,6 +1127,20 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="dteEv.validationErrorDate" from="null"/>
                 <!-- TODO: Revisar que dejar receiverPartyID tal cual no afecte -->
                 <!--set field="dteEv.receiverPartyId" value=""/-->
+                <!-- Restore issuerPartyId to the CAF owner so the placeholder is reachable
+                     by get#Folio again. When the issuer was a descendant of the CAF owner
+                     (parent holds CAFs, sibling issues), get#Folio rebinds the placeholder
+                     to the descendant at issuance time; reverting must undo that. -->
+                <entity-find entity-name="mchile.dte.Caf" list="cafForRevertList" limit="1">
+                    <econdition field-name="fiscalTaxDocumentTypeEnumId" from="dteEv.fiscalTaxDocumentTypeEnumId"/>
+                    <econdition field-name="desde" operator="less-equals" from="dteEv.fiscalTaxDocumentNumber"/>
+                    <econdition field-name="hasta" operator="greater-equals" from="dteEv.fiscalTaxDocumentNumber"/>
+                    <econdition field-name="rut" from="dteEv.issuerPartyIdValue"/>
+                    <select-field field-name="issuerPartyId"/>
+                </entity-find>
+                <if condition="cafForRevertList &amp;&amp; cafForRevertList.first().issuerPartyId != dteEv.issuerPartyId">
+                    <set field="dteEv.issuerPartyId" from="cafForRevertList.first().issuerPartyId"/>
+                </if>
                 <entity-update value-field="dteEv"/>
             </then><else><!-- DTE de tercero -->
                 <!-- Si hay una aceptación creada debe borrarse -->

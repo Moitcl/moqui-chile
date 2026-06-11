@@ -1447,7 +1447,10 @@ if (draft) {
 }
 
 if (importInvoiceFromXml) {
-    outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters([domNode:doc2, organizationPartyIdAsOwnerWhenCreating:issuerPartyId, sendResponse: false,
+    // Same rationale as generaBoleta.groovy: use the CAF owner when issuer is a
+    // PrtOrgRollup descendant of the CAF holder.
+    cafOwnerForLoad = folioResult?.cafOwnerPartyId ?: issuerPartyId
+    outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters([domNode:doc2, organizationPartyIdAsOwnerWhenCreating:cafOwnerForLoad, sendResponse: false,
                                                                                                   createUnknownIssuer:false, requireIssuerInternalOrg:true, createUnknownReceiver:true, requireReceiverInternalOrg:false]).call()
     outMap.errorMessages.each { errorMessage ->
         ec.message.addError(errorMessage)

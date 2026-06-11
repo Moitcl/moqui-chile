@@ -59,8 +59,69 @@ int maxHasta = ec.entity.find("mchile.dte.Caf")
 if (maxHasta > 0) desde = maxHasta + 1
 ```
 
+## Parent-CAF / Child-Issuer Invariants
+
+When a tenant hierarchy splits CAF ownership from issuance — CAFs registered to a parent (tenant), DTEs issued by a child sibling sharing the parent's RUT via `PrtOrgRollup` — three invariants must hold or `get#Folio`'s parent-chain fallback (`DteFolioServices.xml:198-272`) silently breaks.
+
+### Invariant 1: `Ftd-NotIssued` / `Ftd-Blocked` placeholders track the **CAF owner**, not the future issuer
+
+`get#Folio` iterates the candidate party chain `[requestedPartyId, ...ancestors via PrtOrgRollup]` and, for each `Caf` row found at `cafOwnerPartyId`, looks up placeholders with `issuerPartyId = cafOwnerPartyId` in the CAF's folio range. If the placeholders' `issuerPartyId` was moved off the CAF owner ahead of time, the lookup returns empty and the CAF is auto-deactivated as "utilizado completo".
+
+**Anti-pattern**: a bulk migration that rebinds every `FiscalTaxDocument.issuerPartyId` from the parent to a child *before filtering by status* — the truly-issued rows are correctly rebound, but the unused placeholders are stranded.
+
+```xml
+<!-- WRONG: rebinds NotIssued/Blocked placeholders too -->
+<entity-find entity-name="mchile.dte.FiscalTaxDocument" list="ftdList">
+    <econdition field-name="issuerPartyId" value="PARENT_TENANT"/>
+</entity-find>
+
+<!-- CORRECT: only rebind FTDs representing actual past activity -->
+<entity-find entity-name="mchile.dte.FiscalTaxDocument" list="ftdList">
+    <econdition field-name="issuerPartyId" value="PARENT_TENANT"/>
+    <econdition field-name="statusId" operator="not-in" value="Ftd-NotIssued,Ftd-Blocked"/>
+</entity-find>
+```
+
+`get#Folio` performs the rebind to the descendant **per-folio at issuance time** (`DteFolioServices.xml:258-264`). That is the only legitimate place where a placeholder's `issuerPartyId` should diverge from its CAF's owner.
+
+### Invariant 2: revert paths must restore `issuerPartyId` to the CAF owner
+
+Any service that resets `statusId` to `Ftd-NotIssued` (`delete#Dte`, etc.) must also reset `issuerPartyId` back to the matching `Caf.issuerPartyId` for that RUT + folio range. Without this, the placeholder is left pinned to the descendant; the next `get#Folio` call walking the parent chain looks up by `cafEntry.issuerPartyId` (parent), finds zero matches, and falsely deactivates the CAF.
+
+```xml
+<!-- in delete#Dte before entity-update -->
+<entity-find entity-name="mchile.dte.Caf" list="cafForRevertList" limit="1">
+    <econdition field-name="fiscalTaxDocumentTypeEnumId" from="dteEv.fiscalTaxDocumentTypeEnumId"/>
+    <econdition field-name="desde" operator="less-equals" from="dteEv.fiscalTaxDocumentNumber"/>
+    <econdition field-name="hasta" operator="greater-equals" from="dteEv.fiscalTaxDocumentNumber"/>
+    <econdition field-name="rut" from="dteEv.issuerPartyIdValue"/>
+    <select-field field-name="issuerPartyId"/>
+</entity-find>
+<if condition="cafForRevertList &amp;&amp; cafForRevertList.first().issuerPartyId != dteEv.issuerPartyId">
+    <set field="dteEv.issuerPartyId" from="cafForRevertList.first().issuerPartyId"/>
+</if>
+```
+
+Audit the same fix into any other path that resets a `FiscalTaxDocument` to `Ftd-NotIssued` — at the time of writing, candidates include `DteFolioServices.xml:362` and `DteGenerationServices.xml:1601`.
+
+### Invariant 3: agent `PartyRelationship.toPartyId` must point at the actual issuer
+
+`filterOrgIds` and `resolve#AuthenticatedIssuerParty` derive the effective issuer from the user's `PrtAgent` relationships. After a parent-issuer→child-issuer split, any pre-existing `PrtAgent` row whose `toPartyId` is still the parent will continue to drive `idEmisor=parent` into generation services, defeating the chain fallback and triggering the placeholder-not-found path described above. Rebinding these rows (or scoping them to a specific sibling) must be part of the same migration that moves issued FTDs.
+
+### Invariant 4: `get#PartyIdByRut`'s ownership scoping must walk the rollup chain
+
+`mchile.GeneralServices.get#PartyIdByRut` (`GeneralServices.xml:283-396`) restricts candidate Party rows by `ownerPartyId IN ['_NA_', organizationPartyIdAsOwnerWhenCreating]`. In a single-tenant project that's fine, but for a tenant-hierarchical project where a descendant issuer (`VITACURA_FARMACIA`) looks up an ancestor-owned Party (`VITACURA`'s RUT row, `owner_party_id=VITACURA`), this scoping excludes the ancestor and the service returns "No existe organización con RUT X". The fix is to expand `organizationPartyIdAsOwnerWhenCreating` via `moitutils.OrgStructureServices.expand#ParentOrganizationList` so the rollup chain is included.
+
+Two callers in particular were rewired to pass the **CAF owner** rather than the issuer (`generaBoleta.groovy` and `generaFactura.groovy`, calling `load#DteFromDom`): when the issuer is a descendant of the CAF holder, `get#Folio` returns `cafOwnerPartyId` and that should flow through as `organizationPartyIdAsOwnerWhenCreating`. Passing the descendant would force the unrelated Party `278517` / placeholder collision risk because the descendant doesn't own the tenant's RUT.
+
+### Diagnostic signature for the bug
+
+A `generate#Boleta` (or any DTE generation) request logs *several* `Código de Asignación de Folios (CAF) <id> utilizado completo, marcando como inactivo` lines in succession, then ends with `No hay folios disponibles para DTE tipo …`. The fresh `Caf` rows had valid ranges and were just registered — but their placeholders are owned by a different party than the CAF.
+
 ## Related
 
 - `MoquiChile/service/mchile/sii/dte/DteFolioServices.xml` — `load#CafInternal` (line ~109), `get#Folio` (line ~174)
+- `MoquiChile/service/mchile/sii/dte/DteGenerationServices.xml` — `delete#Dte` revert path (line ~1034)
 - `MoquiChile/src/test/groovy/DTE/TestCafHelper.groovy` — canonical test-side workaround
+- `MoquiChile/src/test/groovy/DTE/DteFolioParentChildScopingTests.groovy` — regression coverage for the three invariants above
 - [[moquichile-rut-eeca]] — RUT uniqueness enforcement at the PartyIdentification layer (separate concern)

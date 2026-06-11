@@ -554,7 +554,12 @@ if (draft) {
 }
 
 if (importInvoiceFromXml) {
-    outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters([domNode:doc2, organizationPartyIdAsOwnerWhenCreating:issuerPartyId, sendResponse: false,
+    // organizationPartyIdAsOwnerWhenCreating points at the CAF owner (the tenant that
+    // registered the folios). When the issuer is a PrtOrgRollup descendant of the CAF
+    // holder, get#Folio returns cafOwnerPartyId so downstream lookups (e.g. by RUT)
+    // scope to the tenant's owned Party rows rather than the sibling's.
+    cafOwnerForLoad = folioResult?.cafOwnerPartyId ?: issuerPartyId
+    outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters([domNode:doc2, organizationPartyIdAsOwnerWhenCreating:cafOwnerForLoad, sendResponse: false,
                                                                                                   createUnknownIssuer:false, requireIssuerInternalOrg:true, createUnknownReceiver:true, requireReceiverInternalOrg:false]).call()
     outMap.errorMessages.each { errorMessage ->
         fiscalTaxDocumentId = null

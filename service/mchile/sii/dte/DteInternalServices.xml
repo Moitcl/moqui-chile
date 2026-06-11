@@ -73,7 +73,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="certDteParams == null"><then>
                     <message error="true">Could not find certificate for party ${dteParams.useCertificateFromPartyId} (redirected from ${partyId})</message>
                 </then><else-if condition="certDteParams.allowCertificateUseByThirdParties != 'Y'">
-                    <message error="true">Certificate for party ${dteParams.useCertificateFromPartyId} does not allow third-party usage</message>
+                    <!-- Internal sibling case: if partyId rolls up to useCertificateFromPartyId
+                         via PrtOrgRollup, this is not third-party usage — same tenant. The
+                         allowCertificateUseByThirdParties flag remains as a gate only for
+                         genuinely external delegation (different tenant / different RUT). -->
+                    <service-call name="moitutils.OrgStructureServices.expand#ParentOrganizationList"
+                                  in-map="[organizationPartyId:[partyId]]" out-map="certChain"/>
+                    <if condition="!certChain.orgPartyIdList?.contains(dteParams.useCertificateFromPartyId)">
+                        <message error="true">Certificate for party ${dteParams.useCertificateFromPartyId} does not allow third-party usage</message>
+                    </if>
                 </else-if></if>
                 <set field="certData" from="certDteParams?.certData"/>
                 <set field="passCert" from="certDteParams?.passCert"/>

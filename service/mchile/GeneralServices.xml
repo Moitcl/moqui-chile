@@ -308,12 +308,19 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="idValue"/>
                 <econdition field-name="partyIdTypeEnumId" operator="in" value="PtidNationalTaxId,PtidUniqueNationalId"/>
             </entity-find>
-            <!-- Ensure party is visible and not replaced/deactivated -->
+            <!-- Ensure party is visible and not replaced/deactivated. Expand the
+                 organizationPartyIdAsOwnerWhenCreating up the PrtOrgRollup chain so a
+                 descendant looking up an ancestor-owned Party (e.g., a sibling tenant
+                 issuer resolving the tenant's RUT row) finds it. -->
             <if condition="organizationPartyIdAsOwnerWhenCreating">
-                <set field="ownerPartyIdList" from="['_NA_', organizationPartyIdAsOwnerWhenCreating]"/>
+                <service-call name="moitutils.OrgStructureServices.expand#ParentOrganizationList"
+                              in-map="[organizationPartyId:[organizationPartyIdAsOwnerWhenCreating]]"
+                              out-map="ownerChain"/>
+                <set field="ownerPartyIdList" from="(['_NA_'] + (ownerChain?.orgPartyIdList ?: [organizationPartyIdAsOwnerWhenCreating])) as List"/>
                 <if condition="additionalAllowedOwnerPartyIdList">
                     <script>ownerPartyIdList.addAll(additionalAllowedOwnerPartyIdList)</script>
                 </if>
+                <script>ownerPartyIdList = ownerPartyIdList.unique()</script>
             </if>
             <entity-find entity-name="mantle.party.Party" list="partyCandidateList">
                 <econdition field-name="partyId" operator="in" from="partyIdentificationList.partyId"/>
