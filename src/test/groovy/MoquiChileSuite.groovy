@@ -40,6 +40,7 @@ import org.moqui.Moqui
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
     DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
+    DTE.DtePdfGenericTemplateSpec.class,                 // Received-DTE PDF generation via neutral generic templates (regression guard)
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
