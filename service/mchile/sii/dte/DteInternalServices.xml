@@ -48,14 +48,17 @@ along with this software (see the LICENSE.md file). If not, see
                           out-map="effectiveLookup"/>
             <set field="dteParams" from="effectiveLookup?.dteParams"/>
 
-            <if condition="!dteParams">
+            <if condition="!dteParams"><then>
+                <!-- No DteParams for this party (e.g. received DTE from external issuer).
+                     Only fail when caller explicitly asked. Otherwise fall through so the
+                     generic-template fallback below applies and callers like generate#Pdf
+                     can render with neutral templates. -->
                 <if condition="failIfNotFound">
-                    <message error="true">Organización ${partyId} no tiene datos para DTE</message>
+                    <return error="true" message="Organización ${partyId} no tiene datos para DTE"/>
                 </if>
-                <return/>
-            </if>
-
-            <set field="found" from="true"/>
+            </then><else>
+                <set field="found" from="true"/>
+            </else></if>
 
             <service-call name="mchile.GeneralServices.get#RutForParty" in-map="context" out-map="rutMap"/>
             <set field="rutOrganizacion" from="rutMap.rutSinFormato"/>
@@ -117,12 +120,15 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             ]]></script>
             <set field="pdfTemplatePaginaLocation" from="dteParams?.pdfTemplatePaginaLocation"/>
-            <if condition="!pdfTemplatePaginaLocation">
-                <set field="pdfTemplatePaginaLocation" value="component://MoquiChile/resource/dte/templates/plantilla_pagina.xsl"/>
-            </if>
             <set field="pdfTemplateContinuoLocation" from="dteParams?.pdfTemplateContinuoLocation"/>
-            <if condition="!pdfTemplateContinuoLocation">
-                <set field="pdfTemplateContinuoLocation" value="component://MoquiChile/resource/dte/templates/plantilla_continuo.xsl"/>
+            <if condition="!pdfTemplatePaginaLocation || !pdfTemplateContinuoLocation">
+                <service-call name="mchile.sii.dte.DteInternalServices.get#GenericPdfTemplateLocations" out-map="genericTemplates"/>
+                <if condition="!pdfTemplatePaginaLocation">
+                    <set field="pdfTemplatePaginaLocation" from="genericTemplates.pdfTemplatePaginaLocation"/>
+                </if>
+                <if condition="!pdfTemplateContinuoLocation">
+                    <set field="pdfTemplateContinuoLocation" from="genericTemplates.pdfTemplateContinuoLocation"/>
+                </if>
             </if>
             <set field="logo" from="dteParams?.logo ?: ''"/>
             <set field="fechaResolucionSii" from="dteParams?.fechaResolucionSii ?: ''"/>
@@ -162,6 +168,30 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="ec.user.context.dteSystemIsProduction" from="systemIsProduction"/>
             <set field="tokenBoleta" from="dteParams?.tokenBoleta"/>
             <set field="tokenBoletaLastUsage" from="dteParams?.tokenBoletaLastUsage"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="GenericPdfTemplateLocations">
+        <description>
+            Returns the neutral generic XSL template paths used for DTE PDF rendering when
+            no party-specific template is configured (e.g. received DTEs from external issuers).
+            These templates render issuer info from the DTE XML itself, with no party-specific
+            branding. Also returns an initialized transformParameters map with default values
+            so callers (e.g. generate#Pdf) can write per-render keys (unnamedCustomer, cedible,
+            paperWidthMm, tedSvgDataUri, ...) without an NPE.
+        </description>
+        <out-parameters>
+            <parameter name="pdfTemplatePaginaLocation"/>
+            <parameter name="pdfTemplateContinuoLocation"/>
+            <parameter name="transformParameters" type="Map"/>
+        </out-parameters>
+        <actions>
+            <set field="pdfTemplatePaginaLocation" value="component://MoquiChile/resource/dte/templates/plantilla_pagina.xsl"/>
+            <set field="pdfTemplateContinuoLocation" value="component://MoquiChile/resource/dte/templates/plantilla_continuo.xsl"/>
+            <set field="transformParameters" from="[fonoContacto:'', mailContacto:'', oficinaSII:'', logo:'', numeroResolucionSii:'', fechaResolucionSii:'', maxItems:'13',
+                                                    showItemNumber:'N', commentAfterDetalle:'', cuentaBancariaMail:'', cuentaBancariaText:'',
+                                                    detailHeaderBgColor:'&#35;eaeaea', detailHeaderFgColor:'black', detailHeaderSepColor:'white', tableBorderColor:'&#35;eaeaea',
+                                                    vendorNameColor:'black', rutEnviador:'']"/>
         </actions>
     </service>
 

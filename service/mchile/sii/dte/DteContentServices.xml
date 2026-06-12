@@ -185,7 +185,12 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <!-- Obtención de template -->
-            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:templatePartyId, failIfNotFound:false]" out-map="context"/>
+            <if condition="templatePartyId"><then>
+                <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:templatePartyId, failIfNotFound:false]" out-map="context"/>
+            </then><else>
+                <!-- Received DTE: external issuer has no DteParams. Render with neutral generic templates. -->
+                <service-call name="mchile.sii.dte.DteInternalServices.get#GenericPdfTemplateLocations" out-map="context"/>
+            </else></if>
 
             <if condition="formatoPdf == 'carta'"><then>
                 <set field="templateLocation" from="pdfTemplatePaginaLocation"/>
@@ -330,7 +335,9 @@ along with this software (see the LICENSE.md file). If not, see
                 </entity-find>
                 <if condition="!documentList"><return error="true" message="No se encuentra XML de DTE en el sistema"/></if>
                 <set field="xmlLocation" from="documentList.first.contentLocation"/>
-                <set field="templatePartyId" value="N/A"/>
+                <!-- templatePartyId intentionally left null: received DTE from external issuer.
+                     generate#Pdf calls load#DteConfig with failIfNotFound:false, which returns
+                     the generic neutral XSL templates. -->
                 <service-call name="mchile.sii.dte.DteContentServices.generate#Pdf" in-map="context" out-map="context"/>
                 <if condition="pdfBytes">
                     <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
