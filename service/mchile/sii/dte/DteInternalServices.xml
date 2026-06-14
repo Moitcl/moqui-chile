@@ -160,12 +160,13 @@ along with this software (see the LICENSE.md file). If not, see
                                                     detailHeaderBgColor:detailHeaderBgColor, detailHeaderFgColor:detailHeaderFgColor, detailHeaderSepColor:detailHeaderSepColor, tableBorderColor:tableBorderColor,
                                                     vendorNameColor:vendorNameColor, rutEnviador:(rutEnviador?:'')]"/>
 
-            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
-            <set field="dteSystemIsProduction" from="systemIsProduction"/>
-            <set field="dteIsProduction" from="dteIsProductionByPartyId[partyId]"/>
-            <set field="boletaIsProduction" from="boletaIsProductionByPartyId[partyId]"/>
-            <set field="bheIsProduction" from="bheIsProductionByPartyId[partyId]"/>
-            <set field="ec.user.context.dteSystemIsProduction" from="systemIsProduction"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#IsProductionFlags"
+                          in-map="[partyId:partyId]" out-map="prodFlags"/>
+            <set field="dteSystemIsProduction" from="prodFlags.systemIsProduction"/>
+            <set field="dteIsProduction" from="prodFlags.dteIsProduction"/>
+            <set field="boletaIsProduction" from="prodFlags.boletaIsProduction"/>
+            <set field="bheIsProduction" from="prodFlags.bheIsProduction"/>
+            <set field="ec.user.context.dteSystemIsProduction" from="prodFlags.systemIsProduction"/>
             <set field="tokenBoleta" from="dteParams?.tokenBoleta"/>
             <set field="tokenBoletaLastUsage" from="dteParams?.tokenBoletaLastUsage"/>
         </actions>
@@ -255,6 +256,100 @@ along with this software (see the LICENSE.md file). If not, see
                 dteParams = ec.entity.makeValue("mchile.dte.PartyDteParams")
                 dteParams.setAll(effectiveMap)
             ]]></script>
+        </actions>
+    </service>
+
+    <service verb="resolve" noun="InheritedPartySetting">
+        <description>
+            Returns the nearest-ancestor-first PartySetting settingValue for a given
+            partySettingTypeId, walking up the PrtOrgRollup chain. If the party itself
+            has the setting, that wins. Otherwise the closest ancestor that has it wins.
+            Distinguishes "undefined → inherit from parent" from "defined (even as 'false')
+            → stop here". Returns nulls if no party in the chain defines the setting.
+            Used to make moit.dte.{Dte,Boleta,Bhe}IsProduction flags inherit up the org
+            hierarchy just like PartyDteParams (resolve#EffectivePartyDteParams) already do.
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="partySettingTypeId" required="true"/>
+            <parameter name="excludeParentOrganizationPartyIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="settingValue"/>
+            <parameter name="definedByPartyId"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mantle.party.PartySetting" value-field="ownSetting">
+                <field-map field-name="partyId" from="partyId"/>
+                <field-map field-name="partySettingTypeId" from="partySettingTypeId"/>
+            </entity-find-one>
+            <if condition="ownSetting != null">
+                <set field="settingValue" from="ownSetting.settingValue"/>
+                <set field="definedByPartyId" from="partyId"/>
+                <return/>
+            </if>
+
+            <if condition="!excludeParentOrganizationPartyIdList">
+                <set field="excludeParentOrganizationPartyIdList" from="[]"/>
+            </if>
+            <script>excludeParentOrganizationPartyIdList.add(partyId)</script>
+
+            <entity-find entity-name="mantle.party.PartyFromAndToRelationship" list="parentList" distinct="true">
+                <econdition field-name="relationshipTypeEnumId" value="PrtOrgRollup"/>
+                <econdition field-name="fromPartyId" from="partyId"/>
+                <econdition field-name="fromDisabled" value="N" or-null="true"/>
+                <econdition field-name="toPartyId" operator="not-in" from="excludeParentOrganizationPartyIdList" ignore-if-empty="true"/>
+                <econdition field-name="toDisabled" value="N" or-null="true"/>
+                <date-filter/>
+            </entity-find>
+
+            <iterate list="parentList" entry="parentRel">
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                              in-map="[partyId:parentRel.toPartyId, partySettingTypeId:partySettingTypeId, excludeParentOrganizationPartyIdList:excludeParentOrganizationPartyIdList]"
+                              out-map="parentResult"/>
+                <if condition="parentResult?.definedByPartyId != null">
+                    <set field="settingValue" from="parentResult.settingValue"/>
+                    <set field="definedByPartyId" from="parentResult.definedByPartyId"/>
+                    <break/>
+                </if>
+            </iterate>
+        </actions>
+    </service>
+
+    <service verb="resolve" noun="IsProductionFlags" authenticate="anonymous-view">
+        <description>
+            Resolves the three production flags (DTE, Boleta, BHE) for a single party,
+            honoring PrtOrgRollup inheritance for each flag independently. A descendant org
+            with no own PartySetting inherits the nearest ancestor's value via
+            resolve#InheritedPartySetting. Each final flag is
+            systemIsProduction &amp;&amp; (resolved settingValue == 'true').
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="systemIsProduction" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="systemIsProduction" type="Boolean"/>
+            <parameter name="dteIsProduction" type="Boolean"/>
+            <parameter name="boletaIsProduction" type="Boolean"/>
+            <parameter name="bheIsProduction" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <if condition="systemIsProduction == null">
+                <set field="systemIsProduction" from="org.moqui.util.SystemBinding.getPropOrEnv('moquichile.dte.systemIsProduction') == 'true'"/>
+            </if>
+
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                          in-map="[partyId:partyId, partySettingTypeId:'moit.dte.DteIsProduction']" out-map="dteSetting"/>
+            <set field="dteIsProduction" from="systemIsProduction &amp;&amp; (dteSetting.settingValue == 'true')"/>
+
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                          in-map="[partyId:partyId, partySettingTypeId:'moit.dte.BoletaIsProduction']" out-map="boletaSetting"/>
+            <set field="boletaIsProduction" from="systemIsProduction &amp;&amp; (boletaSetting.settingValue == 'true')"/>
+
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                          in-map="[partyId:partyId, partySettingTypeId:'moit.dte.BheIsProduction']" out-map="bheSetting"/>
+            <set field="bheIsProduction" from="systemIsProduction &amp;&amp; (bheSetting.settingValue == 'true')"/>
         </actions>
     </service>
 
@@ -396,18 +491,16 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-find-one entity-name="mantle.party.PartySettingType" value-field="defaultDteIsProductionSetting">
                 <field-map field-name="partySettingTypeId" value="moit.dte.BheIsProduction"/>
             </entity-find-one>
-            <entity-find entity-name="mantle.party.PartySetting" list="partySettingList">
-                <econdition field-name="partyId" operator="in" from="dteConfigPartyIdList"/>
-                <econdition field-name="partySettingTypeId" operator="in" value="moit.dte.DteIsProduction,moit.dte.BoletaIsProduction,moit.dte.BheIsProduction"/>
-            </entity-find>
             <iterate list="dteConfigPartyIdList" entry="partyId">
-                <set field="partySettingMapList" from="partySettingList.findAll { it.partyId == partyId }"/>
-                <set field="dteIsProductionMap" from="partySettingMapList.find { it.partySettingTypeId == 'moit.dte.DteIsProduction'}"/>
-                <set field="dteIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (dteIsProductionMap?.settingValue == 'true')"/>
-                <set field="boletaIsProductionMap" from="partySettingMapList.find { it.partySettingTypeId == 'moit.dte.BoletaIsProduction'}"/>
-                <set field="boletaIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (boletaIsProductionMap?.settingValue == 'true')"/>
-                <set field="bheIsProductionMap" from="partySettingMapList.find { it.partySettingTypeId == 'moit.dte.BheIsProduction'}"/>
-                <set field="bheIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (bheIsProductionMap?.settingValue == 'true')"/>
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                              in-map="[partyId:partyId, partySettingTypeId:'moit.dte.DteIsProduction']" out-map="dteSetting"/>
+                <set field="dteIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (dteSetting.settingValue == 'true')"/>
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                              in-map="[partyId:partyId, partySettingTypeId:'moit.dte.BoletaIsProduction']" out-map="boletaSetting"/>
+                <set field="boletaIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (boletaSetting.settingValue == 'true')"/>
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#InheritedPartySetting"
+                              in-map="[partyId:partyId, partySettingTypeId:'moit.dte.BheIsProduction']" out-map="bheSetting"/>
+                <set field="bheIsProductionByPartyId[partyId]" from="systemIsProduction &amp;&amp; (bheSetting.settingValue == 'true')"/>
             </iterate>
         </actions>
     </service>
