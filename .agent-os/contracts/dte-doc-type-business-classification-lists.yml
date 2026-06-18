@@ -1,0 +1,63 @@
+contract: dte-doc-type-business-classification-lists
+kind: domain-invariant
+status: draft
+description: >
+  DTE document types (FiscalTaxDocumentType / Ftdt-NN) are classified into business
+  groupings used to drive generation, libro (CV/Guia) classification, party inversion,
+  gross-mode and reference-validity behavior, and screen filtering. The groupings are
+  (a) the seeded Enumeration.parentEnumId parents Ftdt-DTE (electronic) / Ftdt-DT
+  (paper-support tributario) / Ftdt-Ref (referenced docs), and (b) a family of business
+  IN-lists over fiscalTaxDocumentTypeEnumId: constituye-venta, compra (45/46),
+  boleta (39/41), guia (50/52), notas NC/ND (61/56/111/112/60/55), and export (110/111/112).
+
+invariant: >
+  Every FiscalTaxDocumentType (Ftdt-NN) row has a parentEnumId in exactly one of
+  {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}, and the business sub-classification of a type
+  (constituye-venta? compra? boleta? guia? nota? export?) is a single shared truth.
+  Consumers (services, groovy, screens) MUST derive a type's group/behavior from this
+  shared classification, NOT from independently hand-maintained literal IN-lists that
+  can drift out of sync.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.get#DteTypeClassification   # PROPOSED — does not yet exist; today every caller hand-rolls the lists
+  consumers:                        # files that MUST use the canonical read instead of inline literal lists
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml
+    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
+    - screen/MChileAdmin/DTEAdmin/LoadDte.xml
+    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml
+    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml
+    - screen/MChileAdmin/DTEAdmin/NotaCredito/NotaCredito.xml
+    - screen/MChileAdmin/DTEAdmin/NotaDebito/NotaDebito.xml
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy
+    - service/mchile/sii/dte/groovy/generaFactura.groovy
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy
+    - service/mchile/sii/dte/DteGenerationServices.xml
+
+canonical_writers:                  # the seed is the only place parentEnumId groupings are written
+    - entity/DteEntities.xml         # <seed-data> Enumeration rows (parentEnumId = Ftdt-DTE/Ftdt-DT/Ftdt-Ref)
+
+forbidden_writes: >
+  Callers must NOT hand-maintain parallel literal IN-lists of Ftdt-NN ids to answer
+  "is this a venta / compra / boleta / guia / nota / export?" — each such inline list is
+  a private copy of the classification that drifts (proven below). New types must be added
+  to the seed grouping + the canonical read, not pasted into N screens and groovy files.
+
+invariants:
+  - id: every-type-has-grouping-parent
+    assert: every Ftdt-NN FiscalTaxDocumentType enum has parentEnumId in {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}
+    test: DteDocTypeClassificationContractTests#everyTypeHasGroupingParent
+  - id: classification-is-single-source
+    assert: the canonical read returns the same membership the seed groupings imply (parentEnumId-derived electronic/paper/ref sets agree with the service result)
+    test: DteDocTypeClassificationContractTests#classificationMatchesSeedGroupings
+  - id: business-sublists-cover-known-types
+    assert: constituye-venta / compra / boleta / guia / nota / export sublists returned by the canonical read are stable and mutually consistent (no type both compra and boleta, etc.)
+    test: DteDocTypeClassificationContractTests#businessSublistsAreConsistent
+
+enforcement:
+  spock: DteDocTypeClassificationContractTests
+  gradle: validateContracts
+

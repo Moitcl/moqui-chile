@@ -1,0 +1,61 @@
+contract: bcentral-dataseries-mapping
+kind: payload
+status: draft
+description: >
+  Banco Central de Chile (BCentral) time-series feed. Each supported currency-to-CLP
+  exchange rate maps to a BCentral originSeriesId (F073.*) under originPartyId=CHLBCENTRAL;
+  fetched observations land as DataSeriesValue rows and are read to populate Exchangerate values.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: payload — the BCentral series-key / observation shape and its currency mapping
+# ─────────────────────────────────────────────────────────────────────────────
+schema:
+  required: [originPartyId, originSeriesId, dataSeriesId, date, value]
+  fields:
+    originPartyId: { type: string, maps_to: DataSeries.originPartyId }   # always 'CHLBCENTRAL'
+    originSeriesId: { type: string, maps_to: DataSeries.originSeriesId } # F073.* (CLF=F073.UFF.PRE.Z.D, CLM=F073.UTR.PRE.Z.M, USD=F073.TCO.PRE.Z.D)
+    dataSeriesId: { type: string, maps_to: DataSeries.dataSeriesId }     # internal PK resolved from (originSeriesId, originPartyId)
+    date: { type: string, maps_to: DataSeriesValue.date }                # observation date (BCentral indexDateString dd-MM-yyyy)
+    value: { type: string, maps_to: DataSeriesValue.value }              # BigDecimal observation
+
+# Currency <-> BCentral series mapping (the shared fact, hardcoded today; see gap report):
+#   toCurrencyUomId=CLP AND fromCurrencyUomId in [CLF, CLM, USD]
+#     CLF -> F073.UFF.PRE.Z.D   (Unidad de Fomento, daily)
+#     CLM -> F073.UTR.PRE.Z.M   (UTM, monthly)
+#     USD -> F073.TCO.PRE.Z.D   (dolar observado, daily)
+#   otherwise -> F072.${toCurrencyUomId}.${fromCurrencyUomId}.N.O.D
+
+producers:
+  # writers that create/update DataSeries + DataSeriesValue from the BCentral SOAP feed
+  - mchile.datacollect.BancoCentralChile.update#SeriesData        # create#DataSeriesValue (BancoCentralChile.xml:92)
+  - mchile.datacollect.BancoCentralChile.register#Series          # create#/update#DataSeries (BancoCentralChile.xml:185,189)
+  - mchile.datacollect.DataCollectServices.update#SeriesData      # dispatches to BancoCentralChile when originPartyId == CHLBCENTRAL (DataCollectServices.xml:31-33)
+
+consumers:
+  - mchile.CurrencyServices.get#ExchangerateDataSeriesDetail      # resolves currency -> dataSeriesId (CurrencyServices.xml:239-261)
+  - mchile.CurrencyServices.fetch#ExchangerateValues             # reads DataSeriesValue range, calls set#ExchangerateValue (CurrencyServices.xml:193-206)
+
+canonical_read:
+  type: finder-service
+  name: mchile.CurrencyServices.get#ExchangerateDataSeriesDetail   # the only place currency->F073 mapping lives; consumers must NOT re-hardcode F073.* ids
+  # PROPOSED: extract the CLF/CLM/USD -> F073.* map out of the inline groovy literal into a
+  # PROPOSED: data-driven lookup (e.g. DataSeriesUom rows) so the mapping is a contract row, not a code literal.
+
+invariants:
+  - id: bcentral-series-resolves
+    assert: >
+      For toCurrencyUomId=CLP and fromCurrencyUomId in [CLF,CLM,USD], get#ExchangerateDataSeriesDetail
+      returns a non-null dataSeries whose (originSeriesId, originPartyId) == (expected F073.*, 'CHLBCENTRAL').
+    test: BcentralDataSeriesMappingContractTests#seriesIdResolvesForSupportedCurrencies
+  - id: bcentral-origin-party-constant
+    assert: Every BCentral-sourced DataSeries has originPartyId == 'CHLBCENTRAL' and a seeded CHLBCENTRAL party.
+    test: BcentralDataSeriesMappingContractTests#originPartyIsCentralBank
+  - id: dataseriesvalue-keyed-by-series-and-date
+    assert: >
+      Observations created by the feed are DataSeriesValue rows uniquely keyed by (dataSeriesId, date)
+      and read back by fetch#ExchangerateValues for the requested range.
+    test: BcentralDataSeriesMappingContractTests#observationsKeyedBySeriesAndDate
+
+enforcement:
+  spock: BcentralDataSeriesMappingContractTests
+  gradle: validateContracts

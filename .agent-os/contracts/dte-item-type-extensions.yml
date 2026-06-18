@@ -1,0 +1,51 @@
+contract: dte-item-type-extensions
+kind: domain-invariant
+status: draft
+description: >
+  DTE-specific InvoiceItem/OrderItem ItemType enum vocabulary that composes a DTE detail:
+  structural markers (ItemDteRoundingAdjust, ItemDetailedDescription, ItemLiquidacionDocumentDetail,
+  ItemVatRetention) plus the TaxCodesChileSales "Otros Impuestos" family (parentEnumId=ItemTCChlDte,
+  enumCode = SII Otros-Impuestos numeric code).
+
+invariant: >
+  Every ItemType enum used to build a DTE detail line must be one of the seeded DTE extension enums.
+  For the tax family, each ItemTCChlDte* enum has parentEnumId='ItemTCChlDte' and a non-null enumCode
+  equal to the SII "Otros Impuestos" code, so that DteLoadServices can resolve an inbound impuestoCode
+  to exactly one Enumeration and DteGenerationServices can branch a sub-item (ItemDetailedDescription /
+  ItemDteRoundingAdjust / ItemLiquidacionDocumentDetail / ItemVatRetention) to the correct DTE field.
+
+canonical_read:
+  type: finder-service
+  # PROPOSED — no finder exists yet; readers hand-roll the parentEnumId='ItemTCChlDte' + enumCode lookup
+  # inline (DteLoadServices.xml:667-670) and hard-code the marker enumIds in branch conditions.
+  name: mchile.sii.dte.DteInternalServices.get#DteItemTypeByCode  # PROPOSED
+  consumers:
+    - service/mchile/sii/dte/DteLoadServices.xml         # create lines by these item types
+    - service/mchile/sii/dte/DteGenerationServices.xml   # branch/exclude by these item types
+    - service/mchile/sii/dte/DteInternalServices.xml     # ItemDteRoundingAdjust sub-item handling
+
+canonical_writers:
+    # Seed/migration only — these enums are reference data, not service-created at runtime.
+    - data/ACADteData.xml                                # ItemDteRoundingAdjust/ItemDetailedDescription/ItemLiquidacionDocumentDetail/ItemVatRetention (lines 77-80)
+    - data/AABAdministrative.xml                         # TaxCodesChileSales ItemTCChlDte* family (lines 128-179)
+    - data/migrate/MoquiChile/V1_2_7-Ftdt46Retention-001.xml  # ItemVatRetention backfill/migration
+
+forbidden_writes: >
+  Readers must NOT hard-code the SII Otros-Impuestos numeric code to enumId mapping inline; they must
+  resolve it via the seeded enumCode under parentEnumId='ItemTCChlDte'. New DTE detail line types must
+  be added to seed/migration, never invented ad hoc in a service branch.
+
+invariants:
+  - id: marker-enums-seeded
+    assert: ItemDteRoundingAdjust, ItemDetailedDescription, ItemLiquidacionDocumentDetail and ItemVatRetention exist as enumTypeId='ItemType' Enumerations
+    test: DteItemTypeExtensionsContractTests#markerItemTypesSeeded
+  - id: taxcode-family-has-sii-code
+    assert: every Enumeration with parentEnumId='ItemTCChlDte' has a non-null enumCode (the SII Otros-Impuestos code) and enumTypeId='ItemType'
+    test: DteItemTypeExtensionsContractTests#taxCodeFamilyHasSiiCode
+  - id: inbound-code-resolves-unique
+    assert: an inbound impuestoCode resolves to exactly one ItemTCChlDte* enum (no duplicate enumCode within the family)
+    test: DteItemTypeExtensionsContractTests#inboundCodeResolvesUnique
+
+enforcement:
+  spock: DteItemTypeExtensionsContractTests
+  gradle: validateContracts

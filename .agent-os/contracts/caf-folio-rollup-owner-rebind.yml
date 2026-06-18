@@ -1,0 +1,63 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Cross-party CAF folio ownership + placeholder issuer rebind. A CAF (mchile.dte.Caf) registered to
+# an ancestor party (the tenant) supplies folios to a PrtOrgRollup descendant that shares its RUT.
+# get#Folio walks the PrtOrgRollup ancestor chain to find the CAF owner, consumes a pre-seeded
+# Ftd-NotIssued FiscalTaxDocument placeholder owned by that ancestor, and REBINDS the placeholder's
+# issuerPartyId from the CAF owner to the requesting (descendant) party. delete#Dte REVERSES that
+# rebind, restoring issuerPartyId to the CAF owner so the placeholder is reachable by get#Folio again.
+# All confirmed in MoquiChile against disk.
+
+contract: caf-folio-rollup-owner-rebind
+kind: domain-invariant
+status: draft
+description: >
+  A CAF held by an ancestor party (cafOwnerPartyId, resolved by walking PrtOrgRollup) supplies folios
+  to a descendant that shares the same RUT; get#Folio rebinds the placeholder FiscalTaxDocument's
+  issuerPartyId from CAF owner to the requesting party at issuance, and delete#Dte reverses the rebind.
+
+invariant: >
+  For a folio FiscalTaxDocument placeholder whose number falls in [Caf.desde, Caf.hasta] of an active
+  CAF, the placeholder is SEEDED with issuerPartyId == the CAF owner (Caf.issuerPartyId). When get#Folio
+  is called for a requesting partyId that is a PrtOrgRollup descendant of the CAF owner (cafOwnerPartyId
+  resolved by walking relationshipTypeEnumId 'PrtOrgRollup' fromPartyId->toPartyId up to depth 10, with
+  RUT inherited from the parent), it consumes the lowest available Ftd-NotIssued placeholder owned by
+  cafOwnerPartyId and, iff cafOwnerPartyId != partyId, rebinds that placeholder's issuerPartyId to the
+  requesting partyId. The out-parameter cafOwnerPartyId echoes the resolved owner so callers can scope
+  ownership lookups to the tenant. delete#Dte (for an OrgInternal issuer reverting an issued DTE back to
+  Ftd-NotIssued) MUST restore issuerPartyId to the CAF owner — found by matching the CAF whose
+  [desde,hasta] range contains the folio number and whose rut == dteEv.issuerPartyIdValue — so the
+  placeholder is reachable by get#Folio again. The rebind and its reversal must stay symmetric: a folio
+  must never be left bound to a party that is neither the CAF owner (when NotIssued) nor the issuing
+  descendant (when Issued).
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteFolioServices.get#Folio          # returns cafOwnerPartyId out-param; the only resolver of the CAF-owner rollup
+  consumers:                        # callers that MUST use get#Folio's cafOwnerPartyId, not a hand-rolled rollup walk
+    - service/mchile/sii/dte/groovy/generaFactura.groovy   # cafOwnerForLoad = folioResult?.cafOwnerPartyId ?: issuerPartyId (generaFactura.groovy:1452)
+    - service/mchile/sii/dte/groovy/generaBoleta.groovy    # cafOwnerForLoad = folioResult?.cafOwnerPartyId ?: issuerPartyId (generaBoleta.groovy:561)
+canonical_writers:                  # the only services allowed to rebind/revert the placeholder issuerPartyId
+  - mchile.sii.dte.DteFolioServices.get#Folio                  # rebinds placeholder issuerPartyId CAF-owner -> requesting party (DteFolioServices.xml:263-267)
+  - mchile.sii.dte.DteGenerationServices.delete#Dte            # reverses rebind: restores issuerPartyId to CAF owner (DteGenerationServices.xml:1130-1143)
+forbidden_writes: >
+  No code may resolve the CAF-owner party by hand-walking PrtOrgRollup, nor mutate a folio placeholder
+  FiscalTaxDocument.issuerPartyId, outside get#Folio (rebind) and delete#Dte (revert). Callers needing the
+  tenant/owner party MUST read the cafOwnerPartyId out-parameter of get#Folio (falling back to issuerPartyId)
+  rather than recomputing the rollup ancestry. The seed-time invariant that a folio placeholder carries the
+  CAF owner's issuerPartyId is owned by the load#Caf path (see caf-available-folio-read) and must not be
+  re-bound by any other writer.
+invariants:
+  - id: rollup-owner-resolved-for-descendant
+    assert: get#Folio for a partyId that is a PrtOrgRollup descendant of the CAF holder returns cafOwnerPartyId == the CAF holder, and consumes a placeholder seeded with issuerPartyId == cafOwnerPartyId.
+    test: CafFolioRollupOwnerRebindContractTests#resolvesRollupAncestorAsCafOwner   # PROPOSED — no test pins the rollup-owner resolution
+  - id: placeholder-rebound-to-requesting-party
+    assert: After get#Folio with cafOwnerPartyId != partyId, the returned folio's FiscalTaxDocument has issuerPartyId == requesting partyId (not the CAF owner).
+    test: CafFolioRollupOwnerRebindContractTests#rebindsPlaceholderIssuerToRequester  # PROPOSED
+  - id: delete-dte-reverses-rebind
+    assert: delete#Dte on an OrgInternal-issued DTE whose folio was drawn from an ancestor's CAF restores FiscalTaxDocument.issuerPartyId to the CAF owner (matched by [desde,hasta] range + rut), leaving the placeholder reachable by get#Folio.
+    test: CafFolioRollupOwnerRebindContractTests#deleteDteRestoresCafOwner          # PROPOSED — guards rebind/revert symmetry
+  - id: rebind-revert-symmetry
+    assert: get#Folio rebind and delete#Dte revert are inverse operations for the same folio; a placeholder is never left bound to a party that is neither the CAF owner (NotIssued) nor the issuing descendant (Issued).
+    test: CafFolioRollupOwnerRebindContractTests#rebindRevertRoundTrip               # PROPOSED
+enforcement:
+  spock: CafFolioRollupOwnerRebindContractTests
+  gradle: validateContracts

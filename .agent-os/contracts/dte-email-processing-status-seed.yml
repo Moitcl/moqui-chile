@@ -1,0 +1,37 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-email-processing-status-seed
+kind: domain-invariant
+status: draft
+description: >
+  The DteEmailProcessing status flow (StatusType 'DteEmailProcessing') driving inbound-email
+  deposit processing: DepReceived -> DepProcessed / DepError, plus extended queued/processing/
+  analyzing states. A single canonical StatusItem set must exist per environment.
+invariant: >
+  Every DteProcessing/DteEmailProcessing.statusId written by the deposit-processing services
+  must be a StatusItem defined in the loaded seed for statusTypeId='DteEmailProcessing', and no
+  two seed files may define divergent StatusItem sets (conflicting statusCode for the same
+  statusId) for that statusTypeId.
+canonical_read:
+  type: none-yet
+  name: mchile.dte.DteCommServices.get#DteEmailProcessingStatusList   # PROPOSED — no such finder exists yet; today screens read moqui.basic.StatusItem ad hoc. TODO: pin verb#Noun once the finder is created.
+  consumers:
+    - screen/DteEmailMessages/FindEmail.xml     # line 134 display-entity StatusItem, line 127 statusTypeId='DteEmailProcessing'
+    - screen/DteEmailMessages/EmailDetail.xml   # line 106 ad-hoc statusId->description StatusItem lookup
+canonical_writers:
+  - mchile.dte.process#IncomingDteMessage   # DteCommServices.xml:245; writes statusId via create#mchile.dte.DteEmailProcessing (line 333, DepReceived) and update#mchile.dte.DteEmailProcessing (line 411, DepProcessed/DepError)
+forbidden_writes: >
+  DteEmailProcessing.statusId may be written only by the email/deposit processing services
+  (process#IncomingDteMessage and its create#/update# of mchile.dte.DteEmailProcessing); no
+  service may write a statusId absent from the active seed, and no second seed file may redefine
+  the statusTypeId='DteEmailProcessing' StatusItem set with conflicting codes.
+invariants:
+  - id: email-status-single-set
+    assert: The union of DteEmailProcessing StatusItems loaded contains no statusId with conflicting statusCodes across seed files.
+    test: DteEmailProcessingStatusSeedContractTests#statusItemSetIsConsistentAcrossSeeds
+  - id: email-status-written-defined
+    assert: Every statusId written by the deposit-processing services is a defined DteEmailProcessing StatusItem in the active seed.
+    test: DteEmailProcessingStatusSeedContractTests#writtenStatusesAreSeeded
+enforcement:
+  spock: DteEmailProcessingStatusSeedContractTests   # PROPOSED — test class not yet created
+  gradle: validateContracts
+

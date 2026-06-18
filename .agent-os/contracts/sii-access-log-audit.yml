@@ -1,0 +1,61 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: sii-access-log-audit
+kind: payload
+status: draft
+description: >
+  SiiAccessLog (mchile.sii.SiiAccessLog) is the SII-interaction audit/telemetry record written on
+  every SII folio/CAF/token/authentication call. Each row classifies the interaction by a three-enum
+  taxonomy — purposeEnumId (EnumerationType SiiAccessPurpose, e.g. SiiapEmisionDte / SiiapConsultaGeneral /
+  SiiapBhe), authenticationTypeEnumId (SiiAccessAuthenticationType: SiiaatCertificate / SiiaatPassword),
+  and resultEnumId (SiiAccessResult: SiiartSuccess vs the SiiartFailure subtree, e.g. SiiartRestClientFailure /
+  SiiartForbiddenFailure / SiiartPermissionFailure) — plus optional errorMessage. That enum taxonomy IS the
+  contract: writers populate it, the SII access-reporting screen reads it.
+
+# payload shape (the create#SiiAccessLog parameter map / the SiiAccessLog row)
+schema:
+  required: [partyId, purposeEnumId, authenticationTypeEnumId, resultEnumId]
+  fields:
+    partyId:                  { type: string, maps_to: SiiAccessLog.partyId }
+    date:                     { type: timestamp, maps_to: SiiAccessLog.date }          # defaulted ec.user.nowTimestamp, create-only
+    purposeEnumId:            { type: string, maps_to: SiiAccessLog.purposeEnumId }      # Enumeration enumTypeId=SiiAccessPurpose
+    authenticationTypeEnumId: { type: string, maps_to: SiiAccessLog.authenticationTypeEnumId } # Enumeration enumTypeId=SiiAccessAuthenticationType
+    resultEnumId:             { type: string, maps_to: SiiAccessLog.resultEnumId }       # Enumeration enumTypeId=SiiAccessResult (SiiartSuccess | SiiartFailure subtree)
+    errorMessage:             { type: string, maps_to: SiiAccessLog.errorMessage }       # optional, populated on failure results
+
+# the only call that should create these rows
+producers:
+  - mchile.sii.create#SiiAccessLog   # auto create#-service for entity mchile.sii.SiiAccessLog; invoked (requireNewTransaction) by:
+                                     #   service/mchile/sii/SIIServices.xml:103,106,171,188
+                                     #   service/mchile/sii/dte/DteFolioServices.xml:410,425,470,520,610,647,654,743,751,913,921
+                                     #   moit-dte/screen/MoitDteAdmin/BoletasHonorarios/ValidateSiiPassword.xml:34
+
+# who reads the audit trail (must use the enum taxonomy, not raw text)
+consumers:
+  - ../../../moit-dte/screen/MoitDteSiteAdmin/TenantManagement/SiiAccess.xml   # lines 91-124: section-iterate over SiiAccessPurpose enumIds, entity-find/entity-find-count on SiiAccessLog predicating resultEnumId == 'SiiartSuccess' vs != 'SiiartSuccess'
+
+# canonical read — NONE today; the reporting screen hand-rolls econditions against the base entity
+canonical_read:
+  type: none-yet
+  name: mchile.sii.SiiAccessServices.get#SiiAccessStatusByPurpose   # PROPOSED — no view-entity or finder exists yet; today SiiAccess.xml issues 4 ad-hoc entity-find/-count per purpose. TODO: pin verb#Noun once the finder/view-entity is created.
+
+forbidden_writes: >
+  No service may create a SiiAccessLog row with a purposeEnumId / authenticationTypeEnumId / resultEnumId
+  outside the seeded SiiAccessPurpose / SiiAccessAuthenticationType / SiiAccessResult enumerations
+  (DteEntities.xml:1492-1517). Rows are create-only/immutable (all data fields create-only="true") — no
+  service may update or delete a SiiAccessLog after creation. SiiAccessLog is audit/telemetry ONLY: it must
+  NOT be read as, or conflated with, the dte-envio / dte-sent-auth / dte-sent-rec DTE status machines.
+
+invariants:
+  - id: sii-access-enums-seeded
+    assert: Every purposeEnumId / authenticationTypeEnumId / resultEnumId written by create#SiiAccessLog resolves to an Enumeration of the matching SiiAccessPurpose / SiiAccessAuthenticationType / SiiAccessResult EnumerationType present in the active seed.
+    test: SiiAccessLogAuditContractTests#writtenEnumsAreSeeded   # PROPOSED — test class not yet created
+  - id: sii-access-result-success-predicate
+    assert: The reporting "success vs failure" partition is exactly resultEnumId == 'SiiartSuccess' vs the SiiartFailure subtree; SiiartSuccess and at least one SiiartFailure child are seeded, and SiiAccess.xml predicates only on that distinction.
+    test: SiiAccessLogAuditContractTests#successFailurePartitionHolds   # PROPOSED — test class not yet created
+  - id: sii-access-row-immutable
+    assert: A SiiAccessLog row is create-only — its purpose/authenticationType/result/errorMessage cannot be mutated after creation.
+    test: SiiAccessLogAuditContractTests#rowIsImmutable   # PROPOSED — test class not yet created
+
+enforcement:
+  spock: SiiAccessLogAuditContractTests   # PROPOSED — test class not yet created
+  gradle: validateContracts

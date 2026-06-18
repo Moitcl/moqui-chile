@@ -1,0 +1,66 @@
+contract: invoice-status-dte-lifecycle
+kind: domain-invariant
+status: draft
+description: Invoice.statusId transitions are driven by DTE issuance — generation advances InProcess->Finalized (sales) and Incoming|Received->Approved (purchase/FCE), deletion reverts to InProcess/Received, and import sets Cancelled/Approved/RequiresManualIntervention, gated by per-DTE-type validStatusIdList.
+
+invariant: >
+  An Invoice that participates in DTE issuance moves through a DTE-coupled statusId lifecycle:
+  (1) GENERATION (generate#DteFromInvoice via get#InvoiceIssuingInfo): for sales DTE types
+  (Ftdt-33/34/39/41/52/56/110/111) the invoice must be in
+  ['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']
+  and InvoiceInProcess advances to InvoiceFinalized; for purchase/return/liquidation DTE types
+  (Ftdt-46/61/112/43) the invoice must be in
+  ['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']
+  and InvoiceIncoming|InvoiceReceived advances to InvoiceApproved. The computed invoiceToStatusId
+  is applied only when !draft.
+  (2) DELETION (delete#Dte): when the issuer is OrgInternal, the linked invoice is reverted to
+  InvoiceInProcess (if it was in the sales-issued set) else InvoiceReceived.
+  (3) IMPORT (loadDteFromDom / DteLoadServices / generaEnvioAceptacionComercial): a reversed/anulada
+  DTE sets InvoiceCancelled; a commercial acceptance sets InvoiceApproved; a total/exempt mismatch
+  that cannot be auto-reconciled sets InvoiceRequiresManualIntervention.
+  The InvoiceRequiresManualIntervention StatusItem (statusTypeId Invoice, seq 66) MUST exist for the
+  import path to land mismatched documents.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # PROPOSED canonical read for "is this invoice billable / what status does it move to" — today the billable-selection screens hand-roll their own statusId lists instead of calling this
+  consumers:                        # files that MUST use the canonical read instead of inline statusId lists
+    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml      # currently inline: statusId in InvoiceInProcess,InvoicePmtRecvd,PmntConfirmed,PmntReceived,PmntAuthorized,PmntDelivered (line 53)
+    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml              # currently inline: statusId == InvoiceInProcess (line 62)
+    - screen/MChileAdmin/DTEAdmin/LoadDte.xml                      # currently inline: statusId not-equals InvoiceCancelled (line 38)
+
+canonical_writers:                  # the only services allowed to transition Invoice.statusId for DTE reasons
+    - mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # computes invoiceToStatusId (validStatusIdList gate)
+    - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # applies invoiceToStatusId when !draft (line 243-245)
+    - mchile.sii.dte.DteGenerationServices.delete#Dte               # reverts to InvoiceInProcess / InvoiceReceived (line 1110-1117)
+    - mchile.sii.dte.DteLoadServices.create#InvoiceFromDte          # sets InvoiceRequiresManualIntervention on mismatch (lines 687,757) and InvoiceFinalized (line 412)
+    - mchile.sii.dte.groovy.loadDteFromDom                          # sets InvoiceCancelled for anulada/reversed (line 342)
+    - mchile.sii.dte.groovy.generaEnvioAceptacionComercial         # sets InvoiceApproved on commercial acceptance (line 44)
+
+forbidden_writes: >
+  Screens and ad-hoc callers must NOT hand-roll their own "billable invoice" statusId econdition lists
+  (the gate and the three selection screens currently each maintain a different list — see drift).
+  Callers must NOT update Invoice.statusId to a DTE-lifecycle value directly; go through
+  get#InvoiceIssuingInfo (which validates validStatusIdList) so an invalid source status is rejected
+  rather than silently advanced.
+
+invariants:
+  - id: sales-inprocess-advances-to-finalized
+    assert: get#InvoiceIssuingInfo for a Ftdt-33 invoice in InvoiceInProcess returns invoiceToStatusId=InvoiceFinalized
+    test: InvoiceStatusDteLifecycleContractTests#salesInProcessAdvancesToFinalized
+  - id: purchase-incoming-advances-to-approved
+    assert: get#InvoiceIssuingInfo for a Ftdt-46 invoice in InvoiceReceived returns invoiceToStatusId=InvoiceApproved
+    test: InvoiceStatusDteLifecycleContractTests#purchaseReceivedAdvancesToApproved
+  - id: invalid-source-status-rejected
+    assert: get#InvoiceIssuingInfo errors when the invoice statusId is not in the type's validStatusIdList
+    test: InvoiceStatusDteLifecycleContractTests#invalidSourceStatusRejected
+  - id: delete-reverts-internal-issued-invoice
+    assert: delete#Dte reverts an OrgInternal-issued invoice from InvoiceFinalized back to InvoiceInProcess
+    test: InvoiceStatusDteLifecycleContractTests#deleteRevertsToInProcess
+  - id: manual-intervention-status-exists
+    assert: StatusItem InvoiceRequiresManualIntervention (statusTypeId=Invoice) is present in seed data
+    test: InvoiceStatusDteLifecycleContractTests#manualInterventionStatusSeeded
+
+enforcement:
+  spock: InvoiceStatusDteLifecycleContractTests
+  gradle: validateContracts

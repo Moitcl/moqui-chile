@@ -1,0 +1,57 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# MoquiChile owns the deadline derivation: the calculate#FechaLimiteAccionSii service and the
+# FechaLimiteAccionSii EECA (run-before, on-create/on-update of FiscalTaxDocumentAttributes) live
+# here. moit-dte only READS the value (bucketing, expiry guards, screens), so this is the home.
+
+contract: ftd-sii-action-deadline
+kind: domain-invariant
+status: draft
+description: >
+  FiscalTaxDocumentAttributes.fechaLimiteAccionSii is the SII action deadline derived for a
+  received DTE: midnight of fechaRecepcionSii plus 9 days. It is EECA-computed, never set by hand
+  in business code.
+invariant: >
+  For every mchile.dte.FiscalTaxDocumentAttributes row that has a fechaRecepcionSii,
+  fechaLimiteAccionSii equals fechaRecepcionSii truncated to local midnight (00:00:00.000) plus
+  exactly 9 calendar days; when fechaRecepcionSii is null, fechaLimiteAccionSii is null. The value
+  is maintained by the FechaLimiteAccionSii EECA (run-before, set-results, on-create + on-update of
+  FiscalTaxDocumentAttributes) which calls mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii;
+  no caller computes or persists the deadline directly. The deadline is exposed read-only through the
+  FiscalTaxDocumentAndAttributes / FiscalTaxDocumentAndInvoice view-entities consumed by received-DTE
+  screens and processing services.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii   # returns the deadline for a fechaRecepcionSii / fiscalTaxDocumentId
+  consumers:
+    # downstream reads of the persisted attribute (via the AndAttributes / AndInvoice views)
+    - ../moit-dte/screen/MoitDte/HistoricDtes.xml          # action-deadline bucketing + display
+    - ../moit-dte/screen/MoitDte/DteDetail.xml             # deadline display + ManualDecisionSection gate
+    - ../moit-dte/screen/MoitDte/PendingDtes.xml
+    - ../moit-dte/screen/MoitDte/DtesInProcess.xml
+    - ../moit-dte/service/moit/dte/DteProcessingServices.xml      # expiry/OC-match windows
+    - ../moit-dte/service/moit/dte/DteProcessingActionsServices.xml
+    - ../moit-dte/service/moit/dte/DteNotificationServices.xml
+    - ../moit-dte/screen/EmailTemplate/DteRoutingNotificationEmail.xml
+canonical_writers:
+  # The structure (the fechaLimiteAccionSii column) is mutated only by the EECA-bound derivation
+  # service; the attribute row itself is created/updated by the generic FiscalTaxDocumentAttributes
+  # create/update, with the EECA recomputing the deadline run-before each write.
+  - mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii   # FechaLimiteAccionSii EECA on FiscalTaxDocumentAttributes create/update
+forbidden_writes: >
+  No component may write fechaLimiteAccionSii to anything other than the EECA-derived value
+  (recepcion-midnight + 9 days), nor reimplement the +9-day rule inline. Demo/seed rows that set
+  the column literally (moit-dte AABDemoDteDates.xml / AACDemoDteData.xml) are fixtures, not writers,
+  and must keep their literals consistent with the +9-day rule.
+invariants:
+  - id: deadline-is-recepcion-plus-9-days
+    assert: calculate#FechaLimiteAccionSii returns fechaRecepcionSii truncated to midnight plus 9 days.
+    test: FtdSiiActionDeadlineContractTests#deadlineIsRecepcionPlusNineDays
+  - id: null-recepcion-yields-null-deadline
+    assert: When fechaRecepcionSii is null, the derived fechaLimiteAccionSii is null.
+    test: FtdSiiActionDeadlineContractTests#nullRecepcionYieldsNullDeadline
+  - id: eeca-maintains-attribute-on-write
+    assert: Creating/updating a FiscalTaxDocumentAttributes with a fechaRecepcionSii persists the +9-day deadline via the EECA.
+    test: FtdSiiActionDeadlineContractTests#eecaMaintainsAttributeOnWrite
+enforcement:
+  spock: FtdSiiActionDeadlineContractTests
+  gradle: validateContracts

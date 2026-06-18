@@ -1,0 +1,56 @@
+# Data Contract — copy to MoquiChile/.agent-os/contracts/guia-despacho-fiscal-document-extension.yml
+# See standards/backend/data-contracts.md.
+
+contract: guia-despacho-fiscal-document-extension
+kind: domain-invariant
+status: draft
+description: >
+  GuiaDespacho 1:1-extends FiscalTaxDocument (shared fiscalTaxDocumentId PK) carrying
+  Guía-de-Despacho dispatch semantics: indTrasladoEnumId (IndTraslado enum), anulacionEnumId
+  (AnulacionGuiaDespachoType enum) and a facturaFiscalTaxDocumentId back-reference to the
+  invoicing DTE.
+
+invariant: >
+  Every GuiaDespacho row's fiscalTaxDocumentId references a FiscalTaxDocument of a guía-de-despacho
+  type (Ftdt-52, or legacy Ftdt-50 manual book rows); its indTrasladoEnumId, when set, is an
+  IndTraslado enum (IndTraslado-1..9) and its anulacionEnumId, when set, is an
+  AnulacionGuiaDespachoType enum. A guía that constitutes a sale (indTraslado IndTraslado-1 / -9)
+  may only be generated together with an invoiceId (the factura back-reference target).
+
+canonical_read:
+  type: view-entity
+  name: mchile.dte.GuiaDespachoDetails        # joins FiscalTaxDocument + GuiaDespacho (+ attributes); DteEntities.xml:271
+  consumers:
+    # service-side reader of the GuiaDespacho row + traslado/anulacion semantics
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy
+    # screen-side: GuiaDespacho generation UI reads Shipment.indTrasladoEnumId feeding the row
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml
+
+canonical_writers:
+  # the ONLY services allowed to create/mutate the GuiaDespacho extension row
+  - store#mchile.dte.GuiaDespacho            # auto entity-store, invoked from generaFactura.groovy:1382 and loadDteFromDom.groovy:310
+
+forbidden_writes: >
+  Callers must not create a GuiaDespacho row inline (entity-create) detached from its
+  FiscalTaxDocument, nor set indTrasladoEnumId / anulacionEnumId to a value outside the
+  IndTraslado / AnulacionGuiaDespachoType enum domains. The factura linkage
+  (facturaFiscalTaxDocumentId) and anulacion state, once wired, must be set through the
+  guía-generation / anulación service path — never hand-rolled.
+
+invariants:
+  - id: ind-traslado-enum-domain
+    assert: GuiaDespacho.indTrasladoEnumId, when non-null, resolves to an Enumeration of enumTypeId IndTraslado
+    test: GuiaDespachoContractTests#indTrasladoEnumIdIsIndTrasladoEnum
+  - id: anulacion-enum-domain
+    assert: GuiaDespacho.anulacionEnumId, when non-null, resolves to an Enumeration of enumTypeId AnulacionGuiaDespachoType
+    test: GuiaDespachoContractTests#anulacionEnumIdIsAnulacionType
+  - id: sale-guia-requires-invoice
+    assert: generate#GuiaDespacho (tipoDte 52) with indTraslado IndTraslado-1/-9 fails without an invoiceId
+    test: GuiaDespachoContractTests#saleGuiaRequiresInvoiceId
+  - id: one-to-one-with-ftd
+    assert: every GuiaDespacho.fiscalTaxDocumentId references exactly one FiscalTaxDocument (shared PK)
+    test: GuiaDespachoContractTests#guiaDespachoExtendsFiscalTaxDocument
+
+enforcement:
+  spock: GuiaDespachoContractTests
+  gradle: validateContracts

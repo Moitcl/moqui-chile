@@ -1,0 +1,60 @@
+# Data Contract — copy lives at MoquiChile/.agent-os/contracts/till-shift-lifecycle-status.yml
+# See standards/backend/data-contracts.md.
+
+contract: till-shift-lifecycle-status
+kind: domain-invariant
+status: draft
+description: >
+  TillShift cash-drawer lifecycle status (TillShiftPlanned -> TillShiftOpen ->
+  TillShiftClosing -> TillShiftClosed) gates POS sale/payment operations and
+  drives closing-info aggregation.
+
+invariant: >
+  Every moitutils.TillShift.statusId is one of the four seeded StatusItems of
+  StatusType 'TillShift' and only advances along the seeded StatusFlowTransition
+  edges: TillShiftPlanned->TillShiftOpen (open#Till), TillShiftOpen->TillShiftClosing
+  (stop#Shift), TillShiftClosing->TillShiftClosed (close#Till). A till is sellable
+  iff its current shift is TillShiftOpen (the only status check#TillOpen accepts);
+  closeBalanceCounted may only be set while not yet TillShiftClosed; close#Till
+  refuses any shift not in TillShiftClosing.
+
+canonical_read:
+  type: finder-service
+  name: mchile.TillServices.check#TillOpen            # gate: succeeds iff shift is TillShiftOpen
+  consumers:                                           # callers that MUST gate via check#TillOpen, not hand-rolled statusId econditions
+    - service/mchile/SaleServices.xml                  # :29,50,155,249,597 (sale + payment flows)
+  # PROPOSED additional canonical read for closing-state flags (currently duplicated):
+  # mchile.TillServices.get#TillClosingInfo derives tillActive / tillWaitingToClose / tillReadyToClose;
+  # mchile.FinancialTasksServices get#AllTillClosingInfo re-implements the same switch+flag logic.
+
+canonical_writers:                                     # the only services allowed to mutate TillShift.statusId
+    - mchile.TillServices.open#Till                    # -> TillShiftOpen   (TillServices.xml:71)
+    - mchile.TillServices.stop#Shift                   # TillShiftOpen -> TillShiftClosing (TillServices.xml:413, guarded :407)
+    - mchile.TillServices.close#Till                   # TillShiftClosing -> TillShiftClosed (TillServices.xml:159, guarded :124)
+
+forbidden_writes: >
+  Callers must not set TillShift.statusId via inline entity-update, nor skip the
+  status-guard (open#Till rejects a second open shift; stop#Shift requires
+  TillShiftOpen; close#Till requires TillShiftClosing). POS sale/payment paths
+  must not read statusId directly to decide sellability — call check#TillOpen.
+
+invariants:
+  - id: status-in-seeded-set
+    assert: every TillShift.statusId is a seeded StatusItem of StatusType 'TillShift'
+    test: TillShiftLifecycleContractTests#statusIdAlwaysInSeededSet
+  - id: open-blocks-second-open
+    assert: open#Till refuses when an open shift already exists for the same productStore+tillSeq
+    test: TillShiftLifecycleContractTests#openTillRejectsSecondOpenShift
+  - id: stop-requires-open
+    assert: stop#Shift errors unless current status is TillShiftOpen, then sets TillShiftClosing
+    test: TillShiftLifecycleContractTests#stopShiftRequiresOpenStatus
+  - id: close-requires-closing
+    assert: close#Till errors unless current status is TillShiftClosing, then sets TillShiftClosed
+    test: TillShiftLifecycleContractTests#closeTillRequiresClosingStatus
+  - id: check-open-gates-sales
+    assert: check#TillOpen succeeds only for TillShiftOpen and errors for Closing/Closed
+    test: TillShiftLifecycleContractTests#checkTillOpenGatesOnlyOpenStatus
+
+enforcement:
+  spock: TillShiftLifecycleContractTests
+  gradle: validateContracts

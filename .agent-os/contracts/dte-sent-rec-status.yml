@@ -1,0 +1,48 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-sent-rec-status
+kind: domain-invariant
+status: enforced
+description: >
+  Receiver-delivery / commercial-acceptance (acuse) state machine on
+  FiscalTaxDocument.sentRecStatusId (StatusType FiscalTaxDocumentSentRec).
+  Drives the tieneReclamos predicate and the factura-titulo-ejecutivo claim flow.
+invariant: >
+  sentRecStatusId values are mutually-exclusive states drawn only from the
+  FiscalTaxDocumentSentRec StatusItem set; a DTE "has claims" (tieneReclamos)
+  iff sentRecStatusId IN ['Ftd-ReceiverToReject','Ftd-ReceiverReject']; and every
+  StatusItem of statusTypeId='FiscalTaxDocumentSentRec' must carry a distinct
+  statusCode (the former Ftd-SentRec / Ftd-SentRecFailed both=2 collision was
+  resolved by moving Ftd-SentRecFailed to statusCode=1).
+canonical_read:
+  type: finder-service
+  # get#TieneReclamos is the single source of the reject-status predicate
+  # ['Ftd-ReceiverToReject','Ftd-ReceiverReject']. get#ReceivedDteInfo and
+  # loadDteFromDom.groovy were refactored to route through it (no hand-rolled IN-list).
+  name: mchile.sii.dte.DteInfoServices.get#TieneReclamos
+  consumers:
+    - service/mchile/sii/dte/DteInfoServices.xml          # :99 get#ReceivedDteInfo delegates to get#TieneReclamos
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy  # :142 reject predicate now calls get#TieneReclamos
+canonical_writers:
+  - mchile.sii.dte.DteCommServices.send#PendingEnvioDteReceiver   # :195/:205/:213 Ftd-SentRec / Ftd-RecipientNotDteReceiver / Ftd-SentRecFailed
+  - mchile.sii.dte.DteCommServices.send#RejectionOfReceviedDtes   # :238 Ftd-ReceiverReject
+  - mchile.sii.dte.DteLoadServices.create#DteFromUrl              # :327/:329 Ftd-NotSentRec / Ftd-SentRec
+  - service/mchile/sii/dte/groovy/loadDteFromDom.groovy           # :85/:288/:337 Ftd-ReceiverToReject, :351/:362 Ftd-ReceiverAck (script writer)
+forbidden_writes: >
+  sentRecStatusId may be written ONLY by receiver-delivery / acuse handlers
+  (DteCommServices send#* receiver flows, DteLoadServices create#DteFromUrl,
+  loadDteFromDom.groovy). Screens and unrelated services MUST NOT set it, and no
+  writer may assign a statusId outside the FiscalTaxDocumentSentRec StatusItem set
+  or transition along an edge absent from the FiscalTaxDocumentSentRec StatusFlowTransition graph.
+invariants:
+  - id: sentrec-statuscode-unique
+    assert: Every StatusItem of statusTypeId='FiscalTaxDocumentSentRec' has a distinct statusCode.
+    test: DteSentRecStatusContractTests#sentRecStatusCodesAreUnique
+  - id: sentrec-claims-predicate
+    assert: get#TieneReclamos returns tieneReclamos=true exactly when sentRecStatusId IN ['Ftd-ReceiverToReject','Ftd-ReceiverReject'].
+    test: DteSentRecStatusContractTests#tieneReclamosMatchesRejectionStatuses
+  - id: sentrec-flow-valid
+    assert: All sentRecStatusId transitions written by services exist in the FiscalTaxDocumentSentRec StatusFlowTransition graph.
+    test: DteSentRecStatusContractTests#writtenSentRecTransitionsAreValid
+enforcement:
+  spock: DteSentRecStatusContractTests
+  gradle: validateContracts

@@ -1,0 +1,53 @@
+contract: ftd-forma-pago-enum
+kind: domain-invariant
+status: draft
+description: >
+  FiscalTaxDocument.formaPagoEnumId (FiscalTaxDocumentFormaPago enum:
+  Ftdfp-Contado / Ftdfp-Credito / Ftdfp-Gratuita) carries the DTE payment-terms,
+  and its enumCode IS the SII FmaPago numeric code (1=Contado, 2=Credito,
+  3=Gratuita/Sin costo). Ftdfp-Gratuita drives the libro CV indicadorSinCosto.
+
+invariant: >
+  For every Enumeration of type FiscalTaxDocumentFormaPago the enumCode equals the
+  SII FmaPago integer it represents: Ftdfp-Contado.enumCode == '1',
+  Ftdfp-Credito.enumCode == '2', Ftdfp-Gratuita.enumCode == '3'. Every code that
+  generates a DTE (FmaPago element) and every code that imports one (enumCode
+  lookup from FmaPago) MUST resolve formaPagoEnumId <-> FmaPago through this
+  enumCode mapping so the generate -> XML -> import round-trip is stable; and a
+  FiscalTaxDocument with formaPagoEnumId == 'Ftdfp-Gratuita' is the sole trigger
+  for indicadorSinCosto = '1' in the libro de ventas.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteServices.get#FormaPagoEnumIdFromFmaPago   # PROPOSED — today the enumCode<->FmaPago resolution is hand-rolled in loadDteFromDom.groovy:32-35
+  consumers:
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy
+    - service/mchile/sii/dte/DteInfoServices.xml
+
+canonical_writers:
+    - mchile.sii.dte.groovy.generaFactura          # service/mchile/sii/dte/groovy/generaFactura.groovy (sets dteEv.formaPagoEnumId, line 1378; FmaPago in XML, line 684)
+    - mchile.sii.dte.groovy.loadDteFromDom         # service/mchile/sii/dte/groovy/loadDteFromDom.groovy (sets formaPagoEnumId from FmaPago lookup)
+
+forbidden_writes: >
+  Callers must NOT (a) hard-code the FmaPago integer independently of the enumId
+  branch (the two must always come from the same Contado/Credito/Gratuita
+  decision), nor (b) hand-roll the Enumeration enumCode lookup with a literal
+  default — the enumCode<->FmaPago mapping must come from the seed enum, not be
+  re-derived per call site (today loadDteFromDom.groovy:34-35 silently defaults to
+  Ftdfp-Credito on a miss, masking any future enumCode drift).
+
+invariants:
+  - id: enumcode-is-fmapago
+    assert: FiscalTaxDocumentFormaPago enumCode equals SII FmaPago (Contado=1, Credito=2, Gratuita=3)
+    test: FormaPagoContractTests#enumCodeMatchesSiiFmaPago
+  - id: gratuita-drives-sincosto
+    assert: only formaPagoEnumId == 'Ftdfp-Gratuita' yields indicadorSinCosto = '1' in libro CV
+    test: FormaPagoContractTests#gratuitaDrivesIndicadorSinCosto
+  - id: generate-import-roundtrip
+    assert: a DTE generated with each formaPagoEnumId re-imports to the same enumId via the FmaPago code
+    test: FormaPagoContractTests#formaPagoRoundTripsThroughFmaPago
+
+enforcement:
+  spock: FormaPagoContractTests
+  gradle: validateContracts

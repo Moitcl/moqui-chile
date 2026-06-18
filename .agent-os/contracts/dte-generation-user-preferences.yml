@@ -1,0 +1,55 @@
+contract: dte-generation-user-preferences
+kind: domain-invariant
+status: draft
+description: >
+  UserPreferenceKey-based DTE-generation switches (mchile.dte.AddDiscountSubitemDescription,
+  mchile.dte.PreferHiddenDiscountInParent, mchile.dte.FetchEmailFromSiiInCert) that control
+  hidden-discount line rendering and SII-certificate email fetching during DTE generation.
+
+invariant: >
+  Every DTE-generation preference key read via ec.user.getPreference('mchile.dte.*') MUST be
+  declared as an Enumeration of enumTypeId='UserPreferenceKey' AND carry an ALL_USERS
+  UserGroupPreference default, so getPreference() never returns null during generation and the
+  default behavior is deterministic: AddDiscountSubitemDescription default 'true' (append
+  "Incluye descuento ..." to detailedDescription when a discount is folded into the parent item);
+  PreferHiddenDiscountInParent default 'false' (do NOT collapse the discount sub-item into the
+  parent price); FetchEmailFromSiiInCert default 'false' (do NOT refresh recipient email from the
+  SII contributor service in certification flow). The seeded default and the service read are two
+  halves of one fact and must stay in lock-step (key spelling, value domain 'true'/'false').
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences  # PROPOSED — no canonical accessor today; reads are inline ec.user.getPreference('mchile.dte.*') string literals
+  consumers:                        # files that read these preference keys (today hand-rolled)
+    - service/mchile/sii/dte/DteGenerationServices.xml   # lines 1344, 1384, 1495, 1553
+    - service/mchile/sii/dte/DteCommServices.xml         # line 1678
+canonical_writers:                  # the only place that seeds the key enums + ALL_USERS defaults
+    - data/ACADteData.xml                                 # lines 56-62 (Enumeration UserPreferenceKey + UserGroupPreference ALL_USERS)
+forbidden_writes: >
+  Do NOT read a 'mchile.dte.*' generation preference via ec.user.getPreference(...) with a key
+  string that is not seeded in ACADteData.xml as both a UserPreferenceKey Enumeration and an
+  ALL_USERS UserGroupPreference default. Do NOT compare getPreference() results inconsistently
+  (mix of `== 'true'` vs raw truthiness) for the same key — pick one value domain per key. Do NOT
+  add a new generation switch without seeding its ALL_USERS default in the same change.
+
+invariants:
+  - id: all-keys-seeded-with-default
+    assert: >
+      Each of mchile.dte.AddDiscountSubitemDescription, mchile.dte.PreferHiddenDiscountInParent,
+      mchile.dte.FetchEmailFromSiiInCert exists as an Enumeration(enumTypeId='UserPreferenceKey')
+      AND has a UserGroupPreference(userGroupId='ALL_USERS') row, so getPreference is non-null.
+    test: DteGenerationPreferencesContractTests#allKeysSeededWithAllUsersDefault
+  - id: default-values-match-doctrine
+    assert: >
+      ALL_USERS defaults are AddDiscountSubitemDescription='true',
+      PreferHiddenDiscountInParent='false', FetchEmailFromSiiInCert='false'.
+    test: DteGenerationPreferencesContractTests#defaultValuesMatchDoctrine
+  - id: no-unseeded-generation-preference-read
+    assert: >
+      No service reads ec.user.getPreference('mchile.dte.<key>') for a key that is not seeded as
+      both a UserPreferenceKey Enumeration and an ALL_USERS default.
+    test: DteGenerationPreferencesContractTests#noUnseededGenerationPreferenceRead
+
+enforcement:
+  spock: DteGenerationPreferencesContractTests
+  gradle: validateContracts

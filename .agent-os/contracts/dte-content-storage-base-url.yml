@@ -1,0 +1,78 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# NEW concept (not among the 13 existing MoquiChile contracts). A storage-location
+# CONFIG fact: where a party's DTE document artifacts (xml/pdf/envio/libro/caf) are
+# persisted/read. Written as a PartySettingType (+per-org PartySetting values) and read
+# through the get#DocumentStorageBaseUrl finder by every content writer/reader.
+# NOTE: the MoquiChile BASE get#DocumentStorageBaseUrl resolves ONLY the env var / default;
+# the PartySetting + PrtOrgRollup-inheritance + tenant-prefix resolution lives in a
+# downstream override (moit-utils/moit-dte). That override is the real canonical_writer of
+# the resolved value and must be reconciled before this reaches `enforced`.
+
+contract: dte-content-storage-base-url
+kind: payload
+status: draft
+description: >
+  The base storage URL (dbresource://… or aws3://{bucket}…) under which a party's DTE
+  document artifacts are persisted and located, resolved per-party (issuer/receiver,
+  honoring PrtOrgRollup inheritance and tenant-prefixing in the override) via the
+  get#DocumentStorageBaseUrl finder; configured by the moit.dte.DocumentStorageBaseUrl
+  PartySettingType with env-var / dbresource://moit/erp/dte fallback.
+
+# payload shape: the resolved finder output that all content I/O depends on
+schema:
+  required: [baseUrl]
+  fields:
+    baseUrl: { type: string, maps_to: PartySetting.settingValue }   # moit.dte.DocumentStorageBaseUrl; falls back to MOIT_DTE_BUCKET_LOCATION env or dbresource://moit/erp/dte
+    partyId: { type: string, maps_to: PartySetting.partyId }         # in: party whose storage location is resolved (issuer/receiver/org)
+    alternatePartyId: { type: string }                              # in: the other party; override picks the internal/tenant one
+    documentType: { type: string }                                  # in: dte|crc|envio|libro|caf (default dte)
+
+# the canonical read every content writer/reader MUST route through (no hand-rolled
+# env-var reads or inline PartySetting lookups for the storage location)
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl   # DteInternalServices.xml:733 (base: env/default)
+  consumers:
+    - service/mchile/sii/dte/DteLoadServices.xml                        # :342 create#FiscalTaxDocument PDF, :428 load#Dt, :468 load#DteContent
+    - service/mchile/sii/dte/DteInternalServices.xml                    # :810 get#DteStoragePath, :849 get#DateBasedStoragePath
+    - service/mchile/sii/dte/DteFolioServices.xml                       # :390, :774 (CAF storage)
+    - service/mchile/sii/dte/groovy/processEnvioDte.groovy              # :251 receiver-side EnvioDTE content
+    - service/mchile/sii/dte/groovy/generaFactura.groovy                # :51
+    - service/mchile/sii/dte/groovy/generaBoleta.groovy                 # :34
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy              # :22
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy                # :22
+    - service/mchile/sii/dte/groovy/generaRCOF.groovy                   # :17
+    - service/mchile/sii/dte/groovy/generaEnvioAceptacionComercial.groovy  # :50
+    - service/mchile/sii/dte/DteWarmUpServices.xml                      # :257 warm-up
+
+producers:
+  # the config fact (seed) + the resolver that turns party context into a baseUrl
+  - data/ACADteData.xml                                                # :65 PartySettingType moit.dte.DocumentStorageBaseUrl (seeded definition)
+  - mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl      # base resolver (env/default)
+  # PROPOSED: the real per-org/tenant resolver (PartySetting + PrtOrgRollup walk + tenant prefix)
+  # lives in a downstream OVERRIDE (moit-utils/moit-dte) of get#DocumentStorageBaseUrl — reconcile
+  # before `enforced`. Per-party config rows are mantle.party.PartySetting (partySettingTypeId =
+  # moit.dte.DocumentStorageBaseUrl), created via generic create#mantle.party.PartySetting.
+
+forbidden_writes: >
+  No content writer/reader may read MOIT_DTE_BUCKET_LOCATION, the moit.dte.DocumentStorageBaseUrl
+  PartySetting, or a hard-coded dbresource://moit/erp/dte directly to build a storage location;
+  every artifact path MUST be derived from get#DocumentStorageBaseUrl (or its get#DteStoragePath /
+  get#DateBasedStoragePath wrappers) so per-party/tenant resolution and PrtOrgRollup inheritance stay
+  in one place.
+
+invariants:
+  - id: resolves-configured-base-url            # PROPOSED test
+    assert: get#DocumentStorageBaseUrl returns the party's moit.dte.DocumentStorageBaseUrl PartySetting value when set, else the MOIT_DTE_BUCKET_LOCATION env value, else dbresource://moit/erp/dte.
+    test: DteContentStorageBaseUrlContractTests#resolvesConfiguredBaseUrl
+  - id: inherits-up-prt-org-rollup              # PROPOSED test (override behavior)
+    assert: A child org with no own setting inherits the nearest PrtOrgRollup ancestor's moit.dte.DocumentStorageBaseUrl value.
+    test: DteContentStorageBaseUrlContractTests#inheritsUpPrtOrgRollup
+  - id: content-io-routes-through-finder        # PROPOSED structural test
+    assert: DTE content writers/readers obtain their storage base via get#DocumentStorageBaseUrl and do not hand-roll the env var or PartySetting lookup.
+    test: DteContentStorageBaseUrlContractTests#contentIoRoutesThroughFinder
+
+enforcement:
+  spock: DteContentStorageBaseUrlContractTests        # PROPOSED — not yet on disk
+  gradle: validateContracts
+

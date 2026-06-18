@@ -1,0 +1,69 @@
+contract: fiscal-tax-document-content-type
+kind: domain-invariant
+status: draft
+description: >
+  FiscalTaxDocumentContent.fiscalTaxDocumentContentTypeEnumId (EnumerationType
+  TaxDocumentContentType: Ftdct-Xml / Ftdct-Pdf / Ftdct-PdfCedible / Ftdct-Envio /
+  Ftdct-RecAck / Ftdct-Misc / Ftdct-CertifCesionHtml / Ftdct-CertifCesionPdf)
+  classifies each stored artifact blob (XML, printed PDF, cedible PDF, envio
+  envelope, receiver acuse, cesion certificates) attached to a DTE.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: domain-invariant
+# ─────────────────────────────────────────────────────────────────────────────
+invariant: >
+  Every FiscalTaxDocumentContent row carries a fiscalTaxDocumentContentTypeEnumId
+  drawn from the TaxDocumentContentType enumeration, and that enum value is the
+  ONLY classifier used to locate/store a DTE's artifact blobs. The mapping is
+  fixed: Ftdct-Xml = the signed DTE XML (exactly the artifact assembled into an
+  envio and re-read for validation/acceptance/reception); Ftdct-Pdf = printed
+  representation; Ftdct-PdfCedible = cedible printed representation (only for
+  cedible doc types); Ftdct-Envio = the EnvioDTE/EnvioBOLETA envelope XML;
+  Ftdct-RecAck = receiver acuse; the Ftdct-CertifCesion* variants = SII cesion
+  certificates. Consumers MUST resolve a DTE's XML/PDF by this enum value, never
+  by guessing the file extension or by positional/first-row lookup.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteContentServices.get#DteContent      # existing: keyed by (fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId)
+  consumers:                        # call sites that MUST route through the canonical read instead of hand-rolling the econditions
+    - service/mchile/sii/dte/groovy/generaEnvioDte.groovy            # line 40: find Ftdct-Xml for envio assembly
+    - service/mchile/sii/dte/groovy/generaEnvioBoleta.groovy         # line 36: find Ftdct-Xml for boleta envio
+    - service/mchile/sii/dte/groovy/generaEnvioAceptacionComercial.groovy  # line 57: find Ftdct-Xml for acuse
+    - service/mchile/sii/dte/groovy/validateDteFromInvoice.groovy    # lines 70,128: find Ftdct-Xml for validation
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy            # line 156: find Ftdct-Xml on import
+    - service/mchile/sii/dte/DteEnvioServices.xml                    # line 319: econdition Ftdct-Xml
+    - service/mchile/sii/dte/DteInfoServices.xml                     # line 96: econdition Ftdct-Xml
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml                # lines 127,131: get#DteContent (already canonical)
+    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml                     # lines 41,63: hand-rolled field-map lookups
+    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml                 # lines 55,77: hand-rolled field-map lookups
+    - screen/MChileAdmin/DTEAdmin/FindBoletas.xml                    # lines 70,92: hand-rolled field-map lookups
+
+canonical_writers:                  # the only services that may create/store a FiscalTaxDocumentContent blob
+    - mchile.sii.dte.DteContentServices.store#DteContent            # canonical: builds location, writes blob + row atomically
+    - mchile.sii.dte.DteContentServices.create#DteContentForFiscalTaxDocument  # PROPOSED canonical wrapper around create#FiscalTaxDocumentContent for inline generation paths
+
+forbidden_writes: >
+  Callers must NOT create#mchile.dte.FiscalTaxDocumentContent rows with an ad-hoc
+  or out-of-enum fiscalTaxDocumentContentTypeEnumId, and must NOT persist a blob to
+  a resource location without recording the matching content-type row. Direct
+  create#FiscalTaxDocumentContent calls scattered through generaFactura.groovy
+  (1390/1406/1413), generaBoleta.groovy (529/546), generaEnvio*.groovy (Ftdct-Envio),
+  DteLoadServices.xml (346/432) and DteContentServices.xml (158/353) should route
+  through store#DteContent (or the proposed wrapper) so the location-building and
+  content-type taxonomy stay in one place.
+
+invariants:
+  - id: content-type-in-enumeration
+    assert: every FiscalTaxDocumentContent.fiscalTaxDocumentContentTypeEnumId resolves to an Enumeration of enumTypeId TaxDocumentContentType
+    test: FiscalTaxDocumentContentTypeContractTests#contentTypeIsInTaxDocumentContentTypeEnum
+  - id: xml-content-resolved-by-enum
+    assert: store#DteContent + get#DteContent round-trips a Ftdct-Xml blob and get#DteContent locates it by the enum value (not by extension/position)
+    test: FiscalTaxDocumentContentTypeContractTests#xmlBlobResolvedByContentTypeEnum
+  - id: cedible-only-for-cedible-types
+    assert: a Ftdct-PdfCedible row is only produced for doc types that constitute a sale (dteConstituyeVentaTypeList); non-cedible types never get a Ftdct-PdfCedible blob
+    test: FiscalTaxDocumentContentTypeContractTests#pdfCedibleOnlyForSaleDocTypes
+
+enforcement:
+  spock: FiscalTaxDocumentContentTypeContractTests   # PROPOSED *ContractTests class
+  gradle: validateContracts

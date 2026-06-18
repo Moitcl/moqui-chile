@@ -1,0 +1,50 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Relocated from moit-dte. MoquiChile owns the PartyAndIdentification view-entity, the
+# check#Rut EECA, and normalize#PartyIdentification, so the canonical read/writer live here.
+# Several consumers are in OTHER components (moit-dte, moit-erp) — marked cross-component below;
+# they must be reconciled (route through the canonical read) before this reaches `enforced`.
+
+contract: national-tax-identifier-lookup
+kind: domain-invariant
+status: draft
+description: >
+  Chilean RUT/RUN are PartyIdentification rows keyed by partyIdTypeEnumId
+  (PtidNationalTaxId for company RUT, PtidUniqueNationalId for personal RUN); readers filter on one
+  or both type ids to resolve a party's tax identifier.
+invariant: >
+  A party's tax identifier is read by filtering PartyIdentification on partyIdTypeEnumId in
+  {PtidNationalTaxId, PtidUniqueNationalId}; a reader that needs the company RUT MUST filter on
+  PtidNationalTaxId and MUST NOT silently match a personal RUN (PtidUniqueNationalId), and vice
+  versa. The intended type-id set is fixed per use-case, not order- or reader-dependent.
+canonical_read:
+  type: view-entity
+  name: mchile.party.PartyAndIdentification     # Party + PartyIdentification join (MoquiChileEntities.xml)
+  consumers:
+    - service/mchile/GeneralServices.xml                                           # check#Rut duplicate-detection read
+    # cross-component readers (in their own repos) — to reconcile through the canonical read:
+    - moit-dte:screen/MoitDte/DteDetail/AssociateCrc.xml
+    - moit-dte:screen/MoitDteSiteAdmin/TenantManagement/Setup.xml
+    - moit-dte:service/moit/dte/DteProcessingServices.xml
+canonical_writers:
+  # No dedicated create#PartyRut exists; rows are created via mantle's generic
+  # create#mantle.party.PartyIdentification, validated/normalized by the services below.
+  - mchile.GeneralServices.normalize#PartyIdentification   # normalizes idValue + validates DV for RUT/RUN types
+  - mchile.GeneralServices.check#Rut                       # EECA enforcer (DV + duplicate)
+forbidden_writes: >
+  No code may create/update/delete RUT/RUN PartyIdentification rows bypassing the check#Rut EECA,
+  and no reader may hand-roll PartyIdentification econditions with an ad-hoc or order-dependent
+  type-id set; route reads through mchile.party.PartyAndIdentification with the type-id set fixed by
+  use-case.
+invariants:
+  - id: company-rut-uses-national-tax-id
+    assert: A lookup that needs the company RUT filters on partyIdTypeEnumId = PtidNationalTaxId only and never returns a PtidUniqueNationalId row.
+    test: NationalTaxIdentifierLookupContractTests#companyRutMatchesOnlyNationalTaxId
+  - id: personal-run-uses-unique-national-id
+    assert: A lookup that needs the personal RUN filters on partyIdTypeEnumId = PtidUniqueNationalId only and never returns a PtidNationalTaxId row.
+    test: NationalTaxIdentifierLookupContractTests#personalRunMatchesOnlyUniqueNationalId
+  - id: type-id-set-is-order-independent
+    assert: A both-types lookup returns the same party regardless of the order the type ids are listed in the in-condition.
+    test: NationalTaxIdentifierLookupContractTests#bothTypesLookupIsOrderIndependent
+enforcement:
+  spock: NationalTaxIdentifierLookupContractTests
+  gradle: validateContracts

@@ -1,0 +1,49 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-internal-id-correlation
+kind: domain-invariant
+status: draft
+description: >
+  DteEnvio.internalId is the envelope-internal correlation ID (SetDTE @ID for an EnvioDTE,
+  Resultado @ID for a RespuestaDTE, TRACKID for a SII RESULTADO_ENVIO/ResultadoConsumoFolios,
+  Documento @ID for a plain DTE). It threads a received RespuestaDTE/ResultadoEnvio back to the
+  originating EnvioDTE, complementing the responseToEnvioId FK self-relationship. It is distinct
+  from DteEnvio.trackId (the SII-assigned sync-id).
+invariant: >
+  Every DteEnvio whose envelope carries an internal envelope ID has internalId set to that exact
+  envelope value at creation: for envioTypeEnumId='Ftde-EnvioDte' internalId == the SetDTE @ID;
+  for inbound 'Ftde-RespuestaDte' internalId == Resultado @ID; for 'Ftde-ResultadoEnvio'
+  internalId == the SII TRACKID. A received RespuestaDTE is correlated to its originating EnvioDTE
+  by matching RecepcionEnvio/EnvioDTEID against the originating envio's internalId, and a
+  ResultadoEnvio is correlated to its originating envio by matching internalId against that envio's
+  trackId. internalId and trackId are two separate keys and must not be conflated.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#OriginatingEnvioByInternalId   # PROPOSED — not yet implemented; today correlation is hand-coded: process#RespuestaDte does entity-find on (envioTypeEnumId='Ftde-EnvioDte', internalId=envioDteId) at DteEnvioProcessingServices.xml:175-184, and FindEnvioResponses.xml:26-35 does the inline OR(responseToEnvioId, internalId==envio.trackId)
+  consumers:
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#RespuestaDte matches internalId == RecepcionEnvio/EnvioDTEID (lines 175-184)
+    - screen/MChileAdmin/DTEAdmin/FindEnvio/FindEnvioResponses.xml   # responseToEnvioId OR internalId==envio.trackId (lines 26-35)
+canonical_writers:
+  - mchile.sii.dte.DteEnvioServices.store#ReceivedEnvio   # extracts internalId per envelope type and writes it on create#mchile.dte.DteEnvio (DteEnvioServices.xml:498-591)
+  - mchile.sii.dte.DteCommServices.generaEnvioDte   # script service (groovy/generaEnvioDte.groovy:145) writes internalId=idEnvio (the SetDTE @ID) for outbound EnvioDTE
+  - mchile.sii.dte.DteCommServices.generaEnvioBoleta   # script service (groovy/generaEnvioBoleta.groovy:143) writes internalId=idEnvio for outbound boleta envelope
+  - mchile.sii.dte.DteEnvioProcessingServices.process#RespuestaDte   # groovy/processEnvioDte.groovy:199,278 writes internalId for the outbound RespuestaDte and emits EnvioDTEID(dteEnvioEv.internalId) at line 225
+forbidden_writes: >
+  internalId is assigned only at envelope creation/ingest from the envelope's own internal ID
+  element. No other service may overwrite internalId after creation, and no writer may store the
+  SII trackId into internalId for an Ftde-EnvioDte/Ftde-RespuestaDte envelope (trackId belongs in
+  DteEnvio.trackId). Correlation readers must not assume internalId == trackId except for the
+  Ftde-ResultadoEnvio / Ftde-ResultadoConsumoFolios case where the envelope's own internal ID IS
+  the SII TRACKID.
+invariants:
+  - id: internalid-set-from-envelope
+    assert: A DteEnvio created from an EnvioDTE has internalId equal to the SetDTE @ID; one created from a RespuestaDTE has internalId equal to the Resultado @ID.
+    test: DteEnvioInternalIdCorrelationContractTests#internalIdMatchesEnvelopeId   # PROPOSED
+  - id: respuesta-correlates-to-origin
+    assert: Given an originating Ftde-EnvioDte with internalId=X, a received RespuestaDTE whose RecepcionEnvio/EnvioDTEID=X resolves to that originating envio.
+    test: DteEnvioInternalIdCorrelationContractTests#respuestaResolvesOriginatingEnvio   # PROPOSED
+  - id: internalid-distinct-from-trackid
+    assert: For an Ftde-EnvioDte envio, internalId and trackId are independent fields; assigning trackId does not mutate internalId.
+    test: DteEnvioInternalIdCorrelationContractTests#internalIdAndTrackIdAreDistinct   # PROPOSED
+enforcement:
+  spock: DteEnvioInternalIdCorrelationContractTests   # PROPOSED — test class not yet created
+  gradle: validateContracts

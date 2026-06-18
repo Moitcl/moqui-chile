@@ -1,0 +1,75 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# DRAFT — authored from a candidate re-verified against MoquiChile code on disk.
+# Scope correction vs. the candidate proposal:
+#   * The discriminator FIELD is mchile.dte.ReferenciaDte.referenciaTypeEnumId (enumTypeId
+#     ReferenciaDteType: RefDteTypeInvoice/Factura/FiscalTaxDocument/Shipment/Order). This contract
+#     governs ONLY that discriminator and which *Id field it selects.
+#   * The candidate's "referenciaTipoDteEnumId" is a Groovy LOCAL var in loadDteFromDom.groovy; the
+#     persisted referenced-doc-type field is fiscalTaxDocumentTypeEnumId (FiscalTaxDocumentType).
+#     That doc-type enum is already governed by contract fiscal-tax-document-type-sii-code (#10) and
+#     is therefore OUT OF SCOPE here (referenced only as the type the discriminator coexists with).
+#   * RefDteTypeFactura is an IN-MEMORY-ONLY enum (never persisted — see seed-data description at
+#     DteEntities.xml:452-454); the invariant excludes it from the persisted-row rule.
+#   * No shared finder/view-entity exists yet — canonical_read is PROPOSED.
+
+contract: referencia-dte-type-discriminator
+kind: domain-invariant
+status: draft
+description: >
+  mchile.dte.ReferenciaDte.referenciaTypeEnumId (Enumeration enumTypeId=ReferenciaDteType) is the
+  discriminator that selects which referenced-document FK is populated on the row:
+  RefDteTypeInvoice->invoiceId, RefDteTypeFiscalTaxDocument->fiscalTaxDocumentId,
+  RefDteTypeShipment->shipmentId, RefDteTypeOrder->orderId(+orderPartSeqId). RefDteTypeFactura is an
+  in-memory-only value used during DTE generation and is never persisted.
+
+invariant: >
+  For every PERSISTED ReferenciaDte row, referenciaTypeEnumId is one of {RefDteTypeInvoice,
+  RefDteTypeFiscalTaxDocument, RefDteTypeShipment, RefDteTypeOrder} (RefDteTypeFactura is in-memory
+  only) and resolves under enumTypeId ReferenciaDteType, AND the matching FK is the populated one:
+  RefDteTypeInvoice <=> invoiceId set; RefDteTypeFiscalTaxDocument <=> fiscalTaxDocumentId set;
+  RefDteTypeShipment <=> shipmentId set; RefDteTypeOrder <=> orderId set. Every reader that resolves
+  the referenced document MUST branch on referenciaTypeEnumId (or condition on it) rather than guess
+  by inspecting which *Id is non-null.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteReferenceServices.get#ReferencesForDocument   # PROPOSED — does not exist yet; readers hand-roll per-type econditions today. Pin verb#Noun when extracted.
+  consumers:                        # files that resolve / filter ReferenciaDte by the discriminator
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy                       # line 101: find ReferenciaDte where referenciaTypeEnumId=RefDteTypeFiscalTaxDocument (libro CV)
+    - service/mchile/sii/dte/DteInfoServices.xml                               # line 86: econdition referenciaTypeEnumId=RefDteTypeFiscalTaxDocument
+    - service/mchile/sii/dte/DteReferenceServices.xml                          # lines 159-171: delete#Reference dispatches on referenciaTypeEnumId to pick the FK entity to verify
+    - screen/MChileAdmin/DTEAdmin/Facturacion/VerReferenciasFact.xml           # line 25: econdition referenciaTypeEnumId=RefDteTypeInvoice
+    - screen/MChileAdmin/DTEAdmin/NotaDebito/VerRefNotaDebito.xml              # line 22: econdition referenciaTypeEnumId=RefDteTypeFiscalTaxDocument
+    - screen/MChileAdmin/DTEAdmin/NotaCredito/VerReferencias.xml               # per-type econdition
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/VerReferenciasShipment.xml      # per-type econdition (RefDteTypeShipment)
+    - screen/MChileAdmin/DTEAdmin/Boletas/VerReferenciasBoleta.xml             # per-type econdition
+
+canonical_writers:                  # the only services allowed to create ReferenciaDte rows + set the discriminator
+    - mchile.sii.dte.DteReferenceServices.add#InvoiceReference        # hardcodes referenciaTypeEnumId='RefDteTypeInvoice' (DteReferenceServices.xml:57)
+    - mchile.sii.dte.DteReferenceServices.add#FiscalTaxDocReference   # 'RefDteTypeFiscalTaxDocument' (DteReferenceServices.xml:86)
+    - mchile.sii.dte.DteReferenceServices.add#ShipmentReference       # 'RefDteTypeShipment' (DteReferenceServices.xml:119)
+    - mchile.sii.dte.DteReferenceServices.add#OrderReference          # 'RefDteTypeOrder' (DteReferenceServices.xml:146)
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy             # import path: create#ReferenciaDte with RefDteTypeInvoice (line 392) and RefDteTypeFiscalTaxDocument (line 399)
+
+forbidden_writes: >
+  No code may create a ReferenciaDte row whose referenciaTypeEnumId is unset, outside the
+  ReferenciaDteType set, or inconsistent with the populated FK (e.g. referenciaTypeEnumId=
+  RefDteTypeInvoice with invoiceId null, or fiscalTaxDocumentId set under RefDteTypeInvoice).
+  Persisting RefDteTypeFactura is forbidden (in-memory only). Callers MUST NOT pass a misspelled or
+  undeclared discriminator parameter (e.g. 'referenceTypeEnumId') expecting it to take effect —
+  wrapper services strip undeclared params and hardcode the discriminator (see gap report drift).
+
+invariants:
+  - id: refdte-discriminator-enumtype
+    assert: Every persisted ReferenciaDte.referenciaTypeEnumId resolves to an Enumeration under enumTypeId 'ReferenciaDteType' and is not RefDteTypeFactura.
+    test: ReferenciaDteTypeContractTests#discriminatorResolvesUnderReferenciaDteType
+  - id: refdte-fk-matches-discriminator
+    assert: The populated *Id field matches the discriminator (Invoice->invoiceId, FiscalTaxDocument->fiscalTaxDocumentId, Shipment->shipmentId, Order->orderId).
+    test: ReferenciaDteTypeContractTests#populatedFkMatchesDiscriminator
+  - id: refdte-writers-set-discriminator
+    assert: Each add#*Reference writer sets the discriminator matching its noun, and no writer leaves referenciaTypeEnumId null.
+    test: ReferenciaDteTypeContractTests#writersSetCorrectDiscriminator
+
+enforcement:
+  spock: ReferenciaDteTypeContractTests
+  gradle: validateContracts

@@ -1,0 +1,75 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: sii-production-environment-flag
+kind: domain-invariant
+status: draft
+description: >
+  The per-party SII environment flags (dteIsProduction / boletaIsProduction / bheIsProduction,
+  plus the global systemIsProduction). They select which SII endpoint host every outbound DTE
+  call targets — palena.sii.cl (production) vs maullin.sii.cl (certification) — and gate
+  certification-only sending/UI. Each per-party flag is, by definition,
+  systemIsProduction && (resolved PartySetting settingValue == 'true'); production for a party is
+  impossible while the system runs in certification mode.
+
+# ---------------------------------------------------------------------------
+# kind: domain-invariant — an intra-app data-shape/derivation invariant.
+# The fact is DERIVED (not a stored column): one global system property gates a
+# per-party PartySetting (with PrtOrgRollup inheritance) to yield three Boolean
+# flags. Those flags then deterministically pick the SII host. The drift this
+# pins is the hand-rolled "isProduction ? palena : maullin" host literals
+# scattered across services/groovy that must stay consistent with the flags.
+# ---------------------------------------------------------------------------
+invariant: >
+  For any party, dteIsProduction == (systemIsProduction && DteIsProduction-PartySetting=='true'),
+  boletaIsProduction == (systemIsProduction && BoletaIsProduction-PartySetting=='true'),
+  bheIsProduction == (systemIsProduction && BheIsProduction-PartySetting=='true'), where the
+  PartySetting value is resolved nearest-ancestor-first over PrtOrgRollup. systemIsProduction is
+  the single global truth: org.moqui.util.SystemBinding.getPropOrEnv('moquichile.dte.systemIsProduction')=='true'.
+  Every outbound SII call MUST target palena.sii.cl iff the governing flag is true and maullin.sii.cl
+  otherwise; no caller may pick the host by any other criterion. Sending of receiver/SII envios is
+  gated on systemIsProduction.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.resolve#IsProductionFlags   # per-party flags (honors PrtOrgRollup inheritance)
+  # System-wide flag + per-party map for screen/batch use:
+  #   mchile.sii.dte.DteInternalServices.check#ProductionEnvironment (systemIsProduction + *IsProductionByPartyId maps)
+  consumers:                        # files that MUST derive the env/host from the canonical read, not by ad-hoc logic
+    - service/mchile/sii/dte/DteFolioServices.xml          # request#NewCaf: host = isProduction ? palena : maullin (382-387)
+    - service/mchile/sii/dte/DteCommServices.xml           # verifica#Documento/#Envio + get#Token + get#Seed prod-vs-cert branches (647-653, 820-828, 1292-1300)
+    - service/mchile/sii/dte/DteEnvioServices.xml          # create#EnvioDteReceiver gates send on systemIsProduction (313, 326-327)
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy # upload URL palena vs maullin by dteIsProduction (29-34)
+    - screen/MChileAdmin/DTEAdmin.xml                      # check#ProductionEnvironment out-map dteProductionEnvironment (9)
+
+canonical_writers:                  # the only services allowed to RESOLVE/PRODUCE the flags
+    - mchile.sii.dte.DteInternalServices.resolve#IsProductionFlags
+    - mchile.sii.dte.DteInternalServices.check#ProductionEnvironment
+    - mchile.sii.dte.DteInternalServices.load#DteConfig          # convenience: sets dteIsProduction/boletaIsProduction/bheIsProduction via resolve#IsProductionFlags (163-169)
+    # Underlying mutable inputs (the actual persisted source of truth):
+    #   PartySetting rows of type moit.dte.{Dte,Boleta,Bhe}IsProduction (per party; admin-edited)
+    #   system property moquichile.dte.systemIsProduction (deployment-level)
+
+producers:                          # where the persisted inputs are declared/seeded
+  - data/  # PROPOSED — PartySettingType seed rows moit.dte.DteIsProduction / moit.dte.BoletaIsProduction / moit.dte.BheIsProduction are referenced (DteInternalServices.xml 485-493) but no seed file for them was found on disk in this component
+
+forbidden_writes: >
+  No consumer may decide the SII environment or host any other way than from the canonical flags:
+  no inline "rut/type/branch -> palena|maullin" logic, no reading the moquichile.dte.systemIsProduction
+  property directly outside DteInternalServices, no treating a per-party flag as production while
+  systemIsProduction is false. The per-party override lives ONLY in a PartySetting of type
+  moit.dte.{Dte,Boleta,Bhe}IsProduction — callers must NOT invent a private flag column or hard-code
+  a host. boletaIsProduction governs boleta doc types (Ftdt-39/41), dteIsProduction the rest.
+
+invariants:
+  - id: flag-is-system-and-setting
+    assert: resolve#IsProductionFlags returns each flag == (systemIsProduction && that-type PartySetting settingValue=='true'); false whenever systemIsProduction is false regardless of PartySetting.
+    test: SiiProductionEnvironmentFlagContractTests#flagIsSystemAndSetting   # PROPOSED
+  - id: host-matches-flag
+    assert: Every SII-host selection site maps production->palena.sii.cl and certification->maullin.sii.cl consistently (DteFolioServices request#NewCaf, enviaSiiEnvioDte upload, DteCommServices verifica/seed branches).
+    test: SiiProductionEnvironmentFlagContractTests#hostMatchesFlag           # PROPOSED
+  - id: send-gated-on-system-production
+    assert: create#EnvioDteReceiver only schedules send#PendingEnvioDteReceiver when systemIsProduction is true.
+    test: SiiProductionEnvironmentFlagContractTests#sendGatedOnSystemProduction # PROPOSED
+
+enforcement:
+  spock: SiiProductionEnvironmentFlagContractTests   # PROPOSED — not yet created under src/test/groovy/contracts/
+  gradle: validateContracts

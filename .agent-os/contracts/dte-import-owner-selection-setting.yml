@@ -1,0 +1,54 @@
+contract: dte-import-owner-selection-setting
+kind: domain-invariant
+status: draft
+description: >
+  Per-party PartySettingType flags (DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner,
+  default N) select which internal-org party (issuer or receiver) becomes the
+  ownerPartyId of an imported received DTE.
+
+invariant: >
+  When an inbound DTE is imported via the envío-processing path, the owning org
+  (organizationPartyIdAsOwnerWhenCreating) is chosen from the issuer/receiver
+  internal-org PartyRoles, optionally overridden by the per-party owner-selection
+  PartySetting flag. The setting value is constrained to 'Y'/'N' (default 'N'),
+  and the two flags are mutually exclusive for a single envío — issuer and receiver
+  may not both be marked as owner (the service hard-errors in that case). After
+  selection, the owner is walked up the PrtOrgRollup chain to its top ancestor
+  (tenant) so the owner is always the top-level org, never a sub-organization.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio
+  consumers:
+    # the import path that must derive ownership through this finder, not inline
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#DteSinEnvio (line 598)
+
+canonical_writers:
+  # PartySettingType seed rows are the only declared producers of the flag definition
+  - data/AAAInstallData.xml   # DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner (lines 58-59)
+  # the per-party SettingValue is written through the framework party-setting service
+  - mantle.party.PartyServices.set#PartySettingValue   # PROPOSED — value writes not yet centralized in this component
+
+forbidden_writes: >
+  Import/load code must NOT hand-roll ownerPartyId from issuer/receiver directly;
+  it must call get#PartyIdProcessingDetailForEnvio so the PartySetting override and
+  the PrtOrgRollup top-ancestor walk are applied uniformly. Callers must NOT read
+  get#PartySettingValue for these flags ad-hoc outside the finder.
+
+invariants:
+  - id: setting-values-y-or-n
+    assert: DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner PartySetting values are 'Y' or 'N' (default 'N')
+    test: DteImportOwnerSelectionContractTests#settingValuesAreYorN   # PROPOSED
+  - id: owner-mutually-exclusive
+    assert: a single envío cannot mark both issuer and receiver as owner — service returns error
+    test: DteImportOwnerSelectionContractTests#issuerAndReceiverOwnerMutuallyExclusive   # PROPOSED
+  - id: owner-is-top-ancestor
+    assert: the chosen owner is walked up PrtOrgRollup to the tenant top-ancestor org
+    test: DteImportOwnerSelectionContractTests#ownerResolvesToTopAncestor   # PROPOSED
+  - id: issuer-flag-honored
+    assert: DteLoadUseIssuerAsOwner=Y on the issuer makes the issuer the owner (currently NOT honored — see gap)
+    test: DteImportOwnerSelectionContractTests#issuerFlagSelectsIssuerAsOwner   # PROPOSED
+
+enforcement:
+  spock: DteImportOwnerSelectionContractTests   # PROPOSED — *ContractTests class to be created
+  gradle: validateContracts

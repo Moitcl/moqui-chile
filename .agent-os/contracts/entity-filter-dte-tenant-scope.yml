@@ -1,0 +1,43 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: entity-filter-dte-tenant-scope
+kind: domain-invariant
+status: draft
+description: >
+  Row-level tenant scoping for DTE data. EntityFilters on mchile.dte.FiscalTaxDocument
+  (visible if the org is issuer OR receiver) and mchile.dte.DteEnvio (issuer/receiver
+  party OR rutEmisor/rutReceptor string match). The filterOrgIds / filterOrgRuts context
+  is produced by moit-utils tenant resolution and consumed by the MANTLE_USER_ORG /
+  MANTLE_ACTIVE_ORG filter sets.
+invariant: >
+  A mchile.dte.FiscalTaxDocument is visible iff filterOrgIds contains its issuerPartyId
+  or receiverPartyId. A mchile.dte.DteEnvio is additionally visible when filterOrgRuts
+  contains its rutEmisor or rutReceptor (the rut-string fallback that FiscalTaxDocument
+  lacks, because envios may arrive before party resolution). Both require the
+  filterOrgIds / filterOrgRuts context to be set before querying; any script that must
+  bypass the filter must do so via explicit disableAuthz().
+canonical_read:
+  type: finder-service
+  name: moitutils.tenant.UserOrgInfoServices.get#UserOrganizationInfo   # actual producer of filterOrgIds/filterOrgRuts (moit-utils:52); also setup#UserOrganizationInfo (:197). # TODO: proposed dedicated set#DteFilterOrgContext does NOT exist — # PROPOSED
+  consumers:
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml
+    - screen/MChileAdmin/DTEAdmin/FindEnvio.xml
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
+canonical_writers:
+  - data/AAAInstallData.xml          # SEED-DATA: defines the EntityFilter rows (lines 50-55); no authoring verb#Noun service exists
+  - data/TestEntityFilterData.xml    # SEED-DATA (test): wires TEST_TENANT_USERS group + MANTLE_USER_ORG ArtifactAuthz. # TODO: does NOT itself set filterOrgRuts
+forbidden_writes: >
+  No service or screen may bypass the MANTLE_USER_ORG / MANTLE_ACTIVE_ORG EntityFilter
+  on FiscalTaxDocument or DteEnvio except via explicit disableAuthz() in a script, and
+  must set filterOrgIds (and filterOrgRuts for DteEnvio) before issuing the query. The
+  filterMap definitions in AAAInstallData.xml are the single source of the scoping keys;
+  do not redefine per-screen scoping that diverges from them.
+invariants:
+  - id: ftd-scope-issuer-or-receiver
+    assert: With filterOrgIds set to org O, a FiscalTaxDocument is returned iff O is its issuerPartyId or receiverPartyId.
+    test: EntityFilterDteTenantScopeContractTests#ftdVisibleWhenIssuerOrReceiver
+  - id: envio-scope-rut-fallback
+    assert: A DteEnvio with no resolved party but rutEmisor in filterOrgRuts is visible, confirming the rut-field fallback that FiscalTaxDocument lacks.
+    test: EntityFilterDteTenantScopeContractTests#envioVisibleByRutWhenPartyUnresolved
+enforcement:
+  spock: EntityFilterDteTenantScopeContractTests
+  gradle: validateContracts

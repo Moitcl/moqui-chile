@@ -1,0 +1,34 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-trackid-correlation-key
+kind: domain-invariant
+status: draft
+description: >
+  trackId is the SII sync-id returned on envelope upload, written to DteEnvio.trackId and
+  propagated to every member FiscalTaxDocument; it is the hand-coded join key used for
+  accept/reject reconciliation after EPR.
+invariant: >
+  After a successful SII upload, DteEnvio.trackId is non-null and every FiscalTaxDocument
+  linked to that envio via DteEnvioFiscalTaxDocument carries the identical trackId; the
+  reconciliation read selects FiscalTaxDocument rows by that same trackId.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteCommServices.get#FiscalTaxDocumentListByTrackId   # PROPOSED — not yet implemented; today reconciliation uses inline ec.entity.find("mchile.dte.FiscalTaxDocument").condition("trackId", envio.trackId) at DteCommServices.xml:891,899,919
+  consumers:
+    - service/mchile/sii/dte/DteCommServices.xml   # verify#EnvioStatus reconciliation, condition("trackId", envio.trackId) at lines 891, 899, 919
+canonical_writers:
+  - mchile.sii.dte.DteCommServices.enviaSII#EnvioDte     # script service (groovy/enviaSiiEnvioDte.groovy) — writes DteEnvio.trackId via update#mchile.dte.DteEnvio (line 117) then propagates via marcarEnviados#Documentos (line 121)
+  - mchile.sii.dte.DteCommServices.marcarEnviados#Documentos   # sets dteEv.trackId on each member FiscalTaxDocument (DteCommServices.xml:1233)
+forbidden_writes: >
+  trackId is assigned only by the SII upload path (enviaSII#EnvioDte -> marcarEnviados#Documentos).
+  No other service may write or overwrite DteEnvio.trackId or FiscalTaxDocument.trackId once a
+  successful upload has assigned it, and no writer may set the two to divergent values.
+invariants:
+  - id: trackid-propagated
+    assert: After upload, every FiscalTaxDocument linked to the envio via DteEnvioFiscalTaxDocument has trackId == envio.trackId.
+    test: DteTrackidCorrelationKeyContractTests#trackIdPropagatesToAllMemberDtes   # PROPOSED
+  - id: trackid-reconcile
+    assert: Selecting FiscalTaxDocument by envio.trackId returns exactly the envio's member documents.
+    test: DteTrackidCorrelationKeyContractTests#reconcileFindsExactlyEnvioMembers   # PROPOSED
+enforcement:
+  spock: DteTrackidCorrelationKeyContractTests   # PROPOSED — test class not yet created
+  gradle: validateContracts

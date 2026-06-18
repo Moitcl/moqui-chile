@@ -1,0 +1,74 @@
+contract: sii-sentinel-rut
+kind: domain-invariant
+status: draft
+description: >
+  The SII is identified by the sentinel RUT '60803000-K' (party CL_SII); boletas and unknown/foreign
+  receivers use the generic SII reserved RUTs '55555555-5' (extranjero sin Rut) and '66666666-6'
+  (persona con rut desconocido). These sentinel RUTs route an envio to the SII vs. a real receiver,
+  resolve the issuer/receiver Party, and gate inbound import processing.
+
+invariant: >
+  '60803000-K' ALWAYS denotes the SII and maps to party CL_SII: a DteEnvio whose rutReceptor is
+  '60803000-K' is SII-bound (and gets receiverPartyId=CL_SII); a DteEnvio whose rutEmisor is
+  '60803000-K' was issued by the SII (issuerPartyId=CL_SII). The generic RUTs '55555555-5' and
+  '66666666-6' are members of the SII reserved-RUT set (get#RutEspeciales.rutList) and, when they
+  appear as a DTE receiver, suppress receiver-party creation and (for '66666666-6', only on
+  Ftdt-39/41 boletas) bypass the reserved-RUT import rejection. The sentinel RUT '60803000-K' MUST
+  equal the PtidNationalTaxId idValue seeded on party CL_SII, and comparisons against it MUST be
+  case-insensitive on the check-digit 'K'.
+
+canonical_read:
+  type: finder-service
+  # PROPOSED — no single finder exists today; the sentinel '60803000-K' is hard-coded as a literal in
+  # ~15 call sites and CL_SII is resolved by literal partyId. This service should return the SII party
+  # id (CL_SII), its sentinel RUT (from PartyIdentification, not a literal), and predicates
+  # isSiiRut(rut) / isReservedReceiverRut(rut) that subsume the generic-RUT routing logic.
+  name: mchile.sii.dte.DteEnvioServices.get#SiiSentinel   # PROPOSED
+  consumers:
+    - service/mchile/sii/dte/DteCommServices.xml          # rutReceptor=='60803000-K' send routing (l.63,70,93,538,1607)
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # rutEmisor=='60803000-K' -> issuerPartyId=CL_SII (l.453,554)
+    - service/mchile/sii/dte/groovy/processEnvioDte.groovy   # rutReceptorCaratula in ['60803000-K','60803000-k'] (l.95)
+    - service/mchile/sii/dte/groovy/generaEnvioDte.groovy    # receiverPartyId = rutReceptor=='60803000-K'?'CL_SII':null (l.24)
+    - service/mchile/sii/dte/groovy/generaEnvioBoleta.groovy # same (l.24,82,144)
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy  # guard rutReceptor!='60803000-K' (l.17)
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy    # reserved.rutList + generic-RUT receiver handling (l.39,76,78)
+
+canonical_writers:
+  # The sentinel RUT and reserved-RUT set are seeded/defined facts, not row-mutating writers, but the
+  # services that STAMP CL_SII / the sentinel onto DteEnvio rows are:
+  - mchile.sii.dte.DteEnvioServices.genera#EnvioDte          # default-value rutReceptor=60803000-K (l.371), receiverPartyId=CL_SII
+  - mchile.sii.dte.DteEnvioServices.genera#EnvioBoleta       # default-value rutReceptor=60803000-K (l.387)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#ResultadoEnvio        # issuerPartyId=CL_SII when rutEmisor=60803000-K (l.453)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#ResultadoConsumoFolios # issuerPartyId=CL_SII when rutEmisor=60803000-K (l.554)
+  # Seed of record:
+  - data/AABAdministrative.xml                               # CL_SII Party/Organization + PtidNationalTaxId idValue=60803000-K (l.33-37)
+  - mchile.sii.SIIServices.get#RutEspeciales                 # source of the reserved.rutList set (incl. 55555555-5 / 66666666-6)
+
+forbidden_writes: >
+  Callers MUST NOT hard-code the string literal '60803000-K' (or its lowercase '60803000-k' variant)
+  to test "is this the SII?", and MUST NOT hard-code the generic RUTs '55555555-5'/'66666666-6' to
+  test "is this a reserved receiver?". Routing/identity decisions must go through the canonical
+  finder/predicate so the sentinel stays anchored to CL_SII's seeded PartyIdentification and the
+  reserved set stays anchored to get#RutEspeciales.
+
+invariants:
+  - id: sentinel-rut-maps-to-cl-sii
+    assert: PartyIdentification(partyId=CL_SII, PtidNationalTaxId).idValue == '60803000-K'
+    test: SiiSentinelRutContractTests#sentinelRutMatchesSeededClSii   # PROPOSED
+  - id: sii-bound-envio-routes-to-sii
+    assert: a DteEnvio with rutReceptor '60803000-K' is sent to the SII and gets receiverPartyId CL_SII; any other rutReceptor routes to the receiver
+    test: SiiSentinelRutContractTests#siiRutRoutesToSii               # PROPOSED
+  - id: sii-issued-envio-sets-issuer
+    assert: process#ResultadoEnvio/process#ResultadoConsumoFolios set issuerPartyId=CL_SII iff rutEmisor=='60803000-K', else error
+    test: SiiSentinelRutContractTests#siiIssuerStamped                # PROPOSED
+  - id: generic-rut-import-gate
+    assert: receiver RUT in reserved set suppresses createUnknownReceiver; '66666666-6' is importable only on Ftdt-39/41, other reserved RUTs are rejected
+    test: SiiSentinelRutContractTests#genericReceiverRutGate          # PROPOSED
+  - id: sentinel-comparison-case-insensitive
+    assert: sentinel comparison accepts both '60803000-K' and '60803000-k' (check-digit casing)
+    test: SiiSentinelRutContractTests#sentinelCaseInsensitive         # PROPOSED
+
+enforcement:
+  spock: SiiSentinelRutContractTests   # PROPOSED
+  gradle: validateContracts
+

@@ -1,0 +1,59 @@
+# Data Contract — copy to MoquiChile/.agent-os/contracts/chile-currency-exchange-rate.yml
+# See standards/backend/data-contracts.md.
+
+contract: chile-currency-exchange-rate
+kind: payload
+status: draft
+description: >
+  The canonical CLP conversion factor — mchile.currency.Exchangerate rows
+  (fromCurrencyUomId -> CLP, exchangerateTypeEnumId=MchXrtDefault, fromDate/thruDate
+  validity window, factor) — written by the Banco Central / Moit data-series collector
+  via set#/fetch#ExchangerateValue, surfaced as the get#ExchangerateValues rate-range
+  REST payload and the get#ExchangeRate scalar read, and consumed by DTE/OC currency
+  conversion (originAmount * factor) across MoquiChile, mercadopublico, moit-dte,
+  moit-erp and moit-utils.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: payload  (the get#ExchangerateValues rate-range payload — produced locally
+#   and consumed remotely via https://moqui.moit.cl/.../exchangerateValues, then
+#   re-stored verbatim into mchile.currency.Exchangerate by set#ExchangerateValue)
+# ─────────────────────────────────────────────────────────────────────────────
+schema:
+  required: [fromCurrencyUomId, toCurrencyUomId, fromDate, thruDate, factor]
+  fields:
+    fromCurrencyUomId:        { type: string, maps_to: mchile.currency.Exchangerate.fromCurrencyUomId } # e.g. CLF, CLM, USD, CHF
+    toCurrencyUomId:          { type: string, maps_to: mchile.currency.Exchangerate.toCurrencyUomId }   # only 'CLP' supported as target
+    exchangerateTypeEnumId:   { type: string, maps_to: mchile.currency.Exchangerate.exchangerateTypeEnumId } # defaults MchXrtDefault
+    fromDate:                 { type: string, maps_to: mchile.currency.Exchangerate.fromDate }   # validity-window start (period-aligned)
+    thruDate:                 { type: string, maps_to: mchile.currency.Exchangerate.thruDate }   # validity-window end
+    factor:                  { type: number, maps_to: mchile.currency.Exchangerate.factor }     # CLP per 1 fromCurrency unit; not-null
+producers:
+  - mchile.CurrencyServices.get#ExchangerateValues            # service/mchile/CurrencyServices.xml:290-405 (REST: service/mchile.rest.xml:23-26)
+  - mchile.CurrencyServices.set#ExchangerateValue            # service/mchile/CurrencyServices.xml:106-137 (store#mchile.currency.Exchangerate, exchangerateTypeEnumId=MchXrtDefault @135)
+consumers:
+  - mchile.CurrencyServices.fetch#ExchangerateValuesFromMoit  # service/mchile/CurrencyServices.xml:263-288 (parses remote payload, re-feeds set#ExchangerateValue)
+  - mchile.CurrencyServices.get#ExchangeRate                  # service/mchile/CurrencyServices.xml:18-104 (date-filtered Exchangerate read @60-65 / @89-94)  # canonical scalar read
+  - mchile.sii.dte.DteGenerationServices                      # service/mchile/sii/dte/DteGenerationServices.xml:1443 (exchangeRate = get#ExchangeRate.value; itemAmount = qty*unit*exchangeRate)
+  - mchile.InvoiceServices.create#EntireOrderPartInvoice      # service/mchile/InvoiceServices.xml:53,60-65 (SettlementTerm FtddttomTipoCambio; originAmount*exchangeRate)
+  - moit.mercadopublico.CertificadoRecepcionConformeServices  # mercadopublico/service/moit/mercadopublico/CertificadoRecepcionConformeServices.xml (get#ExchangeRate)
+  - mercadopublico/screen/CertificadoRecepcionConforme/CrcDetail.xml  # lines 321-322,793-794,958-959,1021-1022 (OC currency conversion display)
+  - moit.dte.DteProcessingBusinessLogicServices               # moit-dte/service/moit/dte/DteProcessingBusinessLogicServices.xml (get#ExchangeRate)
+  - moit.erp.* (DteCertificationStep3Services, PayrollPeriodServices)  # moit-erp/service/... (get#ExchangeRate)
+  - moitutils.RecurringOrderServices                          # moit-utils/service/moitutils/RecurringOrderServices.xml (get#ExchangeRate)
+invariants:
+  - id: factor-not-null
+    assert: every Exchangerate row produced/stored has a non-null factor (entity declares factor not-null="true")
+    test: ExchangerateContractTests#factorIsNotNull   # PROPOSED
+  - id: clp-target-only
+    assert: get#ExchangerateValues rejects toCurrencyUomId != 'CLP'; stored canonical rows target CLP
+    test: ExchangerateContractTests#onlyClpTargetSupported   # PROPOSED
+  - id: default-rate-type
+    assert: set#ExchangerateValue stores exchangerateTypeEnumId=MchXrtDefault (PK default), and get#ExchangeRate resolves it via date-filter
+    test: ExchangerateContractTests#defaultRateTypeStored   # PROPOSED
+  - id: payload-roundtrip
+    assert: a get#ExchangerateValues payload round-trips through fetch#ExchangerateValuesFromMoit -> set#ExchangerateValue without field loss
+    test: ExchangerateContractTests#payloadRoundTrips   # PROPOSED
+
+enforcement:
+  spock: ExchangerateContractTests   # PROPOSED — not yet on disk
+  gradle: validateContracts

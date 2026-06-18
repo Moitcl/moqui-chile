@@ -1,0 +1,69 @@
+# Data Contracts — MoquiChile
+
+Registry of data contracts for the `MoquiChile` component. One line per contract.
+See `runtime/component/moqui-agent-os/standards/backend/data-contracts.md` for the doctrine.
+
+Each contract is a YAML file in this directory. Lifecycle: `draft` → `documented` → `enforced`.
+
+- **Author** one to `enforced`: `/contract-author`
+- **Discover** the remaining implicit contracts automatically: `/contract-discover`
+- **Health scorecard**: `/contract-audit`
+
+## Contracts
+
+### Seed contracts (`/contract-bootstrap`)
+
+The three MoquiChile-owned concepts that `/contract-discover` first surfaced in `moit-dte`
+(relocated here because MoquiChile owns the field, writers, and EECA).
+
+| Slug | Kind | Status | Description |
+|------|------|--------|-------------|
+| `rut-check-digit-validity` | domain-invariant | draft | Every RUT/RUN PartyIdentification has a valid check digit; the `check#Rut` EECA rejects invalid ones. |
+| `national-tax-identifier-lookup` | domain-invariant | draft | RUT/RUN lookups use a fixed `partyIdTypeEnumId` set per use-case; read through `mchile.party.PartyAndIdentification`. |
+| `invoice-gross-net-mode` | domain-invariant | draft | `Invoice.montosBrutos` is the single source of truth for gross/net mode; NC/ND inherit the referenced invoice's mode. |
+
+### Discovered contracts (`/contract-discover`)
+
+Retrofit pass over the component: 201 findings → 11 concepts. Priority-ordered. Full per-concept
+drift evidence + the phased remediation plan are in [`gap-report.md`](gap-report.md).
+
+| Slug | Kind | Pri | Description |
+|------|------|-----|-------------|
+| `fiscal-tax-document-issued-status` | domain-invariant | 92 | `Ftd-Issued` is the single send/validate/RCOF/libro gate; hand-rolled in ~10 services + 1 screen with no canonical read. |
+| `fiscal-tax-document-type-sii-code` | payload | 90 | `FiscalTaxDocumentType.enumCode` ↔ SII numeric code via `get#SiiCode`/`get#MoquiCode`; type-membership lists drift across readers (`Ftdt-112`). |
+| `dte-sent-auth-status` | domain-invariant | 88 | "Accepted by SII" = `sentAuthStatusId IN [Ftd-SentAuthAccepted, …WithDiscrepancies]`; duplicated across NC/ND gen + screens that disagree on "emitted". |
+| `dte-envio-status` | domain-invariant | **ENFORCED** | ✅ `Ftde-Procesed` typo fixed → `Ftde-Processed`; 2 adjacent RCOF-block bugs fixed; reframed as pure invariant (the "single terminal bucket" premise was false — readers legitimately differ); `get#ValidEnvioStatusList` canonical read + 2 invariant tests. |
+| `dte-sent-rec-status` | domain-invariant | **ENFORCED** | ✅ `Ftd-SentRecFailed` statusCode `2→1` (collision fixed) + migration; `get#TieneReclamos` canonical finder de-triplicates the reject predicate; 3 invariant tests green. |
+| `entity-filter-dte-tenant-scope` | domain-invariant | 72 | Sibling tenant filters disagree on keys (FiscalTaxDocument: party-id only; DteEnvio: + rut strings); intentional but undocumented. |
+| `dte-trackid-correlation-key` | domain-invariant | 70 | `DteEnvio`↔`FiscalTaxDocument` correlated by a hand-coded `trackId` condition, not a declared relationship → fields can desync. |
+| `dte-codigo-referencia` | payload | 68 | `CodRef` numeric ↔ enumId mapping; `enumTypeId` referenced two ways (`FtdCodigoReferencia` vs `FiscalTaxDocumentCodigoReferencia`); no test pins it. |
+| `caf-available-folio-read` | domain-invariant | 66 | `availableFolios` is canonical in `CafDetail` view, but the screen re-joins folio ranges separately; `Caf.fiscalTaxDocumentTypeEnumId` is `text-short` not `id`. |
+| `dte-email-processing-status-seed` | domain-invariant | 64 | Two seed files define divergent `StatusItem` sets for the same `statusTypeId`; services advance through states absent from the production seed. |
+| `rut-party-id-type-encoding` | domain-invariant | 62 | *Subsumed by `national-tax-identifier-lookup`* (same `partyIdTypeEnumId` concept, encoded 4 ways). No separate file; tracked in `gap-report.md`. |
+
+### Re-discovered contracts (2026-06-17 full-component sweep)
+
+A second `/contract-discover` pass swept the **whole** component (not just the DTE core): 179 findings
+→ 51 candidates (deduped vs the 13 above) → **47 confirmed new drafts** (4 rejected). Full per-concept
+drift evidence + the phased remediation plan are in [`gap-report.md`](gap-report.md). High-severity:
+
+| Slug | Kind | Sev | Description |
+|------|------|-----|-------------|
+| `product-vat-exemption-category` | domain-invariant | high | afecto/exento decided by `ClVatTaxAfecto`/`ClVatTaxExento` ProductCategoryMember + `moit.dte.ProductDefaultIsExento` default; canonical `check#Afecto` exists but `TaxServices` hand-rolls it (drift). |
+| `dte-doc-type-business-classification-lists` | domain-invariant | high | business-classification lists of SII doc types re-hand-listed across sites with no canonical read. |
+
+The remaining **43 medium + 2 low** span CAF, envio type/membership/retry, SII reception/session/audit,
+FTD content/modification/deadline, invoice DTE-lifecycle, currency/exchange-rate + BCentral series, geo
+comuna/region, holidays/business-hours, POS/till, payments/GL, giro, postal-tax. See `gap-report.md`
+for the catalogue + Phase 2/3 ordering.
+
+## Status
+
+2 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`); the other 58 are `status: draft`.
+The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
+(verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
+`/contract-author` creates it when promoting (writes the Spock test, flips the status).
+
+> Highest-value next promotions (gap-report Phase 1): `product-vat-exemption-category` and
+> `dte-doc-type-business-classification-lists` (real drift, high severity), then
+> `fiscal-tax-document-issued-status` (the remaining first-pass bug-bearing draft).

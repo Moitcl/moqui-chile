@@ -1,0 +1,57 @@
+ate; matches the filename
+contract: party-business-activity-giro
+kind: domain-invariant
+status: draft
+description: >
+  A party's giro (business activity) for DTE purposes is held two ways: PartyGiro
+  (partyId, isPrimary, description) carries the free-text primary giro shown/printed on DTEs,
+  and BusinessActivities + PartyBusinessActivities (timed party<->activity association carrying
+  code / taxCategory / vatAffected) carries the coded economic-activity association.
+invariant: >
+  Every party that issues or receives a Factura-class DTE has exactly one resolvable PRIMARY
+  PartyGiro. "Primary" is encoded in PartyGiro.isPrimary with a SINGLE canonical token, and the
+  primary-giro read (get#GiroPrimario) MUST resolve that one row deterministically (not order- or
+  data-shape-dependent). PartyBusinessActivities is a timed association: an active activity is one
+  whose fromDate..thruDate window contains "now"; readers MUST honor the date window.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.get#GiroPrimario   # resolves the primary PartyGiro for a partyId
+  consumers:                        # files that MUST use the canonical read (no hand-rolled PartyGiro econditions)
+    - service/mchile/sii/dte/DteGenerationServices.xml          # receiver/issuer giro on generate#DteFromInvoice
+    - service/mchile/sii/dte/groovy/generaFactura.groovy
+    - service/mchile/sii/dte/groovy/generaBoleta.groovy
+    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml
+    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml
+    - screen/MChileAdmin/DTEAdmin/LoadDte.xml
+    # hand-rolled PartyGiro reads to reconcile through the canonical read / a PROPOSED PartyGiroDetail view:
+    - screen/MChileAdmin/DTEAdmin/EditDteParty.xml             # entity-find PartyGiro list (no isPrimary semantics)
+    - screen/MChileAdmin/DTEAdmin/Party/EditThirdParty.xml
+  # PROPOSED: there is NO canonical read for PartyBusinessActivities active-window resolution;
+  # PartyBusinessActivitiesDetail (DteEntities.xml:1551) is a plain join with no date-filter helper.
+  # name: mchile.dte.PartyBusinessActivitiesDetail   # PROPOSED active-window finder/view
+canonical_writers:                  # the only services allowed to create/mutate the structures
+  - mchile.GeneralServices.create#UnknownOrganization   # creates PartyGiro isPrimary='Y' on auto-created orgs (GeneralServices.xml:443)
+  # PROPOSED: no dedicated upsert#PrimaryPartyGiro / store#PartyBusinessActivity service exists;
+  # admin screens call the generic create/update/delete#mchile.dte.PartyGiro directly.
+  - screen/MChileAdmin/DTEAdmin/EditDteParty/UpdateGiro.xml            # create#mchile.dte.PartyGiro  # PROPOSED route via writer service
+  - screen/MChileAdmin/DTEAdmin/Party/EditThirdParty/UpdateGiro.xml    # create#mchile.dte.PartyGiro  # PROPOSED route via writer service
+forbidden_writes: >
+  No code may write PartyGiro.isPrimary with an ad-hoc token. Today writers disagree:
+  create#UnknownOrganization writes 'Y', demo/legacy data writes 'Primario', and get#GiroPrimario
+  reads value="Primario" (DteInternalServices.xml:424). All writers MUST use the single canonical
+  token, and readers MUST NOT hand-roll PartyGiro econditions bypassing get#GiroPrimario.
+  PartyBusinessActivities rows MUST be written with a fromDate (timed association); no reader may
+  treat an expired (thruDate < now) activity as active.
+invariants:                         # each id maps to a Spock test method
+  - id: single-primary-giro-token
+    assert: get#GiroPrimario resolves the primary PartyGiro using one canonical isPrimary token, and every writer (service + seed) uses that same token.
+    test: PartyBusinessActivityGiroContractTests#primaryGiroTokenIsCanonical
+  - id: primary-giro-deterministic
+    assert: For a party with a primary PartyGiro, get#GiroPrimario returns that row; with no primary it falls back deterministically and signals not-found per failIfNotFound.
+    test: PartyBusinessActivityGiroContractTests#primaryGiroResolvesDeterministically
+  - id: business-activity-window-honored
+    assert: A PartyBusinessActivities row outside its fromDate..thruDate window is not returned as an active business activity for the party.
+    test: PartyBusinessActivityGiroContractTests#expiredBusinessActivityIsNotActive
+enforcement:
+  spock: PartyBusinessActivityGiroContractTests
+  gradle: validateContracts

@@ -1,0 +1,60 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-type-enum
+kind: domain-invariant
+status: draft
+description: >
+  DteEnvio.envioTypeEnumId (enumTypeId='DteEnvioType') classifies the SII exchange
+  envelope (sobre): Ftde-EnvioDte / EnvioBoleta / RespuestaDte / EnvioRecibos /
+  ResultadoEnvio / ResultadoConsumoFolios / PlainDte and Ftdt-Rcof. This is the
+  envelope-TYPE axis, orthogonal to dte-envio-status (which governs DteEnvio.statusId
+  lifecycle). The enumCode is a HARD dispatch key: process#PendingEnvioDte routes each
+  received envelope to process#${enumCode}, so each inbound enumCode MUST name a real
+  service noun in DteEnvioProcessingServices.
+invariant: >
+  DteEnvio.envioTypeEnumId is always a defined Enumeration of enumTypeId='DteEnvioType'.
+  For every type processed on the inbound path, the Enumeration.enumCode equals the noun
+  of a resolvable mchile.sii.dte.DteEnvioProcessingServices.process#<enumCode> service
+  (EnvioDte, DteSinEnvio, RespuestaDte, EnvioRecibo, ResultadoEnvio, ResultadoConsumoFolios).
+  Send-only / generate-only types (Ftde-EnvioBoleta enumCode 'EnviaBoleta', Ftdt-Rcof
+  enumCode 'RegistroConsumoFolios') are NOT routed through the process# dispatch and have
+  no process# service by design. No writer assigns an envioTypeEnumId outside the defined
+  DteEnvioType set, and no reader econdition references one.
+canonical_read:
+  # get#ValidEnvioTypeList — the defined DteEnvioType Enumeration set plus, for inbound
+  # types, the enumCode<->process#noun correspondence. The single definitional source of
+  # "what envelope types exist and which one selects which processing branch".
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#ValidEnvioTypeList   # PROPOSED — does not yet exist
+  consumers:
+    # Reader sites whose envioTypeEnumId branching / IN-lists are governed by the defined set.
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # :60-62 process#${enumCode} dispatch; :176-182 EnvioDte find
+    - service/mchile/sii/dte/DteCommServices.xml              # :62,99,134,142,152 send-path enumId branching
+    - screen/MChileAdmin/DTEAdmin/RCOF.xml                    # :96-103 enumTypeId=DteEnvioType filter drop-down
+canonical_writers:
+  # The only services that author DteEnvio.envioTypeEnumId on create#mchile.dte.DteEnvio.
+  - mchile.sii.dte.DteEnvioServices.store#ReceivedEnvio   # DteEnvioServices.xml:497-589 — classifies inbound by content
+  - mchile.sii.dte.DteGenerationServices.generate#EnvioDte         # PROPOSED noun — generaEnvioDte.groovy:145 (Ftde-EnvioDte)
+  - mchile.sii.dte.DteGenerationServices.generate#EnvioBoleta      # PROPOSED noun — generaEnvioBoleta.groovy:143 (Ftde-EnvioBoleta)
+  - mchile.sii.dte.DteGenerationServices.generate#EnvioRecibos     # PROPOSED noun — generaEnvioAceptacionComercial.groovy:60 (Ftde-EnvioRecibos)
+  - mchile.sii.dte.DteGenerationServices.generate#Rcof            # PROPOSED noun — generaRCOF.groovy:81 (Ftdt-Rcof)
+  # processEnvioDte.groovy:198 creates the Ftde-RespuestaDte reply envelope via the generic
+  # create#mchile.dte.DteEnvio and is governed by the same invariant (validated by writer-literal test).
+forbidden_writes: >
+  envioTypeEnumId is set only at create time by the store / genera* envelope creators
+  (and the RespuestaDte reply created inside process#EnvioDte); it is never re-classified
+  in place. No code may write an enumId that is not a defined DteEnvioType Enumeration, and
+  no inbound dispatch may be hand-rolled — routing MUST go through process#${enumCode} so the
+  enumCode/service-noun correspondence is preserved (never a private switch on enumId).
+invariants:
+  - id: envio-type-defined
+    assert: Every envioTypeEnumId literal assigned by a writer (store#ReceivedEnvio, the genera* creators, processEnvioDte reply) is a defined Enumeration of enumTypeId='DteEnvioType'.
+    test: DteEnvioTypeContractTests#allWrittenEnvioTypesAreDefined
+  - id: inbound-enumcode-maps-to-process-service
+    assert: For every DteEnvioType reachable on the inbound process path, Enumeration.enumCode equals the noun of a resolvable DteEnvioProcessingServices.process#<enumCode> service (EnvioDte/DteSinEnvio/RespuestaDte/EnvioRecibo/ResultadoEnvio/ResultadoConsumoFolios).
+    test: DteEnvioTypeContractTests#inboundEnumCodesResolveToProcessServices
+  - id: envio-reader-types-defined
+    assert: Every envioTypeEnumId literal in a reader econdition / branch (DteCommServices send path, DteEnvioProcessingServices finds, RCOF filter) is a defined DteEnvioType member.
+    test: DteEnvioTypeContractTests#readerEnvioTypesAreDefined
+enforcement:
+  spock: DteEnvioTypeContractTests
+  gradle: validateContracts

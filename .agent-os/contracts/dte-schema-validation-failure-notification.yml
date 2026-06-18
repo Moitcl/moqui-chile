@@ -1,0 +1,52 @@
+contract: dte-schema-validation-failure-notification
+kind: payload
+status: draft
+description: >
+  The notification message map sent to NotificationTopic DTE_SCHEMA_VALIDATION_FAILURE when
+  imported DTEs fail SII schema validation. The seeded topic's titleTemplate interpolates
+  ${invalidDteCount} and ${issuerCount}, so any producer MUST supply those two keys or the
+  notification title renders blank.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: payload (the in-process notification message map for this topic)
+# ─────────────────────────────────────────────────────────────────────────────
+schema:
+  required: [invalidDteCount, issuerCount]
+  fields:
+    invalidDteCount: { type: integer, maps_to: "count of FiscalTaxDocument rows marked sentAuthStatusId=Ftd-InvalidSchema in this batch" }
+    issuerCount:      { type: integer, maps_to: "count of distinct FiscalTaxDocument.issuerPartyId among the invalid DTEs" }
+    invalidDteDetails: { type: list,   maps_to: "optional: up to 10 [fiscalTaxDocumentId, issuerPartyId, issuerName, validationError] rows for the body" }
+    tipo:             { type: string,  maps_to: "optional: 'dte' | 'boleta' batch discriminator" }
+    timestamp:        { type: string,  maps_to: "optional: formatted ec.user.nowTimestamp" }
+
+# The topic itself is seed-defined (the writer of the contract's shape):
+seed_definition:
+  entity: moqui.security.user.NotificationTopic
+  topic: DTE_SCHEMA_VALIDATION_FAILURE
+  location: data/ACADteData.xml          # lines 116-120
+  asserts:
+    typeString: danger
+    emailTemplateId: NOTIFICATION
+    titleTemplate: "DTE Schema Validation Failed: ${invalidDteCount} invalid DTE(s) detected from ${issuerCount} issuer(s)"
+
+producers:
+  - mchile.sii.dte.DteEnvioServices (create#PendingEnvioDteForSii, individual-validation branch)  # service/mchile/sii/dte/DteEnvioServices.xml:245-258
+consumers:
+  # The seeded topic's titleTemplate is the de-facto consumer; it interpolates the required keys.
+  - data/ACADteData.xml  # NotificationTopic.titleTemplate (${invalidDteCount}/${issuerCount})
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage  # PROPOSED — no canonical builder exists; messageMap is hand-rolled inline in a <script> at DteEnvioServices.xml:244-251
+
+invariants:
+  - id: payload-supplies-title-variables
+    assert: every send to topic DTE_SCHEMA_VALIDATION_FAILURE includes non-null invalidDteCount and issuerCount keys
+    test: DteSchemaValidationFailureNotificationContractTests#payloadSuppliesTitleVariables  # PROPOSED
+  - id: topic-seed-shape
+    assert: NotificationTopic DTE_SCHEMA_VALIDATION_FAILURE is seeded with typeString=danger, emailTemplateId=NOTIFICATION, and a titleTemplate referencing both ${invalidDteCount} and ${issuerCount}
+    test: DteSchemaValidationFailureNotificationContractTests#topicSeedShape  # PROPOSED
+
+enforcement:
+  spock: DteSchemaValidationFailureNotificationContractTests  # PROPOSED
+  gradle: validateContracts

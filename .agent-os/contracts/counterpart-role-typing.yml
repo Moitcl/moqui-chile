@@ -1,0 +1,56 @@
+contract: counterpart-role-typing
+kind: domain-invariant
+status: draft
+description: >
+  A trading counterpart is typed by its mantle.party.PartyRole.roleTypeId
+  (Customer vs Supplier/Vendor); that type drives whether it is assigned to
+  orderPart.customerPartyId or orderPart.vendorPartyId, and how counterpart
+  lists / RUT candidate lookups filter parties.
+
+invariant: >
+  Every party created/managed as a trading counterpart carries a PartyRole row
+  whose roleTypeId equals the requested counterpartType (Customer for the buyer
+  side; Supplier or Vendor for the seller/supplier side). The same type value
+  governs orderPart assignment: counterpartType == 'Customer' sets
+  orderPart.customerPartyId, otherwise orderPart.vendorPartyId. Reads that need
+  "all customers" / "all suppliers" MUST filter by PartyRole.roleTypeId rather
+  than infer the side some other way.
+
+canonical_read:
+  type: finder-service
+  name: mchile.SaleServices.get#CounterpartList   # PROPOSED canonical read — must own the roleTypeId filter (currently a hand-rolled OpenSearch 'roles.roleTypeId:' query string, SaleServices.xml:543); get#PartyIdByRut candidate filtering (GeneralServices.xml:329-335) must route through a shared PartyRole-by-type read
+  consumers:
+    - service/mchile/SaleServices.xml          # get#CustomerList -> get#CounterpartList (Customer)
+    - service/mchile/PurchaseServices.xml       # get#SupplierList -> get#CounterpartList (Supplier)
+    - service/mchile/GeneralServices.xml        # get#PartyIdByRut roleTypeId candidate filter
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml    # searchPartyList drop-down parameter-map roleTypeId='Customer,OrgInternal'
+    - screen/MChileAdmin/DTEAdmin/NotaCredito/NotaCredito.xml  # roleTypeId='Supplier,Vendor,OrgInternal' / 'Customer,OrgInternal'
+
+canonical_writers:
+    - mchile.SaleServices.create#Counterpart        # SaleServices.xml:661 create#mantle.party.PartyRole roleTypeId=counterpartType
+    - mchile.SaleServices.change#Counterpart        # SaleServices.xml:605-609 sets orderPart.customerPartyId vs vendorPartyId by counterpartType
+    - mchile.GeneralServices.create#UnknownOrganization  # GeneralServices.xml:396/410 roleTypeId=createRoleTypeId (default Vendor)
+
+forbidden_writes: >
+  Callers must NOT assign orderPart.customerPartyId / orderPart.vendorPartyId
+  directly off a raw counterpart party without going through change#Counterpart
+  (which derives the side from counterpartType), and must NOT create a
+  counterpart party without the matching PartyRole row. counterpartType is
+  constrained to {Customer, Supplier} at create#Counterpart (SaleServices.xml:637);
+  the seller/supplier side also appears as Vendor on PartyRole/PartyRelationship
+  (SaleServices.xml:680, GeneralServices.xml createRoleTypeId default 'Vendor').
+
+invariants:
+  - id: counterpart-has-matching-role
+    assert: create#Counterpart creates a PartyRole whose roleTypeId equals counterpartType
+    test: CounterpartRoleTypingContractTests#counterpartHasMatchingRole   # PROPOSED
+  - id: type-drives-orderpart-side
+    assert: change#Counterpart with counterpartType 'Customer' sets orderPart.customerPartyId, otherwise orderPart.vendorPartyId
+    test: CounterpartRoleTypingContractTests#typeDrivesOrderPartSide       # PROPOSED
+  - id: list-filters-by-role
+    assert: get#CounterpartList only returns parties carrying the requested roleTypeId
+    test: CounterpartRoleTypingContractTests#listFiltersByRole             # PROPOSED
+
+enforcement:
+  spock: CounterpartRoleTypingContractTests
+  gradle: validateContracts

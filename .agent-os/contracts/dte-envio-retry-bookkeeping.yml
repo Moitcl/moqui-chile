@@ -1,0 +1,45 @@
+contract: dte-envio-retry-bookkeeping
+kind: domain-invariant
+status: draft
+description: DteEnvio.attemptCount/lastAttempt are the per-envio retry counter that drives send/check/process backoff and failure escalation to the Ftde-Failed family.
+
+invariant: >
+  For every DteEnvio row, attemptCount (number-integer, not-null, default 0) and lastAttempt
+  (date-time, nullable) form a monotonic retry counter. On EACH send/check/process attempt the
+  writer MUST atomically set lastAttempt = ec.user.nowTimestamp AND attemptCount = (attemptCount ?: 0) + 1.
+  Retry eligibility is the backoff predicate (lastAttempt IS NULL OR lastAttempt <= now - backoffWindow),
+  and an envio escalates to a failure status of the Ftde-Failed family (Ftde-Failed / Ftde-ProcessFailed /
+  Ftde-FailedAtReceiver) once attemptCount reaches its max-attempt threshold. attemptCount and lastAttempt
+  must always be written together (never one without the other) so the backoff/order-by ordering stays consistent.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.find#RetryableEnvios   # PROPOSED — no shared finder exists; today each service hand-rolls the (lastAttempt <= now - window OR null) econdition
+  consumers:                        # services that currently hand-roll the backoff/escalation econditions and SHOULD route through the canonical read
+    - service/mchile/sii/dte/DteCommServices.xml         # send#PendingEnvioDte (lines 46,53), check#EnviosEnviadosSii (line 546), check#FailedDteEnvios receiver-check (line 546)
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # process loop (line 53)
+    - service/mchile/sii/dte/DteEnvioServices.xml        # check#FailedDteEnvios (lines 701-710)
+canonical_writers:                  # the only services allowed to mutate attemptCount/lastAttempt
+    - mchile.sii.dte.DteCommServices.bump#EnvioAttempt    # PROPOSED — single canonical "increment + escalate" writer; today the increment + threshold logic is duplicated inline
+forbidden_writes: >
+  No caller may set lastAttempt without also incrementing attemptCount (or vice-versa); no caller may
+  hand-roll an escalation to Ftde-Failed/Ftde-ProcessFailed/Ftde-FailedAtReceiver with an ad-hoc
+  threshold or an inconsistent comparison operator. The increment idiom (attemptCount ?: 0) + 1 and the
+  threshold comparison must live in one place, not be re-expressed inline in each send/check/process branch.
+invariants:
+  - id: increment-pairs-count-and-timestamp
+    assert: each attempt advances attemptCount by exactly 1 AND sets lastAttempt to now, atomically
+    test: DteEnvioRetryBookkeepingContractTests#attemptAdvancesCountAndTimestampTogether
+  - id: backoff-window-respected
+    assert: an envio whose lastAttempt is within the backoff window is excluded from the retry batch; one past the window (or null) is included
+    test: DteEnvioRetryBookkeepingContractTests#backoffWindowExcludesRecentAndIncludesStale
+  - id: escalates-at-threshold
+    assert: when attemptCount reaches the max-attempt threshold and the attempt fails, statusId escalates to the correct Ftde-Failed-family status for that channel
+    test: DteEnvioRetryBookkeepingContractTests#reachingThresholdEscalatesToFailureStatus
+  - id: threshold-operator-consistent
+    assert: the count-vs-threshold comparison uses a single agreed boundary (>=) across send/check/process writers
+    test: DteEnvioRetryBookkeepingContractTests#thresholdComparisonIsConsistent
+
+enforcement:
+  spock: DteEnvioRetryBookkeepingContractTests
+  gradle: validateContracts
