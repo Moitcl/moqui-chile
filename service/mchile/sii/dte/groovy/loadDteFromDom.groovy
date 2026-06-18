@@ -139,8 +139,9 @@ if (requireReceiverInternalOrg && !receiverIsInternalOrg) {
 if (existingDteList) {
     dte = existingDteList.first
     fiscalTaxDocumentId = dte.fiscalTaxDocumentId
-    if (dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] && issuerIsInternalOrg) {
-        if (dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] )
+    boolean tieneReclamos = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#TieneReclamos").parameter("sentRecStatusId", dte.sentRecStatusId).call()?.tieneReclamos
+    if (tieneReclamos && issuerIsInternalOrg) {
+        if (tieneReclamos)
             ec.logger.info("Existente tiene estado rechazado, eliminando para partir de cero")
         else
             ec.logger.info("Existente era obtenido desde SII (sólo metadata), eliminando para partir de cero")

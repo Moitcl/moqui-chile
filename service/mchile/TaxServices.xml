@@ -46,26 +46,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
             <set field="vatTaxRate" from="vatTaxMap.taxRate"/>
-            <service-call name="mantle.party.PartyServices.get#PartySettingValue" in-map="[partyId:organizationPartyId, partySettingTypeId:'moit.dte.ProductDefaultIsExento']"
-                          out-map="exentoDefaultSettingMap"/>
-            <set field="defaultItemAfecto" from="exentoDefaultSettingMap.settingValue != 'true'"/>
             <set field="totalNeto" from="0" type="BigDecimal"/>
             <iterate list="items" entry="item">
-                <if condition="item.productId"><then>
-                    <entity-find entity-name="mantle.product.category.ProductCategoryMember" list="catMemberList">
-                        <econdition field-name="productId" from="item.productId"/>
-                        <econdition field-name="productCategoryId" operator="in" value="ClVatTaxExento,ClVatTaxAfecto"/>
-                        <date-filter/>
-                        <order-by field-name="fromDate"/>
-                    </entity-find>
-                    <if condition="catMemberList"><then>
-                        <if condition="catMemberList.first.productCategoryId == 'ClVatTaxExento'"><continue/></if>
-                    </then><else>
-                        <if condition="!defaultItemAfecto"><continue/></if>
-                    </else></if>
-                </then><else>
-                    <if condition="!defaultItemAfecto"><continue/></if>
-                </else></if>
+                <service-call name="mchile.sii.dte.DteInternalServices.check#Afecto" out-map="afectoMap"
+                              in-map="[issuerPartyId:organizationPartyId, productId:item.productId]"/>
+                <if condition="!afectoMap.afecto"><continue/></if>
                 <set field="totalNeto" from="totalNeto+item.itemTotal"/>
             </iterate>
             <set field="vatAmount" from="ec.l10n.roundCurrency(totalNeto*vatTaxRate, currencyUomId)"/>
@@ -148,25 +133,11 @@ along with this software (see the LICENSE.md file). If not, see
             </then><else>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
             </else></if>
-            <service-call name="mantle.party.PartyServices.get#PartySettingValue" in-map="[partyId:issuerPartyId, partySettingTypeId:'moit.dte.ProductDefaultIsExento']"
-                          out-map="exentoDefaultSettingMap"/>
-            <set field="defaultItemAfecto" from="exentoDefaultSettingMap.settingValue != 'true'"/>
             <set field="totalNeto" from="0" type="BigDecimal"/>
             <iterate list="itemList" entry="item">
-                <if condition="item.productId"><then>
-                    <entity-find entity-name="mantle.product.category.ProductCategoryMember" list="catMemberList">
-                        <econdition field-name="productId" from="item.productId"/>
-                        <econdition field-name="productCategoryId" operator="in" value="ClVatTaxExento,ClVatTaxAfecto"/>
-                        <date-filter/>
-                    </entity-find>
-                    <if condition="catMemberList"><then>
-                        <if condition="catMemberList.first.productCategoryId == 'ClVatTaxExento'"><continue/></if>
-                    </then><else>
-                        <if condition="!defaultItemAfecto"><continue/></if>
-                    </else></if>
-                </then><else>
-                    <if condition="!defaultItemAfecto"><continue/></if>
-                </else></if>
+                <service-call name="mchile.sii.dte.DteInternalServices.check#Afecto" out-map="afectoMap"
+                              in-map="[issuerPartyId:issuerPartyId, productId:item.productId]"/>
+                <if condition="!afectoMap.afecto"><continue/></if>
                 <set field="totalNeto" from="totalNeto + ((item.quantity?:1) *  (item.amount?:0))"/>
             </iterate>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>

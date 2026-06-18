@@ -96,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fiscalTaxDocumentContentTypeEnumId" value="Ftdct-Xml"/>
             </entity-find>
             <set field="xmlContent" from="xmlList.first"/>
-            <set field="tieneReclamos" from="dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] "/>
+            <service-call name="mchile.sii.dte.DteInfoServices.get#TieneReclamos" in-map="[sentRecStatusId:dte.sentRecStatusId]" out-map="context"/>
             <set field="esPagadoContado" from="dte.formaPagoEnumId == 'Ftdfp-Contado'"/>
             <script>
                 Calendar cal = Calendar.instance
@@ -126,6 +126,28 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fiscalTaxDocumentId"/>
                 <order-by field-name="messageSeqId"/>
             </entity-find>
+        </actions>
+    </service>
+
+    <service verb="get" noun="TieneReclamos">
+        <description>
+            Canonical predicate for "DTE has commercial-rejection claims" (tieneReclamos).
+            Single source of truth for the reject-status list. Pass sentRecStatusId directly when
+            already loaded, otherwise pass fiscalTaxDocumentId to have it resolved.
+        </description>
+        <in-parameters>
+            <parameter name="sentRecStatusId"/>
+            <parameter name="fiscalTaxDocumentId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="tieneReclamos" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <if condition="!sentRecStatusId &amp;&amp; fiscalTaxDocumentId">
+                <entity-find-one entity-name="moit.erp.sii.DteDetail" value-field="dteEv"/>
+                <set field="sentRecStatusId" from="dteEv?.sentRecStatusId"/>
+            </if>
+            <set field="tieneReclamos" from="sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject']"/>
         </actions>
     </service>
 
