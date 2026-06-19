@@ -60,9 +60,11 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-7 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+11 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
-`dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`); the other 53 are `status: draft`.
+`dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
+`dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`);
+the other 49 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -81,6 +83,23 @@ invariants green; `validateContracts` clean):
   (`enviaSiiEnvioDte`/`Boleta.groovy` `<=`→`<`); standard documented in
   `moqui-agent-os/standards/backend/integration-patterns.md` § "Escalation Boundary".
 
-> Highest-value next promotions (gap-report Phase 1): `dte-doc-type-business-classification-lists`
-> (real drift, high severity), then `fiscal-tax-document-issued-status` (the remaining first-pass
-> bug-bearing draft). (`product-vat-exemption-category` already promoted to `enforced`.)
+Four FiscalTaxDocument contracts promoted 2026-06-19 (canonical reads added; 12 Spock invariants green;
+`validateContracts` clean; all reframed to truly-invariant + drift documented as findings, no behavior
+changes):
+- `fiscal-tax-document-issued-status` — ✅ `get#IssuedFiscalTaxDocumentStatusGroups` (ISSUED gate vs
+  LIBRO pair); 3 invariants (groups-defined, writer-statuses-defined + Default transitions valid,
+  libro-set canonical). No drift found.
+- `dte-doc-type-business-classification-lists` — ✅ `get#DteTypeClassification` (electronic/paper/
+  referenced queried from `parentEnumId` + boleta sublist); 3 invariants (every-type-has-parent,
+  classification-matches-seed, boleta canonical). The 24 scattered overlapping business sub-lists +
+  the Ftdt-112 / PvtBoleta / NotaDebito.xml:36 drift are documented findings (scoped follow-up).
+- `fiscal-tax-document-type-sii-code` — ✅ canonical read is the existing `get#SiiCode`/`get#MoquiCode`;
+  3 invariants (code↔id roundtrip over numeric types, boleta canonical, emittable types are valid
+  DTE types). Ftdt-112 FindDTE/EmittedDTE drift documented.
+- `dte-sent-auth-status` — ✅ `get#SiiAcceptedStatusList` (NC/ND accepted-pair gate); 3 invariants
+  (accepted-set canonical+defined, written statuses defined, SII ESTADO targets defined). Predicate
+  drift across libro/envio readers documented as legitimately-different questions; corrected the draft
+  (FiscalTaxDocumentSentAuth StatusFlowTransitions DO exist).
+
+> Next promotions (gap-report Phase 1 remainder): `dte-sent-rec-status` family is done; consider the
+> CAF cluster (`caf-available-folio-read`, `caf-folio-reservation-key`) and `dte-trackid-correlation-key`.

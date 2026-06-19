@@ -1,63 +1,56 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: dte-doc-type-business-classification-lists
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
-  DTE document types (FiscalTaxDocumentType / Ftdt-NN) are classified into business
-  groupings used to drive generation, libro (CV/Guia) classification, party inversion,
-  gross-mode and reference-validity behavior, and screen filtering. The groupings are
-  (a) the seeded Enumeration.parentEnumId parents Ftdt-DTE (electronic) / Ftdt-DT
-  (paper-support tributario) / Ftdt-Ref (referenced docs), and (b) a family of business
-  IN-lists over fiscalTaxDocumentTypeEnumId: constituye-venta, compra (45/46),
-  boleta (39/41), guia (50/52), notas NC/ND (61/56/111/112/60/55), and export (110/111/112).
-
+  DTE document types (FiscalTaxDocumentType / Ftdt-NN) are classified by the seeded
+  Enumeration.parentEnumId into Ftdt-DTE (electronic) / Ftdt-DT (paper) / Ftdt-Ref (referenced),
+  and into business sub-lists (constituye-venta, compra, boleta, guia, notas, export) used to drive
+  generation, libro classification, party inversion and screen filtering.
 invariant: >
-  Every FiscalTaxDocumentType (Ftdt-NN) row has a parentEnumId in exactly one of
-  {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}, and the business sub-classification of a type
-  (constituye-venta? compra? boleta? guia? nota? export?) is a single shared truth.
-  Consumers (services, groovy, screens) MUST derive a type's group/behavior from this
-  shared classification, NOT from independently hand-maintained literal IN-lists that
-  can drift out of sync.
-
+  Every FiscalTaxDocumentType (Ftdt-NN) Enumeration row has parentEnumId in exactly one of
+  {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}. The parentEnumId-derived groups (electronic/paper/referenced) and
+  the boleta sub-list (['Ftdt-39','Ftdt-41']) are single-sourced by the canonical read; consumers
+  must derive these from it, not from independently hand-maintained literal lists. NOTE: the broader
+  business sub-lists (compra/guia/nota/export/cedible/modification/reference-validity) are genuinely
+  overlapping (e.g. an export note is both a nota and an export) and remain scattered — converging all
+  of them is a documented follow-up (see findings); this contract enforces the parent classification +
+  boleta, which are tight and non-overlapping.
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteInternalServices.get#DteTypeClassification   # PROPOSED — does not yet exist; today every caller hand-rolls the lists
-  consumers:                        # files that MUST use the canonical read instead of inline literal lists
-    - screen/MChileAdmin/DTEAdmin/FindDTE.xml
-    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml
-    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
-    - screen/MChileAdmin/DTEAdmin/LoadDte.xml
-    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml
-    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml
-    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml
-    - screen/MChileAdmin/DTEAdmin/NotaCredito/NotaCredito.xml
-    - screen/MChileAdmin/DTEAdmin/NotaDebito/NotaDebito.xml
-    - service/mchile/sii/dte/groovy/generaLibroCV.groovy
-    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy
-    - service/mchile/sii/dte/groovy/generaFactura.groovy
-    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy
-    - service/mchile/sii/dte/DteGenerationServices.xml
-
-canonical_writers:                  # the seed is the only place parentEnumId groupings are written
-    - entity/DteEntities.xml         # <seed-data> Enumeration rows (parentEnumId = Ftdt-DTE/Ftdt-DT/Ftdt-Ref)
-
+  name: mchile.sii.dte.DteInternalServices.get#DteTypeClassification   # out: classification = [electronic, paper, referenced (queried from parentEnumId), boleta:['Ftdt-39','Ftdt-41']]
+  consumers:
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml               # :73 emittable set; :165 cedible-exclusion
+    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml            # :81 emittable set (omits Ftdt-112 — see findings)
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml       # :115 third-party set (incl. non-enum PvtBoleta/PvtFactEl — see findings)
+    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml        # :97 boleta ['Ftdt-39','Ftdt-41']
+    - service/mchile/sii/dte/DteEnvioServices.xml           # :350/:428 isBoleta
+    - service/mchile/sii/dte/DteGenerationServices.xml      # :252/:357 boleta; :855 compra; :1402/:1673 export; :372/:417 NC/ND reference-validity maps
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy    # :48-52 venta/compra/notas/detalle libro lists
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy  # :43 guia
+    - service/mchile/sii/dte/groovy/generaFactura.groovy    # :21 constituye-venta
+canonical_writers:
+  - entity/DteEntities.xml   # seed-data: Enumeration rows (enumTypeId='FiscalTaxDocumentType', parentEnumId = Ftdt-DTE/Ftdt-DT/Ftdt-Ref), lines 161-227
 forbidden_writes: >
-  Callers must NOT hand-maintain parallel literal IN-lists of Ftdt-NN ids to answer
-  "is this a venta / compra / boleta / guia / nota / export?" — each such inline list is
-  a private copy of the classification that drifts (proven below). New types must be added
-  to the seed grouping + the canonical read, not pasted into N screens and groovy files.
-
+  Callers must NOT hand-maintain parallel literal lists for "is this electronic/paper/referenced?" or
+  "is this a boleta?" — derive them from the seed parentEnumId grouping via the canonical read. New
+  types are added to the seed grouping, not pasted into screens/groovy. (The wider business sub-lists
+  are documented drift, not yet enforced — see findings.)
 invariants:
   - id: every-type-has-grouping-parent
-    assert: every Ftdt-NN FiscalTaxDocumentType enum has parentEnumId in {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}
+    assert: Every Enumeration of enumTypeId='FiscalTaxDocumentType' that is itself a leaf type (not one of the parents Ftdt-DTE/Ftdt-DT/Ftdt-Ref) has parentEnumId in {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}.
     test: DteDocTypeClassificationContractTests#everyTypeHasGroupingParent
-  - id: classification-is-single-source
-    assert: the canonical read returns the same membership the seed groupings imply (parentEnumId-derived electronic/paper/ref sets agree with the service result)
+  - id: classification-matches-seed-groupings
+    assert: get#DteTypeClassification electronic/paper/referenced groups equal the Enumeration query by parentEnumId (the finder is the single source for the parent-derived groups).
     test: DteDocTypeClassificationContractTests#classificationMatchesSeedGroupings
-  - id: business-sublists-cover-known-types
-    assert: constituye-venta / compra / boleta / guia / nota / export sublists returned by the canonical read are stable and mutually consistent (no type both compra and boleta, etc.)
-    test: DteDocTypeClassificationContractTests#businessSublistsAreConsistent
-
+  - id: boleta-sublist-canonical
+    assert: classification.boleta == ['Ftdt-39','Ftdt-41'], both are defined FiscalTaxDocumentType enums, and both are children of parentEnumId='Ftdt-DTE'.
+    test: DteDocTypeClassificationContractTests#boletaSublistIsCanonical
+findings:
+  - "24 hand-rolled literal Ftdt-NN lists exist across screens/groovy/services (venta, compra, guia, nota, export, cedible, modification, reference-validity, libro tipos). Only parent classification + boleta are enforced here; converging the rest is a scoped follow-up."
+  - "RESOLVED 2026-06-19: EmittedDTE.xml:81 emittable set was missing Ftdt-112 (export credit note) vs FindDTE.xml:73 — added Ftdt-112 so both views agree (bug fix)."
+  - "RESOLVED 2026-06-19: removed unused non-Enumeration values PvtBoleta/PvtFactEl from FindDTETerceros.xml:115 (not referenced anywhere in this or any system)."
+  - "NotaDebito.xml:36 filters fiscalTaxDocumentTypeEnumId IN ['Ftdt-61'] BY DESIGN, not a bug: the screen lists the Notas de Crédito to correct by issuing a Nota de Débito (header 'Notas de Crédito a corregir con emisión de Nota de Débito')."
 enforcement:
   spock: DteDocTypeClassificationContractTests
   gradle: validateContracts
-

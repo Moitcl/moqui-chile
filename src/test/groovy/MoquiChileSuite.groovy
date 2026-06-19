@@ -52,7 +52,11 @@ import org.moqui.Moqui
     contracts.PartyDteCertificateDelegationContractTests.class, // Data contract: party-dte-certificate-delegation (DTE-generator party = cert-bearing party; full-cert AND, delegated-cert, scoping via get#DteGeneratorParties)
     contracts.DteEnvioFiscalDocumentMembershipContractTests.class, // Data contract: dte-envio-fiscal-document-membership (membership rows reference existing endpoints; composite PK dedup; canonical roster finder)
     contracts.DteEnvioInternalIdCorrelationContractTests.class, // Data contract: dte-envio-internal-id-correlation (envio resolved by internalId only; internalId vs trackId are distinct keys)
-    contracts.DteEnvioRetryBookkeepingContractTests.class // Data contract: dte-envio-retry-bookkeeping (escalation targets are defined statuses; unified attemptCount < maxFail boundary)
+    contracts.DteEnvioRetryBookkeepingContractTests.class, // Data contract: dte-envio-retry-bookkeeping (escalation targets are defined statuses; unified attemptCount < maxFail boundary)
+    contracts.FiscalTaxDocumentIssuedStatusContractTests.class, // Data contract: fiscal-tax-document-issued-status (ISSUED/LIBRO groups defined; writer statuses + transitions valid; libro pair canonical)
+    contracts.DteDocTypeClassificationContractTests.class, // Data contract: dte-doc-type-business-classification-lists (every type has grouping parent; finder groups match seed; boleta sublist canonical)
+    contracts.FiscalTaxDocumentTypeSiiCodeContractTests.class, // Data contract: fiscal-tax-document-type-sii-code (siiCode<->moquiCode inverses; boleta set canonical; emittable types valid)
+    contracts.DteSentAuthStatusContractTests.class // Data contract: dte-sent-auth-status (accepted pair canonical+defined; written sentAuth statuses defined; SII ESTADO targets defined)
 ])
 class MoquiChileSuite {
     @AfterAll

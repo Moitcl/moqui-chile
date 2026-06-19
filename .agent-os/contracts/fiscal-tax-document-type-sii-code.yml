@@ -1,101 +1,59 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: fiscal-tax-document-type-sii-code
 kind: payload
-status: draft
+status: enforced
 description: >
   The FiscalTaxDocumentType enumeration (enumTypeId='FiscalTaxDocumentType', enumId 'Ftdt-NN')
-  whose enumCode IS the SII numeric document-type code. get#SiiCode / get#MoquiCode are the
-  bidirectional mapping; the parentEnumId hierarchy (Ftdt-DTE / Ftdt-DT / Ftdt-Ref) groups
-  the types. This contract pins the round-trip mapping, the boleta set, and the emittable-type
-  predicate so the literal type lists hand-rolled across screens and services stop drifting.
-
-# ---------------------------------------------------------------------------
-# This is the SHAPE of a FiscalTaxDocumentType row as every consumer reads it.
-# The enumCode<->enumId mapping is the payload; the literal type-membership lists
-# scattered across readers are the drift this contract is meant to converge.
-# ---------------------------------------------------------------------------
+  whose enumCode IS the SII numeric document-type code. get#SiiCode (enumId->code) and get#MoquiCode
+  (code->enumId) are the bidirectional mapping (both pure moqui.basic.Enumeration lookups, no string
+  concatenation); the parentEnumId hierarchy (Ftdt-DTE / Ftdt-DT / Ftdt-Ref) groups the types.
 schema:
-  required:
-    - enumId          # 'Ftdt-NN', PK of moqui.basic.Enumeration
-    - enumTypeId      # always 'FiscalTaxDocumentType'
-    - enumCode        # the SII numeric type code as a string ('33','39',...); == enumId numeric suffix for SII types
-    - parentEnumId    # one of Ftdt-DTE | Ftdt-DT | Ftdt-Ref (grouping)
+  required: [enumId, enumTypeId, enumCode, parentEnumId]
   fields:
-    enumId:
-      type: id
-      maps_to: moqui.basic.Enumeration.enumId
-    enumTypeId:
-      type: id
-      maps_to: moqui.basic.Enumeration.enumTypeId   # literal 'FiscalTaxDocumentType'
-    enumCode:
-      type: text-short
-      maps_to: moqui.basic.Enumeration.enumCode      # SII numeric code; get#SiiCode returns this, get#MoquiCode keys on this
-    parentEnumId:
-      type: id
-      maps_to: moqui.basic.Enumeration.parentEnumId  # Ftdt-DTE (electronic), Ftdt-DT (paper), Ftdt-Ref (referenced)
-    description:
-      type: text-medium
-      maps_to: moqui.basic.Enumeration.description   # get#SiiCode also returns this as dteTypeDescription
-    sequenceNum:
-      type: number-integer
-      maps_to: moqui.basic.Enumeration.sequenceNum
-
-# The canonical bidirectional read. Type-membership predicates (emittable set,
-# boleta-vs-DTE, type pickers) MUST derive from the parentEnumId hierarchy via
-# this enum, never from re-keyed inline literal lists.
+    enumId: { type: id, maps_to: moqui.basic.Enumeration.enumId }
+    enumTypeId: { type: id, maps_to: moqui.basic.Enumeration.enumTypeId }   # literal 'FiscalTaxDocumentType'
+    enumCode: { type: text-short, maps_to: moqui.basic.Enumeration.enumCode } # SII numeric code (numeric for SII types; absent for category parents Ftdt-DTE/DT/Ref/LibroCompras/LibroVentas/Redcompra, 'HES' for Ftdt-HES)
+    parentEnumId: { type: id, maps_to: moqui.basic.Enumeration.parentEnumId }
+    description: { type: text-medium, maps_to: moqui.basic.Enumeration.description }
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteInternalServices.get#SiiCode   # inverse: get#MoquiCode (same file)
+  name: mchile.sii.dte.DteInternalServices.get#SiiCode   # EXISTS (DteInternalServices.xml:356-374); inverse get#MoquiCode (:376-392), both read Enumeration.enumCode
   consumers:
-    - service/mchile/sii/dte/DteEnvioServices.xml          # boleta predicate Ftdt-39,Ftdt-41 (lines 39, 122-123)
-    - service/mchile/sii/dte/DteCommServices.xml           # get#SiiCode / get#MoquiCode callers (632, 1054, 1097, 1152)
-    - service/mchile/sii/dte/DteLoadServices.xml           # invoice-creating type whitelist literal (line 580)
-    - service/mchile/sii/dte/groovy/parseDte.groovy        # get#MoquiCode on inbound SII tipoDte (154, 393, 419)
-    - screen/MChileAdmin/DTEAdmin/FindDTE.xml              # emittable-DTE set incl. Ftdt-112 (line 73)
-    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml           # emittable-DTE set OMITS Ftdt-112 (line 81) — DRIFT
-    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml       # boleta set Ftdt-39,Ftdt-41 (line 96)
-    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml      # mixes Ftdt-* with PvtBoleta/PvtFactEl (line 115) — DRIFT
-
-# WHO MAY WRITE THE FiscalTaxDocumentType ROWS (the enumCode<->enumId mapping itself).
-# The mapping is defined ONCE as seed-data; nothing else may invent or re-key it.
+    - service/mchile/sii/dte/DteEnvioServices.xml          # boleta predicate Ftdt-39,Ftdt-41 (39, 122-123, 350, 428)
+    - service/mchile/sii/dte/DteCommServices.xml           # get#SiiCode / get#MoquiCode callers
+    - service/mchile/sii/dte/DteLoadServices.xml           # invoice-creating type whitelist
+    - service/mchile/sii/dte/groovy/parseDte.groovy        # get#MoquiCode on inbound SII tipoDte
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml              # emittable set incl. Ftdt-112 (line 73)
+    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml           # emittable set OMITS Ftdt-112 (line 81) — see findings
+    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml       # boleta set Ftdt-39,Ftdt-41 (line 97)
 producers:
-  - entity/DteEntities.xml                                 # CANONICAL seed-data: Ftdt-DTE/DT/Ref + all Ftdt-NN with enumCode (lines 161-207)
-  # The two files below only REFERENCE the type ids in test/cert data; they re-declare
-  # a subset WITHOUT enumCode and must never be treated as the source of the SII mapping:
-  - data/TestEmailProcessingData.xml                       # test data: Ftdt-33/39 rows without enumCode (lines 146, 152) — NOT the mapping source
-  - data/DteCertificationFacturas.xml                      # certification test data referencing Ftdt-* — NOT the mapping source
-
-# WHO READS the type / SII-code mapping.
+  - entity/DteEntities.xml   # CANONICAL seed-data: Ftdt-DTE/DT/Ref + all Ftdt-NN with enumCode (lines 161-227)
+  # data/TestEmailProcessingData.xml + data/DteCertificationFacturas.xml reference type ids in test/cert
+  # data WITHOUT enumCode — NOT the source of the SII mapping.
 consumers:
   - service/mchile/sii/dte/DteEnvioServices.xml
   - service/mchile/sii/dte/DteCommServices.xml
-  - service/mchile/sii/dte/DteLoadServices.xml
   - service/mchile/sii/dte/groovy/parseDte.groovy
   - screen/MChileAdmin/DTEAdmin/FindDTE.xml
-  - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml
-  - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml
-  - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
-
 forbidden_writes: >
-  No consumer may re-derive the enumCode<->enumId mapping inline: the SII numeric code must be
-  obtained via get#SiiCode and the Moqui enumId via get#MoquiCode, never by string-concatenating
-  'Ftdt-' + code or by maintaining a private literal map. FiscalTaxDocument.fiscalTaxDocumentTypeEnumId
-  is create-only (no in-place type re-classification). Type-membership lists (emittable set, boleta
-  set) must NOT be hand-coded divergently — they must agree with the parentEnumId hierarchy
-  (Ftdt-DTE / Ftdt-DT) and with each other.
-
+  No consumer may re-derive the enumCode<->enumId mapping inline: obtain the SII numeric code via
+  get#SiiCode and the Moqui enumId via get#MoquiCode, never by 'Ftdt-'+code concatenation or a private
+  literal map. FiscalTaxDocument.fiscalTaxDocumentTypeEnumId is create-only (DteEntities.xml:6). The
+  one tolerated concat is DteFolioServices.xml:90 ('Ftdt-'+tipoDte from SII CAF XML — safe, SII-sourced).
 invariants:
   - id: type-code-roundtrip
-    assert: For every Enumeration of enumTypeId='FiscalTaxDocumentType' with a numeric enumCode, get#MoquiCode(get#SiiCode(enumId)) == enumId.
+    assert: For every Enumeration of enumTypeId='FiscalTaxDocumentType' whose enumCode is numeric, get#MoquiCode(get#SiiCode(enumId)) == enumId.
     test: FiscalTaxDocumentTypeSiiCodeContractTests#siiCodeMoquiCodeAreInverses
   - id: boleta-set-canonical
-    assert: The boleta type set is exactly ['Ftdt-39','Ftdt-41'] and matches every boleta-vs-DTE branch (DteEnvioServices, EmittedBOLETAS).
+    assert: The boleta type set is exactly ['Ftdt-39','Ftdt-41']; both are defined FiscalTaxDocumentType enums with parentEnumId='Ftdt-DTE'.
     test: FiscalTaxDocumentTypeSiiCodeContractTests#boletaTypeSetIsCanonical
-  - id: emittable-types-subset
-    assert: Every type in the emittable-DTE screen filters is a child of parentEnumId IN ('Ftdt-DTE','Ftdt-DT') and the FindDTE/EmittedDTE sets agree (currently Ftdt-112 diverges).
-    test: FiscalTaxDocumentTypeSiiCodeContractTests#emittableTypeSetsAgree
-
+  - id: emittable-types-valid
+    assert: Every id in the FindDTE emittable-DTE filter resolves to a FiscalTaxDocumentType whose parentEnumId IN ('Ftdt-DTE','Ftdt-DT').
+    test: FiscalTaxDocumentTypeSiiCodeContractTests#emittableTypesAreValidDteTypes
+findings:
+  - "RESOLVED 2026-06-19: EmittedDTE.xml:81 emittable set now includes Ftdt-112, matching FindDTE.xml:73 (was a bug — the export credit note was dropped from the emitted view)."
+  - "RESOLVED 2026-06-19: removed unused PvtBoleta/PvtFactEl from FindDTETerceros.xml:115."
+  - "DteFolioServices.xml:90 builds the type id by 'Ftdt-'+tipoDte from SII CAF XML — a tolerated, SII-sourced bypass of get#MoquiCode."
 enforcement:
   spock: FiscalTaxDocumentTypeSiiCodeContractTests
   gradle: validateContracts
-

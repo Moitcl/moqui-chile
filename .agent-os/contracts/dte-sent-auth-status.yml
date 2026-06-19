@@ -1,61 +1,59 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
-# DRAFT — authored by contract-author against MoquiChile. Several refs from the synthesis
-# proposal did NOT resolve and were corrected/demoted; see inline # PROPOSED / # CORRECTED notes.
-
 contract: dte-sent-auth-status
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
-  SII-authorization state machine carried on mchile.dte.FiscalTaxDocument.sentAuthStatusId
-  (StatusType FiscalTaxDocumentSentAuth). Written from SII getEstDte/getEstUp responses; read to
-  decide the "accepted by SII" predicate that gates Nota de Crédito/Débito generation and which
-  DTEs/boletas count as "emitted" on the admin screens.
+  SII-authorization state machine on mchile.dte.FiscalTaxDocument.sentAuthStatusId (StatusType
+  FiscalTaxDocumentSentAuth, entity/DteEntities.xml:95-107). Written from SII getEstDte/getEstUp
+  responses; read to decide the "accepted by SII" predicate that gates Nota de Credito/Debito
+  generation and which DTEs count as "emitted" on the admin screens.
 invariant: >
-  A Nota de Crédito/Débito may only be generated against a referenced DTE whose sentAuthStatusId IN
-  ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies'] (when the accepted-by-SII check is
-  enabled). sentAuthStatusId is only ever one of the FiscalTaxDocumentSentAuth StatusItems defined in
-  entity/DteEntities.xml: Ftd-NotSentAuth, Ftd-SentAuthUnverified, Ftd-SentAuthAccepted,
-  Ftd-SentAuthRejected, Ftd-SentAuthAcceptedWithDiscrepancies, Ftd-SendAuthFailed, Ftd-InvalidSchema.
-  The SII getEstDte ESTADO->sentAuthStatusId mapping (DteCommServices.xml:659-721: DOK->Ftd-SentAuthAccepted,
-  every rejection code->Ftd-SentAuthRejected) is the only path that derives the status from the
-  external SII vocabulary.
+  sentAuthStatusId is always one of the seven defined FiscalTaxDocumentSentAuth StatusItems
+  (Ftd-NotSentAuth, Ftd-SentAuthUnverified, Ftd-SentAuthAccepted, Ftd-SentAuthRejected,
+  Ftd-SentAuthAcceptedWithDiscrepancies, Ftd-SendAuthFailed, Ftd-InvalidSchema). The "accepted by SII"
+  predicate that gates NC/ND generation is exactly sentAuthStatusId IN
+  ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies'], single-sourced by the canonical
+  read. The SII getEstDte ESTADO->sentAuthStatusId mapping (DteCommServices.xml:666-721:
+  DOK->Ftd-SentAuthAccepted, every rejection code->Ftd-SentAuthRejected) is the only path deriving the
+  status from the external SII vocabulary. Other readers (libro inclusion, envio eligibility) use
+  DIFFERENT subsets by design — the contract does NOT force them equal, only that the NC/ND gate uses
+  the accepted-pair and every written value is defined.
 canonical_read:
-  # PROPOSED: no finder service exists yet. The accepted-by-SII predicate is currently duplicated
-  # inline at DteGenerationServices.xml:843, 946, 1049, 1661; DteCommServices.xml:901, 1791;
-  # DteEnvioServices.xml:37; DteValidationServices.xml:46; groovy/generaLibroCV.groovy:59,
-  # groovy/generaLibroGuia.groovy:49; EmittedDTE.xml:82; FindDTE.xml:159,169.
-  # TODO: pin get#SiiAcceptedFiscalTaxDocument (or a shared boolean svc isSiiAccepted) once introduced.
   type: finder-service
-  name: mchile.sii.dte.DteGenerationServices.get#SiiAcceptedFiscalTaxDocument   # PROPOSED — does not exist yet
+  name: mchile.sii.dte.DteGenerationServices.get#SiiAcceptedStatusList   # out: statusIdList = ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies'] (the NC/ND accepted-by-SII gate)
   consumers:
-    - service/mchile/sii/dte/DteGenerationServices.xml   # create#CreditMemoFromExistingDte:843, create#DebitMemoFromExistingDte:946/1049, generate#CreditNoteWithVerbatimIva:1661 (CORRECTED from generate#CreditMemo/DebitMemo)
-    - service/mchile/sii/dte/DteEnvioServices.xml         # :37 envio-eligibility econdition
-    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml          # :82 value="Ftd-SentAuthAccepted,Ftd-SentAuthUnverified" (DRIFT: differs from FindDTE accepted-set)
-    - screen/MChileAdmin/DTEAdmin/FindDTE.xml             # :169 gates on Accepted+AcceptedWithDiscrepancies
-    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml      # :99 value="Ftd-SentAuthUnverified" only (boleta "emitted" semantics)
-    - screen/MChileAdmin/DTEAdmin/FindBoletas.xml         # :114 value="Ftd-NotSentAuth" pending
+    # NC/ND accepted-by-SII gate (the canonical predicate this read single-sources):
+    - service/mchile/sii/dte/DteGenerationServices.xml   # create#CreditMemoFromExistingDte:843, create#DebitMemoFromExistingDte:946, generate#CreditNoteWithVerbatimIva:1661
+    # Other readers use distinct subsets BY DESIGN (different questions) — see findings:
+    - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml          # :82 Accepted+Unverified (emitted semantics); :167 send-button accepted-pair
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml             # :169 send-button accepted-pair
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy  # :59 accepted-pair + Unverified (libro inclusion)
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy # :49 accepted-pair + Unverified
+    - service/mchile/sii/dte/DteEnvioServices.xml         # :37 Ftd-SentAuthAccepted only (envio eligibility)
 canonical_writers:
-  - mchile.sii.dte.DteCommServices.*           # getEstDte/getEstUp handlers: ESTADO->sentAuthStatusId map (DteCommServices.xml:659-721, 885, 901, 1067-1085, 1109-1276)
-  - mchile.sii.dte.DteEnvioServices.*          # envio/reset paths default sentAuthStatusId (DteEnvioServices.xml)
-  - mchile.sii.dte.DteLoadServices.*           # import/initial paths default-value Ftd-SentAuthAccepted (DteLoadServices.xml:34,71,160,338)
+  - mchile.sii.dte.DteCommServices.verifica#DocumentoEnSiiProduction    # getEstDte ESTADO->sentAuthStatusId map (DteCommServices.xml:666-724); also :885/:1067/:1080/:1113/:1206/:1276 set Accepted/AcceptedWithDiscrepancies
+  - mchile.sii.dte.DteEnvioServices.create#PendingEnvioDteForSii        # validation failure -> Ftd-InvalidSchema (:186); default-value Ftd-NotSentAuth (:474)
+  - mchile.sii.dte.DteLoadServices.load#DteFromDom                      # import default-value/createMap -> Ftd-SentAuthAccepted (DteLoadServices.xml:34,71,160,338)
 forbidden_writes: >
-  sentAuthStatusId may only be written by the SII-response handlers in DteCommServices (getEstDte/getEstUp
-  paths) and the reset/initial/import paths in DteEnvioServices and DteLoadServices. Screens never write it.
-  No code may persist a sentAuthStatusId value outside the seven defined FiscalTaxDocumentSentAuth
-  StatusItems, nor reimplement the SII ESTADO->status mapping outside DteCommServices.
+  sentAuthStatusId may only be written by the SII-response handlers in DteCommServices (getEstDte/getEstUp)
+  and the reset/initial/import paths in DteEnvioServices and DteLoadServices. Screens never write it.
+  No code may persist a value outside the seven defined FiscalTaxDocumentSentAuth StatusItems, nor
+  reimplement the SII ESTADO->status mapping outside DteCommServices. The NC/ND eligibility gate must
+  consume the canonical read, not re-declare the accepted pair inline.
 invariants:
-  - id: sentauth-accept-set
-    assert: create#CreditMemoFromExistingDte and create#DebitMemoFromExistingDte reject a referenced DTE whose sentAuthStatusId is not IN ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies'] when checkAcceptedBySii is true, and accept it when it is.
-    test: DteSentAuthStatusContractTests#ncNdRequireSiiAcceptedReferencedDte
-  - id: sentauth-sii-mapping
-    assert: The SII getEstDte ESTADO->sentAuthStatusId mapping yields Ftd-SentAuthAccepted for DOK and Ftd-SentAuthRejected for each rejection code, and every target is a defined FiscalTaxDocumentSentAuth StatusItem.
-    test: DteSentAuthStatusContractTests#siiEstadoMapsToDefinedSentAuthStatus
-  - id: sentauth-values-defined
-    assert: Every sentAuthStatusId value written by services resolves to a defined FiscalTaxDocumentSentAuth StatusItem (Ftd-NotSentAuth, Ftd-SentAuthUnverified, Ftd-SentAuthAccepted, Ftd-SentAuthRejected, Ftd-SentAuthAcceptedWithDiscrepancies, Ftd-SendAuthFailed, Ftd-InvalidSchema).
-    test: DteSentAuthStatusContractTests#allWrittenSentAuthStatusAreDefinedStatusItems
-  # PROPOSED (sentauth-flow-valid): the synthesis proposed validating transitions against the
-  # FiscalTaxDocumentSentAuth StatusFlowTransition graph, but NO StatusFlowTransition rows exist for
-  # this statusFlow in data/*.xml. TODO: seed the transition graph before enabling a flow-validity test.
+  - id: accepted-set-canonical
+    assert: get#SiiAcceptedStatusList == ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies'] and both are defined StatusItems of statusTypeId='FiscalTaxDocumentSentAuth'.
+    test: DteSentAuthStatusContractTests#acceptedSetIsCanonicalAndDefined
+  - id: written-sentauth-defined
+    assert: Every sentAuthStatusId literal written by services (Ftd-SentAuthAccepted, Ftd-SentAuthRejected, Ftd-SentAuthAcceptedWithDiscrepancies, Ftd-InvalidSchema, Ftd-NotSentAuth) is a defined FiscalTaxDocumentSentAuth StatusItem.
+    test: DteSentAuthStatusContractTests#allWrittenSentAuthStatusesAreDefined
+  - id: sii-mapping-targets-defined
+    assert: The SII getEstDte ESTADO->sentAuthStatusId targets (DOK->Ftd-SentAuthAccepted, rejection codes->Ftd-SentAuthRejected) are defined FiscalTaxDocumentSentAuth StatusItems.
+    test: DteSentAuthStatusContractTests#siiEstadoTargetsAreDefined
+findings:
+  - "Predicate drift by design: the 'accepted' set differs by question — NC/ND gate uses the accepted-pair; libro inclusion (generaLibroCV/Guia:59/:49) and EmittedDTE:82 add Ftd-SentAuthUnverified; envio eligibility (DteEnvioServices:37, DteValidationServices:46) uses Ftd-SentAuthAccepted only. These are legitimately different predicates (like the dte-envio-status readers); only the NC/ND gate is single-sourced here."
+  - "Corrects the draft: FiscalTaxDocumentSentAuth StatusFlowTransition rows DO exist (DteEntities.xml:103-107, 5 transitions). Flow-validity is NOT enforced because import/reset writers set terminal states directly (e.g. load defaults straight to Ftd-SentAuthAccepted) rather than traversing the graph."
+  - "NC/ND gate is governed by the checkAcceptedBySii parameter (default true) in create#CreditMemoFromExistingDte/create#DebitMemoFromExistingDte."
 enforcement:
   spock: DteSentAuthStatusContractTests
   gradle: validateContracts
