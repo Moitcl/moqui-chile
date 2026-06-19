@@ -470,18 +470,18 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="dteIsProductionByPartyId" from="[:]"/>
             <set field="boletaIsProductionByPartyId" from="[:]"/>
             <set field="bheIsProductionByPartyId" from="[:]"/>
-            <entity-find entity-name="mchile.dte.PartyDteParams" list="dteParamList">
+            <!-- Cert-bearing "DTE-generator" parties come from the canonical read (data contract
+                 party-dte-certificate-delegation); siiPass-only parties (BHE/boleta authenticate by SII
+                 password, no certificate) are NOT generator parties but still need production evaluation,
+                 so we union them in explicitly. partyIdListToCheck is null here -> system-wide. -->
+            <service-call name="mchile.sii.dte.DteInfoServices.get#DteGeneratorParties"
+                          in-map="[partyIdList:partyIdListToCheck]" out-map="genResult"/>
+            <entity-find entity-name="mchile.dte.PartyDteParams" list="siiPassPartyList">
                 <econdition field-name="partyId" operator="in" from="partyIdListToCheck" ignore-if-empty="true"/>
-                <econditions combine="or">
-                    <econditions>
-                        <econdition field-name="certData" operator="is-not-null"/>
-                        <econdition field-name="passCert" operator="is-not-null"/>
-                    </econditions>
-                    <econdition field-name="siiPass" operator="is-not-null"/>
-                    <econdition field-name="useCertificateFromPartyId" operator="is-not-null"/>
-                </econditions>
+                <econdition field-name="siiPass" operator="is-not-null"/>
+                <select-field field-name="partyId"/>
             </entity-find>
-            <set field="dteConfigPartyIdList" from="dteParamList.partyId"/>
+            <set field="dteConfigPartyIdList" from="((genResult.dteConfigPartyIdList ?: []) + siiPassPartyList.partyId).unique()"/>
             <entity-find-one entity-name="mantle.party.PartySettingType" value-field="defaultDteIsProductionSetting">
                 <field-map field-name="partySettingTypeId" value="moit.dte.DteIsProduction"/>
             </entity-find-one>

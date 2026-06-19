@@ -34,6 +34,7 @@ drift evidence + the phased remediation plan are in [`gap-report.md`](gap-report
 | `dte-sent-auth-status` | domain-invariant | 88 | "Accepted by SII" = `sentAuthStatusId IN [Ftd-SentAuthAccepted, …WithDiscrepancies]`; duplicated across NC/ND gen + screens that disagree on "emitted". |
 | `dte-envio-status` | domain-invariant | **ENFORCED** | ✅ `Ftde-Procesed` typo fixed → `Ftde-Processed`; 2 adjacent RCOF-block bugs fixed; reframed as pure invariant (the "single terminal bucket" premise was false — readers legitimately differ); `get#ValidEnvioStatusList` canonical read + 2 invariant tests. |
 | `dte-sent-rec-status` | domain-invariant | **ENFORCED** | ✅ `Ftd-SentRecFailed` statusCode `2→1` (collision fixed) + migration; `get#TieneReclamos` canonical finder de-triplicates the reject predicate; 3 invariant tests green. |
+| `party-dte-certificate-delegation` | domain-invariant | **ENFORCED** | ✅ "DTE-generator party" = `(certData AND passCert) OR useCertificateFromPartyId`; canonical read `get#DteGeneratorParties`; 6 invariant tests (predicate + delegated/own cert + third-party-flag resolution via `load#DteConfig` + org scoping). Consumers migrated off the divergent inline predicate. |
 | `entity-filter-dte-tenant-scope` | domain-invariant | 72 | Sibling tenant filters disagree on keys (FiscalTaxDocument: party-id only; DteEnvio: + rut strings); intentional but undocumented. |
 | `dte-trackid-correlation-key` | domain-invariant | 70 | `DteEnvio`↔`FiscalTaxDocument` correlated by a hand-coded `trackId` condition, not a declared relationship → fields can desync. |
 | `dte-codigo-referencia` | payload | 68 | `CodRef` numeric ↔ enumId mapping; `enumTypeId` referenced two ways (`FtdCodigoReferencia` vs `FiscalTaxDocumentCodigoReferencia`); no test pins it. |
@@ -59,7 +60,8 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-2 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`); the other 58 are `status: draft`.
+4 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+`party-dte-certificate-delegation`); the other 56 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).

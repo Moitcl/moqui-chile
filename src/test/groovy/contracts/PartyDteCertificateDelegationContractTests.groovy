@@ -296,6 +296,31 @@ class PartyDteCertificateDelegationContractTests extends Specification {
         return ec.message.errors.any { it?.contains(fragment) }
     }
 
+    def "partyIdListScopesToCandidatesAndEmptyYieldsEmpty"() {
+        // get#DteGeneratorParties accepts an explicit partyIdList (used by FindDTE/FindCAF and
+        // check#ProductionEnvironment) instead of expanding an org subtree. It must apply the SAME
+        // cert predicate to exactly the supplied candidates — and a NON-NULL but EMPTY list must
+        // return an empty result, NOT a full system scan (the ignore-if-empty guard).
+
+        when: "an explicit candidate list mixing a cert-bearing and a cert-less party"
+        Map scoped = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([partyIdList: [OWNCERT, NOCERT]])
+                .call()
+
+        then: "only the cert-bearing candidate is returned"
+        !ec.message.hasError()
+        (scoped.dteConfigPartyIdList as Set) == ([OWNCERT] as Set)
+
+        when: "an empty candidate list"
+        Map empty = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([partyIdList: []])
+                .call()
+
+        then: "the result is empty — an empty filter must NOT fall through to a system-wide scan"
+        !ec.message.hasError()
+        empty.dteConfigPartyIdList == []
+    }
+
     def "delegationTargetMustHoldCertificate"() {
         given: "a delegation pointing at an EXISTING holder that holds no certificate (allow='Y')"
         // The DB FK on useCertificateFromPartyId already guarantees the target ROW exists; this asserts
