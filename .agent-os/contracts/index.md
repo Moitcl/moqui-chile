@@ -60,11 +60,12 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-11 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+15 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
-`dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`);
-the other 49 are `status: draft`.
+`dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
+`dte-codigo-referencia`, `dte-trackid-correlation-key`, `caf-available-folio-read`,
+`entity-filter-dte-tenant-scope`); the other 45 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -101,5 +102,22 @@ changes):
   drift across libro/envio readers documented as legitimately-different questions; corrected the draft
   (FiscalTaxDocumentSentAuth StatusFlowTransitions DO exist).
 
-> Next promotions (gap-report Phase 1 remainder): `dte-sent-rec-status` family is done; consider the
-> CAF cluster (`caf-available-folio-read`, `caf-folio-reservation-key`) and `dte-trackid-correlation-key`.
+Four cross-cutting DTE contracts promoted 2026-06-19 (3 new finders + the existing CafDetail view;
+8 Spock invariants green; `validateContracts` clean; no behavior changes):
+- `dte-codigo-referencia` — ✅ `get#CodigoReferenciaForCodRef`; 3 invariants (enumCode 1/2/3, single
+  enumType FtdCodigoReferencia, CodRef→enumId roundtrip). Confirmed the alleged
+  `FiscalTaxDocumentCodigoReferencia` variant exists nowhere.
+- `dte-trackid-correlation-key` — ✅ `get#FiscalTaxDocumentListByTrackId`; 2 invariants (marcarEnviados#
+  Documentos propagates trackId + Ftd-SentAuthUnverified to all members; reconcile finds exactly the
+  trackId members).
+- `caf-available-folio-read` — ✅ canonical read is the `CafDetail` view; 2 invariants (availableFolios
+  formula, Caf text-short type field holds a valid FiscalTaxDocumentType id). Folio-consumption semantics
+  (get#Folio needs a crypto-bearing CAF) documented as a finding, not unit-enforced.
+- `entity-filter-dte-tenant-scope` — ✅ 1 structural invariant (EntityFilter `filterMap` keys: FTD
+  issuer/receiver; DteEnvio + rutEmisor/rutReceptor); `get#DteTenantFilterContext` local wrapper.
+  Behavioral visibility is NOT enforced — the shared test user is ADMIN, which bypasses EntityFilters;
+  enforcing the HIDDEN half needs a non-admin filtered test user (documented follow-up).
+
+> Next promotions: rest of the CAF cluster (`caf-folio-reservation-key`, `caf-validity-6month-window`,
+> `caf-crypto-identity-payload`); plus a non-admin MANTLE_USER_ORG test user to enforce the
+> `entity-filter-dte-tenant-scope` behavioral visibility half.

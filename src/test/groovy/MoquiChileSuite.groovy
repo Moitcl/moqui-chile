@@ -56,7 +56,11 @@ import org.moqui.Moqui
     contracts.FiscalTaxDocumentIssuedStatusContractTests.class, // Data contract: fiscal-tax-document-issued-status (ISSUED/LIBRO groups defined; writer statuses + transitions valid; libro pair canonical)
     contracts.DteDocTypeClassificationContractTests.class, // Data contract: dte-doc-type-business-classification-lists (every type has grouping parent; finder groups match seed; boleta sublist canonical)
     contracts.FiscalTaxDocumentTypeSiiCodeContractTests.class, // Data contract: fiscal-tax-document-type-sii-code (siiCode<->moquiCode inverses; boleta set canonical; emittable types valid)
-    contracts.DteSentAuthStatusContractTests.class // Data contract: dte-sent-auth-status (accepted pair canonical+defined; written sentAuth statuses defined; SII ESTADO targets defined)
+    contracts.DteSentAuthStatusContractTests.class, // Data contract: dte-sent-auth-status (accepted pair canonical+defined; written sentAuth statuses defined; SII ESTADO targets defined)
+    contracts.DteCodigoReferenciaContractTests.class, // Data contract: dte-codigo-referencia (MCHRefDteCode* enumCode == SII CodRef 1/2/3; single FtdCodigoReferencia enumType; canonical CodRef->enumId read)
+    contracts.DteTrackidCorrelationKeyContractTests.class, // Data contract: dte-trackid-correlation-key (marcarEnviados#Documentos propagates trackId + Ftd-SentAuthUnverified; canonical get#FiscalTaxDocumentListByTrackId reconciliation)
+    contracts.CafAvailableFolioReadContractTests.class, // Data contract: caf-available-folio-read (CafDetail.availableFolios formula; Caf type field resolves to FiscalTaxDocumentType enum)
+    contracts.EntityFilterDteTenantScopeContractTests.class // Data contract: entity-filter-dte-tenant-scope (EntityFilter.filterMap scoping keys for FiscalTaxDocument/DteEnvio; behavioral halves blocked by ADMIN bypass — see class header)
 ])
 class MoquiChileSuite {
     @AfterAll

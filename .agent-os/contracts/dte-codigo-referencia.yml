@@ -1,64 +1,49 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
-# DRAFT — authored from a /contract-discover synthesis proposal. Two corrections vs. the proposal,
-# made after verifying against code:
-#   * The enumTypeId is consistently `FtdCodigoReferencia` everywhere in code; the alleged
-#     `FiscalTaxDocumentCodigoReferencia` variant appears NOWHERE (only in a prose inventory note).
-#     The "two-way naming" drift is therefore a phantom; invariant `codref-enumtype-single` is kept
-#     only as a regression guard.
-#   * The numeric CodRef<->enumCode conversion does NOT live in DteGenerationServices.xml. The write
-#     side is cl.moit.dte.MoquiDTEUtils.prepareReferences (static util) feeding CodRef() in the
-#     generation groovy; the read side is parseDte.groovy. See canonical_writers notes.
-# No shared finder exists yet — canonical_read is PROPOSED.
-
 contract: dte-codigo-referencia
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   NC/ND/anulación reference semantics on mchile.dte.ReferenciaDte.codigoReferenciaEnumId
   (Enumeration enumTypeId=FtdCodigoReferencia): MCHRefDteCodeAnula (SII CodRef 1),
   MCHRefDteCodeCorrigeTexto (2), MCHRefDteCodeCorrigeMonto (3), plus MCHRefDteSetPruebas
-  (enumCode "SET", certification). The Enumeration.enumCode IS the SII CodRef value emitted into /
-  parsed from the DTE Referencia block.
+  (enumCode "SET", certification only). Enumeration.enumCode IS the SII CodRef value emitted into /
+  parsed from the DTE Referencia/CodRef element.
 invariant: >
   For every codigoReferenciaEnumId, the related moqui.basic.Enumeration.enumCode equals the SII CodRef
-  string written into the DTE Referencia/CodRef element on generation and matched against on parse —
+  string written into the DTE Referencia/CodRef element on generation and matched on parse:
   MCHRefDteCodeAnula.enumCode == "1", MCHRefDteCodeCorrigeTexto.enumCode == "2",
-  MCHRefDteCodeCorrigeMonto.enumCode == "3". No code may write a CodRef numeric literal independently
-  of the enum's enumCode, and all four enums resolve under the single enumTypeId FtdCodigoReferencia.
+  MCHRefDteCodeCorrigeMonto.enumCode == "3". The CodRef numeric is never written independently of the
+  enum's enumCode; parse resolves CodRef->enumId through the canonical read, and all enums resolve under
+  the single enumTypeId FtdCodigoReferencia.
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteInternalServices.get#CodigoReferenciaForCodRef   # PROPOSED — does not exist yet; resolution is currently inline (see consumers). Pin verb#Noun when extracted.
+  name: mchile.sii.dte.DteInternalServices.get#CodigoReferenciaForCodRef   # in: codRef; out: codigoReferenciaEnumId. Single-sources the parse-side CodRef->enumId lookup (parseDte.groovy:426).
   consumers:
-    # CodRef numeric -> enumId (parse side):
-    - service/mchile/sii/dte/groovy/parseDte.groovy                        # line 426: find Enumeration[enumTypeId=FtdCodigoReferencia, enumCode=CodRef] -> enumId
-    # enumId -> enumCode -> CodRef numeric (generation side):
-    - src/main/groovy/cl/moit/dte/MoquiDTEUtils.groovy                     # prepareReferences lines 465-468,511: enumId -> Enumeration.enumCode -> referencia.codigo (CodRef)
-    - service/mchile/sii/dte/groovy/generaFactura.groovy                   # line 1170: CodRef(referencia.codigo) into the XML Referencia block
-    - service/mchile/sii/dte/groovy/generaBoleta.groovy                    # line 449: CodRef(referencia.codigo) into the XML Referencia block
-    - service/mchile/sii/dte/DteGenerationServices.xml                     # sets codigoReferenciaEnumId (393/396/399) + back-fills razonReferencia from codRefEnum.description (404-407)
+    - service/mchile/sii/dte/groovy/parseDte.groovy        # :424-431 CodRef -> Enumeration[FtdCodigoReferencia, enumCode=CodRef] -> enumId
+    - src/main/groovy/cl/moit/dte/MoquiDTEUtils.groovy     # prepareReferences :465-468 enumId -> enumCode (the inverse, generation side)
+    - service/mchile/sii/dte/groovy/generaFactura.groovy   # :1170 CodRef(referencia.codigo)
+    - service/mchile/sii/dte/groovy/generaBoleta.groovy    # :449 CodRef(referencia.codigo)
 canonical_writers:
-  # The numeric CodRef value is derived from Enumeration.enumCode, NOT hardcoded. The derivation lives in:
-  - cl.moit.dte.MoquiDTEUtils.prepareReferences   # PROPOSED writer-of-record: static util (not a Moqui service); resolves enumId.enumCode -> CodRef. Pin/relocate to a service if extracted.
-  # The codigoReferenciaEnumId field itself is written during NC/ND/anulación reference creation by:
-  - mchile.dte.DteReferenceServices.create#ReferenciaDte          # generic ReferenciaDte writer (DteReferenceServices.xml:44/71/102)
-  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # NC/ND/anula paths set codigoReferenciaEnumId (DteGenerationServices.xml:393/396/399) and create the ReferenciaDte
+  # The CodRef numeric is DERIVED from Enumeration.enumCode (never hardcoded). Derivation:
+  - cl.moit.dte.MoquiDTEUtils.prepareReferences   # static util (cl.moit.dte): enumId -> Enumeration.enumCode -> referencia.codigo (CodRef). Not a Moqui service.
+  # codigoReferenciaEnumId itself is written during reference creation by:
+  - mchile.dte.DteReferenceServices.add#NotaDebitoReference   # create#mchile.dte.ReferenciaDte with codigoReferenciaEnumId (DteReferenceServices.xml:44/71/102)
+  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # NC/ND/anula set codigoReferenciaEnumId (DteGenerationServices.xml:393/396/399)
 forbidden_writes: >
   No code may emit a CodRef numeric literal into the DTE Referencia block independently of the related
-  Enumeration.enumCode (the enumCode is the single source of the SII CodRef). codigoReferenciaEnumId
-  must reference an Enumeration under enumTypeId FtdCodigoReferencia and is written only during NC/ND/
-  anulación reference generation, parse (create#InvoiceFromDte / loadDteFromDom), or explicit
-  create/update#ReferenciaDte — never with an out-of-set or hardcoded numeric.
+  Enumeration.enumCode (the enumCode is the single source of the SII CodRef). codigoReferenciaEnumId must
+  reference an Enumeration under enumTypeId FtdCodigoReferencia, written only during NC/ND/anulación
+  generation, parse, or explicit create/update#ReferenciaDte — never an out-of-set or hardcoded numeric.
 invariants:
   - id: codref-enumcode
     assert: MCHRefDteCodeAnula.enumCode=='1', MCHRefDteCodeCorrigeTexto.enumCode=='2', MCHRefDteCodeCorrigeMonto.enumCode=='3'.
     test: DteCodigoReferenciaContractTests#codRefEnumCodesMatchSii
   - id: codref-enumtype-single
-    assert: All codigoReferenciaEnumId enums (MCHRefDteCode*, MCHRefDteSetPruebas) resolve under the single enumTypeId FtdCodigoReferencia.
+    assert: The MCHRefDteCode* reference-code enums all resolve under the single enumTypeId FtdCodigoReferencia (regression guard — the alleged FiscalTaxDocumentCodigoReferencia variant exists nowhere).
     test: DteCodigoReferenciaContractTests#singleEnumTypeForCodigoReferencia
   - id: codref-roundtrip
-    assert: For each MCHRefDteCode* enum, parseDte's CodRef->enumId lookup is the inverse of prepareReferences' enumId->enumCode (CodRef) mapping.
+    assert: get#CodigoReferenciaForCodRef(enumCode) returns the matching MCHRefDteCode* enumId for each of '1'/'2'/'3' (the parse-side inverse of the enumId->enumCode generation mapping).
     test: DteCodigoReferenciaContractTests#codRefRoundTripsThroughEnumCode
 enforcement:
   spock: DteCodigoReferenciaContractTests
   gradle: validateContracts
-
