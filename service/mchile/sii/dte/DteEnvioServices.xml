@@ -626,6 +626,52 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="FiscalTaxDocumentListByEnvio">
+        <description>Canonical membership read for the dte-envio-fiscal-document-membership contract: the FiscalTaxDocument ids that belong to a given DteEnvio (DteEnvioFiscalTaxDocument rows for envioId). Single source of truth replacing the hand-rolled membership query repeated across readers.</description>
+        <in-parameters>
+            <parameter name="envioId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fiscalTaxDocumentIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.dte.DteEnvioFiscalTaxDocument" list="membershipList">
+                <econdition field-name="envioId"/>
+                <select-field field-name="fiscalTaxDocumentId"/>
+            </entity-find>
+            <set field="fiscalTaxDocumentIdList" from="membershipList.fiscalTaxDocumentId"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="OriginatingEnvioByInternalId">
+        <description>Canonical correlation read for the dte-envio-internal-id-correlation contract: resolves an envelope-internal id back to the originating DteEnvio (most recent match). Matches on internalId (plus envelope type) only; internalId and trackId are distinct keys and must not be conflated.</description>
+        <in-parameters>
+            <parameter name="internalId" required="true"/>
+            <parameter name="envioTypeEnumId" default-value="Ftde-EnvioDte"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="envioId"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.dte.DteEnvio" list="envioList">
+                <econdition field-name="envioTypeEnumId"/>
+                <econdition field-name="internalId"/>
+                <order-by field-name="-registerDate"/>
+            </entity-find>
+            <set field="envioId" from="envioList ? envioList.first.envioId : null"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FailureEnvioStatusList">
+        <description>Canonical read of the terminal retry-escalation failure family for the dte-envio-retry-bookkeeping contract. These are the escalation target statuses a DteEnvio is moved to once retries are exhausted; the contract test asserts each is a defined StatusItem of statusTypeId='DteEnvio'.</description>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <set field="statusIdList" from="['Ftde-Failed', 'Ftde-ProcessFailed', 'Ftde-FailedAtReceiver']"/>
+        </actions>
+    </service>
+
     <service verb="check" noun="FailedDteEnvios">
         <description>
             Checks for failed DTE Envios (both outgoing and incoming) for specified parties or all DTE-configured parties.

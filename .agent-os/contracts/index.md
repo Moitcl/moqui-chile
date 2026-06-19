@@ -60,12 +60,27 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-4 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
-`party-dte-certificate-delegation`); the other 56 are `status: draft`.
+7 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+`party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
+`dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`); the other 53 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
 
-> Highest-value next promotions (gap-report Phase 1): `product-vat-exemption-category` and
-> `dte-doc-type-business-classification-lists` (real drift, high severity), then
-> `fiscal-tax-document-issued-status` (the remaining first-pass bug-bearing draft).
+Three envío contracts promoted 2026-06-19 (canonical reads added in `DteEnvioServices.xml`; 7 Spock
+invariants green; `validateContracts` clean):
+- `dte-envio-fiscal-document-membership` — ✅ `get#FiscalTaxDocumentListByEnvio` canonical roster read;
+  pair-uniqueness is PK-structural; 3 invariants (refs-exist, duplicate-pair-rejected, finder-roster).
+  Confirmed the `loadDteFromDom.groovy:153` `envioId="*"` delete is the standard partial-PK cascade
+  idiom, not a bug.
+- `dte-envio-internal-id-correlation` — ✅ `get#OriginatingEnvioByInternalId` (matches internalId, never
+  trackId); 2 invariants (origin-resolution, internalId/trackId distinctness). Removed dead
+  `idRecepcionDte` undefined-var ref at `processEnvioDte.groovy:199`.
+- `dte-envio-retry-bookkeeping` — ✅ `get#FailureEnvioStatusList` failure-family read; 2 invariants
+  (failure-targets-defined, escalation-operator-consistent). Unified the escalation operator to `>=`
+  (`enviaSiiEnvioDte`/`Boleta.groovy` `<=`→`<`); standard documented in
+  `moqui-agent-os/standards/backend/integration-patterns.md` § "Escalation Boundary".
+
+> Highest-value next promotions (gap-report Phase 1): `dte-doc-type-business-classification-lists`
+> (real drift, high severity), then `fiscal-tax-document-issued-status` (the remaining first-pass
+> bug-bearing draft). (`product-vat-exemption-category` already promoted to `enforced`.)

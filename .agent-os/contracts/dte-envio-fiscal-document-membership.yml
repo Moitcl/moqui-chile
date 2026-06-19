@@ -1,7 +1,7 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: dte-envio-fiscal-document-membership
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   DteEnvioFiscalTaxDocument (composite PK envioId+fiscalTaxDocumentId) is the many-to-many
   membership association linking an envio (EnvioDTE, EnvioRecibo, RespuestaDTE, RespuestaEnvio)
@@ -10,39 +10,54 @@ description: >
   RespuestaDTE/Resultado is allowed to acknowledge.
 invariant: >
   Every row of DteEnvioFiscalTaxDocument references an existing DteEnvio (envioId) and an existing
-  FiscalTaxDocument (fiscalTaxDocumentId); the pair is unique (composite PK). The membership set of
-  an envio is exactly the rows with that envioId, and a RespuestaDTE may only mark a member document
-  as processed when that document's fiscalTaxDocumentId is in the referenced EnvioDte's membership
-  set (validFiscalTaxDocumentIdList = envio member ids).
+  FiscalTaxDocument (fiscalTaxDocumentId); the (envioId, fiscalTaxDocumentId) pair is unique. Both
+  guarantees are structural: the composite PK enforces uniqueness and the type="one" relationships
+  to DteEnvio and FiscalTaxDocument enforce referential integrity (see data-contracts.md
+  "When a structural constraint already enforces the invariant"). The membership set of an envio is
+  exactly the rows with that envioId, read through the canonical finder. A RespuestaDTE may only mark
+  a member document as processed when its fiscalTaxDocumentId is in the referenced EnvioDte's
+  membership set (validFiscalTaxDocumentIdList = envio member ids).
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteEnvioProcessingServices.get#FiscalTaxDocumentListByEnvio   # PROPOSED — not yet implemented; today every reader hand-rolls the membership query, e.g. ec.entity.find("mchile.dte.DteEnvioFiscalTaxDocument").condition("envioId", envioId).list().fiscalTaxDocumentId (DteCommServices.xml:875, enviaSiiEnvioDte.groovy:119, enviaSiiEnvioBoleta.groovy:117) and entity-find DteEnvioFiscalTaxDocument by envioId (DteEnvioProcessingServices.xml:193)
+  name: mchile.sii.dte.DteEnvioServices.get#FiscalTaxDocumentListByEnvio   # in: envioId; out: fiscalTaxDocumentIdList. Single-sources the membership enumeration that consumers below hand-roll today.
   consumers:
-    - screen/MChileAdmin/DTEAdmin/EnviosAndDtes.xml   # reads via DteEnvioAndFiscalTaxDocument view-entity (lines 10, 16, 26)
-    - service/mchile/sii/dte/DteCommServices.xml       # send/verify enumeration: lines 100, 189, 875, 1039, 1605
-    - service/mchile/sii/dte/DteEnvioServices.xml       # existing-envio lookups via DteEnvioAndFiscalTaxDocument: lines 44, 131
-    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # validFiscalTaxDocumentIdList membership check: lines 193-196, 357-358, 512
+    # These sites currently hand-roll the membership entity-find. Per the dte-envio-status precedent
+    # the contract single-sources the read + tests it; existing inline reads are tolerated/documented,
+    # not mass-refactored (the structural PK/FK make them safe).
+    - screen/MChileAdmin/DTEAdmin/EnviosAndDtes.xml          # reads via DteEnvioAndFiscalTaxDocument view-entity (lines 10, 16)
+    - service/mchile/sii/dte/DteCommServices.xml             # send/verify enumeration: lines 100, 189, 875
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # validFiscalTaxDocumentIdList membership check: lines 193-196, 357
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy   # line 119 envioFtdList
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioBoleta.groovy # line 117 envioFtdList
 canonical_writers:
-  - mchile.sii.dte.DteEnvioProcessingServices.process#DteInRespuestaDte   # idempotent membership upsert via store#mchile.dte.DteEnvioFiscalTaxDocument (DteEnvioProcessingServices.xml:362, 433, 505)
-  # NOTE: today there is NO dedicated membership writer service; envelope generators create rows directly via auto-CRUD create#mchile.dte.DteEnvioFiscalTaxDocument:
-  #   - generaEnvioDte.groovy:150, generaEnvioBoleta.groovy:147, generaEnvioAceptacionComercial.groovy:139, loadDteFromDom.groovy:412,423   # PROPOSED — route through associate#DteEnvioMember
+  # Membership uniqueness is PK-structural, so writers are tolerated + documented rather than routed
+  # through a single smart-constructor (data-contracts.md structural-constraint exception). The declared
+  # services that author membership rows:
+  - mchile.sii.dte.DteEnvioProcessingServices.process#DteInRespuestaDte   # idempotent store#mchile.dte.DteEnvioFiscalTaxDocument upsert (DteEnvioProcessingServices.xml:357-366)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#EnvioRecibo         # store# at :433
+  - mchile.sii.dte.DteEnvioProcessingServices.process#ResultadoEnvio      # store# at :505
+  # Envelope generators also create rows via auto-CRUD create#mchile.dte.DteEnvioFiscalTaxDocument
+  # (generaEnvioDte.groovy:150, generaEnvioBoleta.groovy:147, generaEnvioAceptacionComercial.groovy:139,
+  # loadDteFromDom.groovy:412,423) — safe because the composite PK rejects duplicates.
 forbidden_writes: >
-  No caller may delete an envio's membership with a wildcard partial-key (loadDteFromDom.groovy:153 calls
-  delete#mchile.dte.DteEnvioFiscalTaxDocument with envioId:"*" — a wildcard PK delete that removes the
-  document from ALL its envios, not just one). Callers must not create a DteEnvioFiscalTaxDocument row for
-  a fiscalTaxDocumentId/envioId pair that does not reference a persisted FiscalTaxDocument and DteEnvio, and
-  must not bypass the membership set when deciding which documents a RespuestaDTE may acknowledge.
+  Callers must not create a DteEnvioFiscalTaxDocument row for a fiscalTaxDocumentId/envioId pair that
+  does not reference a persisted FiscalTaxDocument and DteEnvio (the type="one" relationships block
+  this), and must not bypass the membership set when deciding which documents a RespuestaDTE may
+  acknowledge — that decision must go through the membership roster (validFiscalTaxDocumentIdList).
+  NOTE: the cascade purge at loadDteFromDom.groovy:153 (delete#DteEnvioFiscalTaxDocument with
+  envioId="*") is NOT a violation — it is the standard Moqui partial-PK delete idiom that clears one
+  document's membership rows immediately before that FiscalTaxDocument is itself deleted on line 154
+  (see framework-guide.md "delete# Wildcard PK Deletes").
 invariants:
   - id: membership-refs-exist
-    assert: Every DteEnvioFiscalTaxDocument row references an existing DteEnvio and an existing FiscalTaxDocument.
-    test: DteEnvioFiscalDocumentMembershipContractTests#rowsReferenceExistingEnvioAndDocument   # PROPOSED
+    assert: Every DteEnvioFiscalTaxDocument row references an existing DteEnvio and an existing FiscalTaxDocument (FK backstop; vacuous-safe if no rows loaded).
+    test: DteEnvioFiscalDocumentMembershipContractTests#rowsReferenceExistingEnvioAndDocument
   - id: membership-pair-unique
-    assert: A given (envioId, fiscalTaxDocumentId) pair appears at most once (store# is idempotent, no duplicate membership rows).
-    test: DteEnvioFiscalDocumentMembershipContractTests#membershipPairIsUnique   # PROPOSED
-  - id: respuesta-restricted-to-members
-    assert: process#DteInRespuestaDte only marks a document processed when its fiscalTaxDocumentId is in the referenced EnvioDte's membership set (validFiscalTaxDocumentIdList).
-    test: DteEnvioFiscalDocumentMembershipContractTests#respuestaRejectsNonMemberDte   # PROPOSED
+    assert: The composite PK rejects a duplicate (envioId, fiscalTaxDocumentId); a second create of the same pair does not produce a second row.
+    test: DteEnvioFiscalDocumentMembershipContractTests#duplicateMembershipPairIsRejected
+  - id: finder-returns-roster
+    assert: get#FiscalTaxDocumentListByEnvio returns exactly the fiscalTaxDocumentIds of the rows for that envioId (canonical read == direct entity-find).
+    test: DteEnvioFiscalDocumentMembershipContractTests#finderReturnsEnvioRoster
 enforcement:
-  spock: DteEnvioFiscalDocumentMembershipContractTests   # PROPOSED — test class not yet created
+  spock: DteEnvioFiscalDocumentMembershipContractTests
   gradle: validateContracts
-

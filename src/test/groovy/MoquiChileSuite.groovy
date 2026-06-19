@@ -49,7 +49,10 @@ import org.moqui.Moqui
     contracts.DteSentRecStatusContractTests.class,      // Data contract: dte-sent-rec-status (statuscode uniqueness, tieneReclamos predicate, writer-transition validity)
     contracts.DteEnvioStatusContractTests.class,        // Data contract: dte-envio-status (every writer/reader statusId literal is a defined DteEnvio StatusItem)
     contracts.ProductVatExemptionCategoryContractTests.class, // Data contract: product-vat-exemption-category (ClVatTax* membership precedence over moit.dte.ProductDefaultIsExento default)
-    contracts.PartyDteCertificateDelegationContractTests.class // Data contract: party-dte-certificate-delegation (DTE-generator party = cert-bearing party; full-cert AND, delegated-cert, scoping via get#DteGeneratorParties)
+    contracts.PartyDteCertificateDelegationContractTests.class, // Data contract: party-dte-certificate-delegation (DTE-generator party = cert-bearing party; full-cert AND, delegated-cert, scoping via get#DteGeneratorParties)
+    contracts.DteEnvioFiscalDocumentMembershipContractTests.class, // Data contract: dte-envio-fiscal-document-membership (membership rows reference existing endpoints; composite PK dedup; canonical roster finder)
+    contracts.DteEnvioInternalIdCorrelationContractTests.class, // Data contract: dte-envio-internal-id-correlation (envio resolved by internalId only; internalId vs trackId are distinct keys)
+    contracts.DteEnvioRetryBookkeepingContractTests.class // Data contract: dte-envio-retry-bookkeeping (escalation targets are defined statuses; unified attemptCount < maxFail boundary)
 ])
 class MoquiChileSuite {
     @AfterAll
