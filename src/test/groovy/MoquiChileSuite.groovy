@@ -48,7 +48,8 @@ import org.moqui.Moqui
     General.MimeDecodingSpec.class,                    // Unit tests for MIME filename decoder service
     contracts.DteSentRecStatusContractTests.class,      // Data contract: dte-sent-rec-status (statuscode uniqueness, tieneReclamos predicate, writer-transition validity)
     contracts.DteEnvioStatusContractTests.class,        // Data contract: dte-envio-status (every writer/reader statusId literal is a defined DteEnvio StatusItem)
-    contracts.ProductVatExemptionCategoryContractTests.class // Data contract: product-vat-exemption-category (ClVatTax* membership precedence over moit.dte.ProductDefaultIsExento default)
+    contracts.ProductVatExemptionCategoryContractTests.class, // Data contract: product-vat-exemption-category (ClVatTax* membership precedence over moit.dte.ProductDefaultIsExento default)
+    contracts.PartyDteCertificateDelegationContractTests.class // Data contract: party-dte-certificate-delegation (DTE-generator party = cert-bearing party; full-cert AND, delegated-cert, scoping via get#DteGeneratorParties)
 ])
 class MoquiChileSuite {
     @AfterAll
