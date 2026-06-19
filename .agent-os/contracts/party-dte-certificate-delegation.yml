@@ -1,6 +1,6 @@
 contract: party-dte-certificate-delegation
 kind: domain-invariant
-status: draft
+status: enforced
 description: PartyDteParams defines who can sign/generate DTEs — a party is DTE-capable when it has its own certificate (certData AND passCert set) OR it delegates to another party's certificate (useCertificateFromPartyId set), gated by the holder's allowCertificateUseByThirdParties flag.
 
 invariant: >
@@ -25,7 +25,7 @@ canonical_read:
 
 canonical_writers:                  # the only services allowed to create/mutate the certificate/delegation structure
     - mchile.sii.dte.DteCertificateServices.store#Certificate   # writes certData + passCert (DteCertificateServices.xml:67-88)
-    - mchile.sii.dte.DteCertificateServices.delegate#Certificate # PROPOSED — no dedicated writer today; useCertificateFromPartyId + allowCertificateUseByThirdParties are set via generic entity CRUD on PartyDteParams
+    - mchile.sii.dte.DteCertificateServices.delegate#Certificate # no dedicated writer today; useCertificateFromPartyId + allowCertificateUseByThirdParties are set via generic entity CRUD on PartyDteParams
 
 forbidden_writes: >
   Callers must NOT set certData/passCert directly via entity-update (use store#Certificate so the
@@ -36,17 +36,17 @@ forbidden_writes: >
 invariants:
   - id: generator-predicate-own-cert
     assert: A PartyDteParams row with certData AND passCert set is returned by get#DteGeneratorParties.
-    test: PartyDteCertificateDelegationContractTests#ownCertificatePartyIsGenerator   # PROPOSED
+    test: PartyDteCertificateDelegationContractTests#ownCertificatePartyIsGenerator
   - id: generator-predicate-delegated
     assert: A PartyDteParams row with only useCertificateFromPartyId set is returned by get#DteGeneratorParties.
-    test: PartyDteCertificateDelegationContractTests#delegatedPartyIsGenerator        # PROPOSED
+    test: PartyDteCertificateDelegationContractTests#delegatedPartyIsGenerator
   - id: delegation-target-exists
     assert: useCertificateFromPartyId, when set, references an existing PartyDteParams row holding a certificate.
-    test: PartyDteCertificateDelegationContractTests#delegationTargetMustHoldCertificate  # PROPOSED
+    test: PartyDteCertificateDelegationContractTests#delegationTargetMustHoldCertificate
   - id: external-delegation-gated-by-flag
     assert: Cross-tenant delegation resolves a certificate only when the holder's allowCertificateUseByThirdParties = 'Y'.
-    test: PartyDteCertificateDelegationContractTests#externalDelegationRequiresFlag   # PROPOSED (mirrors DteInternalServices.xml:72-86 logic)
+    test: PartyDteCertificateDelegationContractTests#externalDelegationRequiresFlag   # mirrors DteInternalServices.xml:72-86 logic
 
 enforcement:
-  spock: PartyDteCertificateDelegationContractTests   # PROPOSED
+  spock: PartyDteCertificateDelegationContractTests
   gradle: validateContracts

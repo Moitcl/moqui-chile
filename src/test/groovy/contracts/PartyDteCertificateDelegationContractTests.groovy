@@ -54,10 +54,30 @@ class PartyDteCertificateDelegationContractTests extends Specification {
     @Shared final static String HALFCERT   = 'TEST_DGP_HALFCERT'    // certData only, passCert NULL -> MUST be excluded (AND)
     @Shared final static String OUTSIDER   = 'TEST_DGP_OUTSIDER'    // full cert but outside subtree -> MUST be excluded (scoping)
 
+    // --- Delegation-resolution fixture (for the certificate-resolution invariants below). These
+    // exercise mchile.sii.dte.DteInternalServices.load#DteConfig, the canonical resolver that
+    // honours useCertificateFromPartyId + allowCertificateUseByThirdParties (DteInternalServices.xml:72-94).
+    @Shared final static String HOLDER_DENY    = 'TEST_PDCD_HOLDER_DENY'    // owns a cert, allowCertificateUseByThirdParties = 'N'
+    @Shared final static String HOLDER_ALLOW   = 'TEST_PDCD_HOLDER_ALLOW'   // owns a cert, allow = 'Y'
+    @Shared final static String HOLDER_NOCERT  = 'TEST_PDCD_HOLDER_NOCERT'  // PartyDteParams row exists but holds NO certificate, allow = 'Y'
+    @Shared final static String DELEG_DENIED   = 'TEST_PDCD_DELEG_DENIED'   // -> HOLDER_DENY, no rollup  => external, blocked by flag
+    @Shared final static String DELEG_ALLOWED  = 'TEST_PDCD_DELEG_ALLOWED'  // -> HOLDER_ALLOW            => permitted by flag
+    @Shared final static String DELEG_SIBLING  = 'TEST_PDCD_DELEG_SIBLING'  // -> HOLDER_DENY, rolls up to it => internal sibling, permitted despite flag
+    @Shared final static String DELEG_NOCERT   = 'TEST_PDCD_DELEG_NOCERT'   // -> HOLDER_NOCERT           => target holds no cert, resolves nothing
+
+    // A valid-base64 but non-keystore blob. load#DteConfig base64-decodes certData then KeyStore.load()s
+    // it; a non-PKCS12 payload throws java.io.IOException which the service CATCHES (adds a non-error
+    // "danger" message + failedToLoadCertificate=true), so it never aborts the resolution path we assert
+    // on. It MUST be valid base64 — an invalid-base64 string would throw an UNcaught
+    // IllegalArgumentException from decodeBase64(). "QUJDREVGMTIzNDU2" decodes to 12 bytes.
+    @Shared final static String DUMMY_CERT_B64 = 'QUJDREVGMTIzNDU2'
+
     // Children that live inside the root subtree (reachable via PrtOrgRollup to ROOT).
     @Shared final static List<String> SUBTREE_CHILDREN = [OWNCERT, DELEGATED, NOCERT, HALFCERT]
     // Every org party we create (for role/Organization/Party setup and teardown).
-    @Shared final static List<String> ALL_ORGS = [ROOT, OWNCERT, DELEGATED, NOCERT, HALFCERT, OUTSIDER]
+    @Shared final static List<String> ALL_ORGS = [ROOT, OWNCERT, DELEGATED, NOCERT, HALFCERT, OUTSIDER,
+                                                  HOLDER_DENY, HOLDER_ALLOW, HOLDER_NOCERT,
+                                                  DELEG_DENIED, DELEG_ALLOWED, DELEG_SIBLING, DELEG_NOCERT]
 
     def setupSpec() {
         // init the framework, get the ec
@@ -120,6 +140,47 @@ class PartyDteCertificateDelegationContractTests extends Specification {
             // Outsider: full cert, but no rollup to ROOT -> excluded when scoping by ROOT.
             ec.entity.makeValue("mchile.dte.PartyDteParams")
                     .setAll([partyId: OUTSIDER, certData: 'TEST_CERT_DATA', passCert: 'TEST_PASS'])
+                    .create()
+
+            // --- Delegation-resolution fixture (load#DteConfig) -------------------------------------
+            // Certificate holders. DUMMY_CERT_B64 is valid base64 so decodeBase64() succeeds; the
+            // subsequent PKCS12 load fails as a caught IOException (non-error), which is fine: every
+            // assertion below keys off the FLAG-GATE branch, which runs BEFORE the cert load.
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: HOLDER_DENY, certData: DUMMY_CERT_B64, passCert: 'x',
+                             allowCertificateUseByThirdParties: 'N'])
+                    .create()
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: HOLDER_ALLOW, certData: DUMMY_CERT_B64, passCert: 'x',
+                             allowCertificateUseByThirdParties: 'Y'])
+                    .create()
+            // Holder whose PartyDteParams row exists but carries NO certificate; allow='Y' so the flag
+            // gate passes and the only thing left to observe is "no certificate could be resolved".
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: HOLDER_NOCERT, allowCertificateUseByThirdParties: 'Y'])
+                    .create()
+
+            // Delegators. useCertificateFromPartyId is an FK to PartyDteParams.partyId, so every target
+            // referenced here must already exist (the DB enforces the "target exists" half of the
+            // invariant; we test the "target holds a certificate" + flag-gate halves behaviourally).
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: DELEG_DENIED, useCertificateFromPartyId: HOLDER_DENY]).create()
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: DELEG_ALLOWED, useCertificateFromPartyId: HOLDER_ALLOW]).create()
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: DELEG_SIBLING, useCertificateFromPartyId: HOLDER_DENY]).create()
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: DELEG_NOCERT, useCertificateFromPartyId: HOLDER_NOCERT]).create()
+
+            // DELEG_SIBLING rolls UP to HOLDER_DENY (PrtOrgRollup, OrgInternal->OrgInternal): this makes
+            // it an INTERNAL sibling of the cert holder, which load#DteConfig exempts from the
+            // allowCertificateUseByThirdParties='Y' requirement (expand#ParentOrganizationList walks this).
+            ec.entity.makeValue("mantle.party.PartyRelationship")
+                    .setAll([fromPartyId: DELEG_SIBLING, toPartyId: HOLDER_DENY,
+                             relationshipTypeEnumId: 'PrtOrgRollup',
+                             fromRoleTypeId: 'OrgInternal', toRoleTypeId: 'OrgInternal',
+                             fromDate: ec.user.nowTimestamp])
+                    .setSequencedIdPrimary()
                     .create()
         } catch (Throwable t) {
             logger.error("Error building PartyDteCertificateDelegationContractTests fixture", t)
@@ -228,5 +289,61 @@ class PartyDteCertificateDelegationContractTests extends Specification {
         // Strongest check: within this subtree the qualifying set is EXACTLY the two cert-bearing
         // parties. ROOT itself has no PartyDteParams, so the result set is precisely {OWNCERT, DELEGATED}.
         (result.dteConfigPartyIdList as Set) == ([OWNCERT, DELEGATED] as Set)
+    }
+
+    // True if any error message contains the given fragment.
+    private boolean errorsContain(String fragment) {
+        return ec.message.errors.any { it?.contains(fragment) }
+    }
+
+    def "delegationTargetMustHoldCertificate"() {
+        given: "a delegation pointing at an EXISTING holder that holds no certificate (allow='Y')"
+        // The DB FK on useCertificateFromPartyId already guarantees the target ROW exists; this asserts
+        // the second half of the invariant — the target must actually HOLD a certificate. With allow='Y'
+        // the third-party flag gate passes, so the only observable effect is that no certificate resolves.
+
+        when: "the canonical resolver runs for the delegating party"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig")
+                .parameters([partyId: DELEG_NOCERT, failIfNotFound: false])
+                .call()
+
+        then: "resolution succeeds without error but yields NO usable certificate"
+        // failIfNotFound:false avoids needing a RUT/PartyIdentification on the test party. A cert-less
+        // target means load#DteConfig never enters the keystore-load block, so there is no error and
+        // no certificate — exactly the failure mode the 'target must hold a certificate' invariant guards.
+        !ec.message.hasError()
+        result != null
+        result.certificate == null
+    }
+
+    def "externalDelegationRequiresFlag"() {
+        // Cross-tenant (external) delegation resolves a certificate ONLY when the holder's
+        // allowCertificateUseByThirdParties = 'Y'. The exception is an INTERNAL sibling: a delegator that
+        // rolls up to the holder via PrtOrgRollup is same-tenant, not third-party, so the flag is not required.
+        String thirdPartyError = 'does not allow third-party usage'
+
+        when: "external delegation to a holder that does NOT allow third-party use (no rollup, flag='N')"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig")
+                .parameters([partyId: DELEG_DENIED, failIfNotFound: false]).call()
+        then: "it is rejected"
+        errorsContain(thirdPartyError)
+
+        when: "external delegation to a holder that DOES allow third-party use (flag='Y')"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig")
+                .parameters([partyId: DELEG_ALLOWED, failIfNotFound: false]).call()
+        then: "no third-party-usage rejection (a dummy-cert load failure is a caught non-error 'danger' message)"
+        !errorsContain(thirdPartyError)
+
+        when: "internal sibling delegation: delegator rolls up to the holder, flag='N'"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig")
+                .parameters([partyId: DELEG_SIBLING, failIfNotFound: false]).call()
+        then: "permitted despite the flag, because it is same-tenant rather than third-party"
+        !errorsContain(thirdPartyError)
+
+        cleanup:
+        ec.message.clearAll()
     }
 }
