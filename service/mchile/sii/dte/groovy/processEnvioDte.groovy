@@ -196,7 +196,7 @@ if (allDuplicated) {
 if (sendResponse) {
     envioRespuestaId = ec.service.sync().name("create#mchile.dte.DteEnvio").parameters(
             [envioTypeEnumId: 'Ftde-RespuestaDte', statusId: 'Ftde-Created', rutEmisor: rutReceptorCaratula, rutReceptor: rutEmisorCaratula, issuerPartyId: receiverPartyId,
-             receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, internalId: idRecepcionDte, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
+             receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
     withResponse = envioRespuestaId != null
 
     estadoGlosaMap = [0 : 'Envio Recibido Conforme', 1: 'Envio Rechazado - Error de Schema', 2: 'Envio Rechazado - Error de Firma', 3: 'Envio Rechazado - RUT Receptor No Corresponde', 90: 'Envio Rechazado - Archivo Repetido',
