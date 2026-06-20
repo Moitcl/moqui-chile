@@ -61,7 +61,8 @@ import org.moqui.Moqui
     contracts.DteTrackidCorrelationKeyContractTests.class, // Data contract: dte-trackid-correlation-key (marcarEnviados#Documentos propagates trackId + Ftd-SentAuthUnverified; canonical get#FiscalTaxDocumentListByTrackId reconciliation)
     contracts.CafAvailableFolioReadContractTests.class, // Data contract: caf-available-folio-read (CafDetail.availableFolios formula; Caf type field resolves to FiscalTaxDocumentType enum)
     contracts.EntityFilterDteTenantScopeContractTests.class, // Data contract: entity-filter-dte-tenant-scope (EntityFilter.filterMap scoping keys for FiscalTaxDocument/DteEnvio; behavioral halves blocked by ADMIN bypass — see class header)
-    contracts.CafFolioReservationKeyContractTests.class // Data contract: caf-folio-reservation-key (placeholder id == load#CafInternal key; get#Folio consumes lowest NotIssued folio in active CAF range; FiscalTaxDocumentIssuerNumber identity-tuple uniqueness)
+    contracts.CafFolioReservationKeyContractTests.class, // Data contract: caf-folio-reservation-key (placeholder id == load#CafInternal key; get#Folio consumes lowest NotIssued folio in active CAF range; FiscalTaxDocumentIssuerNumber identity-tuple uniqueness)
+    contracts.NationalTaxIdentifierLookupContractTests.class // Data contract: national-tax-identifier-lookup (PartyAndIdentification view discriminates RUT/RUN by partyIdTypeEnumId; idValue alone is not a key; IN-clause lookup is order-independent)
 ])
 class MoquiChileSuite {
     @AfterAll

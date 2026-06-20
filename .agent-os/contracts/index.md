@@ -19,7 +19,7 @@ The three MoquiChile-owned concepts that `/contract-discover` first surfaced in 
 | Slug | Kind | Status | Description |
 |------|------|--------|-------------|
 | `rut-check-digit-validity` | domain-invariant | draft | Every RUT/RUN PartyIdentification has a valid check digit; the `check#Rut` EECA rejects invalid ones. |
-| `national-tax-identifier-lookup` | domain-invariant | draft | RUT/RUN lookups use a fixed `partyIdTypeEnumId` set per use-case; read through `mchile.party.PartyAndIdentification`. |
+| `national-tax-identifier-lookup` | domain-invariant | **ENFORCED** | RUT/RUN lookups use a fixed `partyIdTypeEnumId` set per use-case; read through `mchile.party.PartyAndIdentification`. |
 | `invoice-gross-net-mode` | domain-invariant | draft | `Invoice.montosBrutos` is the single source of truth for gross/net mode; NC/ND inherit the referenced invoice's mode. |
 
 ### Discovered contracts (`/contract-discover`)
@@ -65,7 +65,8 @@ for the catalogue + Phase 2/3 ordering.
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
 `dte-codigo-referencia`, `dte-trackid-correlation-key`, `caf-available-folio-read`,
-`entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`); the other 44 are `status: draft`.
+`entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`);
+the other 43 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
