@@ -312,8 +312,8 @@
                     <set field="logEndTime" from="ec.user.nowTimestamp"/>
                     <set field="durationMs" from="logEndTime.getTime() - logStartTime.getTime()"/>
                     
-                    <service-call name="update#mchile.dte.CafAutoRequestLog" 
-                                  in-map="[logId:logId, errorMessage:errorMessage, requestEndTime:logEndTime, durationMs:durationMs]"/>
+                    <service-call name="update#mchile.dte.CafAutoRequestLog" transaction="force-new"
+                                  in-map="[logId:cafAutoRequestLog.logId, errorMessage:errorMessage, requestEndTime:logEndTime, durationMs:durationMs]"/>
                     
                     <log level="error" message="Failed to fetch CAF for party ${partyId}, document type ${fiscalTaxDocumentTypeEnumId}: ${errorMessage}"/>
             </else></if>
@@ -373,6 +373,27 @@
         <actions>
             <service-call name="delete#mchile.dte.CafAutoRequest" in-map="context" out-map="context"/>
             <set field="configDeleted" from="true"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="CafAutoRequestConfig">
+        <description>Canonical read for ONE CAF auto-request config by (partyId, fiscalTaxDocumentTypeEnumId).
+            The canonical programmatic single-config read (data contract: caf-auto-request-config) —
+            callers read through this instead of a hand-rolled entity-find-one. (The CafAutoRequest admin
+            screen reads the config list via its own form-list entity-find, which is the idiomatic
+            list-screen read of the same canonical entity.)</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="fiscalTaxDocumentTypeEnumId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="config" type="Map"/>
+            <parameter name="found" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.CafAutoRequest" value-field="configEv"/>
+            <set field="config" from="configEv?.getMap()"/>
+            <set field="found" from="configEv != null"/>
         </actions>
     </service>
 

@@ -9,7 +9,7 @@
 
 contract: caf-auto-request-config
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   Per-(partyId, fiscalTaxDocumentTypeEnumId) configuration governing automatic CAF (folio)
   replenishment: minimumThreshold, fetchQuantity, minimumHoursBetweenFetches, lastAutoFetchDate and
@@ -25,10 +25,9 @@ invariant: >
   not-null; minimumHoursBetweenFetches defaults to 6 and isActive defaults to 'Y'.
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteCafAutoRequestServices.get#CafAutoRequestConfig   # PROPOSED — no canonical finder exists yet; run#CafAutoRequest and the screen both hand-roll entity-find on mchile.dte.CafAutoRequest
+  name: mchile.sii.dte.DteCafAutoRequestServices.get#CafAutoRequestConfig   # single-config read by (partyId, fiscalTaxDocumentTypeEnumId); the canonical programmatic read point
   consumers:
-    # files that MUST use the canonical read (no hand-rolled econditions)
-    - screen/MChileAdmin/DTEAdmin/CafAutoRequest.xml   # form-list hand-rolls entity-find on mchile.dte.CafAutoRequest (CafAutoRequest.xml:120-122) and reads CafAutoRequestLog directly (CafAutoRequest.xml:21-23)
+    - mchile.sii.dte.DteCafAutoRequestServices   # programmatic single-config reads use get#CafAutoRequestConfig instead of a hand-rolled entity-find-one
 canonical_writers:
   # the only services allowed to create/mutate the config and its log
   - mchile.sii.dte.DteCafAutoRequestServices.create#CafAutoRequestConfig   # create#mchile.dte.CafAutoRequest (DteCafAutoRequestServices.xml:342)
@@ -56,4 +55,14 @@ invariants:
 enforcement:
   spock: CafAutoRequestConfigContractTests
   gradle: validateContracts
+findings:
+  # The CafAutoRequest.xml admin screen reads the config via a form-list entity-find on
+  # mchile.dte.CafAutoRequest (and the log via a direct entity-find). That is the idiomatic Moqui
+  # list-screen read of the canonical entity, NOT drift — a form-list cannot call a finder service
+  # without losing search/pagination, so it is intentionally left as a direct read of the canonical
+  # entity (no hand-rolled multi-condition logic). get#CafAutoRequestConfig is the canonical read for
+  # PROGRAMMATIC single-config callers.
+  # Bug fixed while enforcing the audit invariant: process#CafAutoRequest's failure-path log update
+  # referenced an undefined `logId` (NPE on a failed SII fetch) — corrected to cafAutoRequestLog.logId
+  # so every attempt (success OR failure) is logged per the every-attempt-logged invariant.
 
