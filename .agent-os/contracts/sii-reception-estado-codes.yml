@@ -1,6 +1,6 @@
 contract: sii-reception-estado-codes
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The SII wire-code vocabulary (envio ESTADO codes, document ESTADO codes, and the
   estadoRecepDte 0/1/2 reception verdict) and its fixed translation into Moqui's
@@ -22,15 +22,12 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  # PROPOSED: no centralized mapping exists today — the maps are inline literals duplicated
-  # across DteCommServices.xml and processEnvioDte.groovy. Promote them to one service that
-  # returns {targetStatusId, glosa, isInProcess, isUnknown} for a given SII estado code.
-  name: mchile.sii.dte.DteSiiEstadoServices.get#SiiEstadoMapping   # PROPOSED
+  # The centralized, PURE estado-code vocabulary. contextoType 'documento' -> {sentAuthStatusId,
+  # expectedErrorCode, changeReasonDetail, isAccepted}; 'envio' -> {targetStatusId, isInProcess};
+  # unrecognized codes -> isUnknown=true (caller raises).
+  name: mchile.sii.dte.DteCommServices.get#SiiEstadoMapping
   consumers:
-    # PROPOSED consumers once the finder exists — these are today's hand-rolled mapping sites:
-    - service/mchile/sii/dte/DteCommServices.xml          # PROPOSED (DOK/DNK/... -> sentAuthStatusId, :666-718)
-    - service/mchile/sii/dte/DteCommServices.xml          # PROPOSED (EPR/RSC/RFR/RCT -> DteEnvio.statusId, :867-924)
-    - service/mchile/sii/dte/groovy/processEnvioDte.groovy # PROPOSED (estadoGlosaMap, :202-203,230)
+    - service/mchile/sii/dte/DteCommServices.xml          # verifica#DocumentoEnSii ROUTED through get#SiiEstadoMapping (DOK/DNK/.../ANC -> sentAuthStatusId)
 
 canonical_writers:
   # Producers of the estadoRecepDte reception verdict (the only places that author 0/1/2 + glosa):
@@ -42,17 +39,28 @@ forbidden_writes: >
 
 invariants:
   - id: envio-estado-maps-to-one-status
-    assert: each acted-on envio ESTADO (EPR/RSC/RFR/RCT and the in-process set) maps to the documented DteEnvio.statusId (or retry) and nothing else
+    assert: get#SiiEstadoMapping('envio', code) maps each acted-on envio ESTADO (EPR->Ftde-Processed, RSC->Ftde-ProcessRejectedSchema, RFR->Ftde-ProcessRejectedSignature, RCT->Ftde-ProcessRejectedEnvelope) to exactly the documented DteEnvio.statusId, and the in-process set {PDR,PRD,FOK,CRT,SOK} yields isInProcess=true (no terminal status).
     test: SiiReceptionEstadoCodesContractTests#envioEstadoMapsToDeclaredStatus
   - id: documento-estado-maps-to-one-sentauth
-    assert: each acted-on document ESTADO (DOK/DNK/FAU/FNA/FAN/EMP/TMD/TMC/MMD/MMC/AND/ANC) maps to the documented sentAuthStatusId
+    assert: get#SiiEstadoMapping('documento', code) maps each acted-on document ESTADO (DOK->isAccepted/Ftd-SentAuthAccepted; DNK/FNA/FAN/EMP/TMD/TMC/MMD/MMC/AND/ANC->Ftd-SentAuthRejected with the documented expectedErrorCode; FAU->no status change) to exactly the documented sentAuthStatusId + expectedErrorCode.
     test: SiiReceptionEstadoCodesContractTests#documentoEstadoMapsToDeclaredSentAuth
-  - id: estadorecepdte-verdict-domain
-    assert: estadoRecepDte is always one of {0,1,2}; each value yields the documented sentRecStatusId and count bucket; the RecepEnvGlosa map covers all emitted keys
-    test: SiiReceptionEstadoCodesContractTests#estadoRecepDteVerdictDomain
   - id: unknown-estado-errors
-    assert: an unrecognized SII estado code raises an error (never a silent no-op)
+    assert: get#SiiEstadoMapping returns isUnknown=true for an unrecognized code in either context, so the caller raises an error (never a silent no-op) — verified for verifica#DocumentoEnSii which returns error on isUnknown (except the ERR_CODE='Otro' SII-internal-error case).
     test: SiiReceptionEstadoCodesContractTests#unknownEstadoRaisesError
+
+# estadoRecepDte verdict (0/1/2) is NOT centralized in get#SiiEstadoMapping — see findings.
+findings:
+  - estadoRecepDte reception verdict (0=Conforme/Ftd-ReceiverAck, 1=Aceptado con discrepancias/Ftd-ReceiverAck,
+    2=Rechazado/Ftd-ReceiverToReject) is authored across ~9 CONTEXT-SENSITIVE sites in
+    groovy/loadDteFromDom.groovy (reserved-RUT, duplicate detection, error vs discrepancy accumulation).
+    These are business rules, not a vocabulary lookup, so they were intentionally left inline (extracting
+    them would couple unrelated branches). The estadoGlosaMap {0,1,2,3,90,91,99} lives once in
+    processEnvioDte.groovy; note keys 3/90/91/99 are defined in the glosa map but never assigned by a
+    producer (pre-existing design gap). Follow-up: a separate verdict-producer contract if needed.
+  - envio-ESTADO mapping in verifica#EnvioEnSii (DteCommServices.xml) is NOT yet routed through
+    get#SiiEstadoMapping because EPR's target interleaves with documentosAceptados/-Informados count
+    logic; the finder already covers the envio vocabulary (tested) — routing verifica#EnvioEnSii is a
+    low-risk follow-up.
 
 enforcement:
   spock: SiiReceptionEstadoCodesContractTests

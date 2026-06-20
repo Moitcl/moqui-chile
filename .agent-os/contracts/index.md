@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-24 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+25 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -68,8 +68,8 @@ for the catalogue + Phase 2/3 ordering.
 `entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`,
 `rut-check-digit-validity`, `invoice-gross-net-mode`, `caf-validity-6month-window`,
 `caf-crypto-identity-payload`, `caf-folio-rollup-owner-rebind`, `caf-auto-request-config`,
-`sii-production-environment-flag`);
-the other 36 are `status: draft`.
+`sii-production-environment-flag`, `sii-reception-estado-codes`);
+the other 35 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).

@@ -598,6 +598,63 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="SiiEstadoMapping">
+        <description>Canonical SII ESTADO-code vocabulary (data contract: sii-reception-estado-codes).
+            PURE mapping (no SII call, no entity read) from a SII wire ESTADO code to its fixed Moqui target.
+            contextoType 'documento' -> {sentAuthStatusId, expectedErrorCode, changeReasonDetail, isAccepted};
+            contextoType 'envio' -> {targetStatusId, isInProcess}. Unrecognized codes return isUnknown=true
+            (callers raise the error / handle the SII-internal-error case). Callers MUST source the
+            estado->target mapping here, never re-list the codes inline.</description>
+        <in-parameters>
+            <parameter name="contextoType" required="true"/><!-- 'documento' | 'envio' -->
+            <parameter name="code" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="sentAuthStatusId"/>
+            <parameter name="targetStatusId"/>
+            <parameter name="changeReasonDetail"/>
+            <parameter name="expectedErrorCode"/>
+            <parameter name="isAccepted" type="Boolean"/>
+            <parameter name="isInProcess" type="Boolean"/>
+            <parameter name="isUnknown" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="isAccepted" from="false"/>
+            <set field="isInProcess" from="false"/>
+            <set field="isUnknown" from="false"/>
+            <if condition="contextoType == 'documento'"><then>
+                <script><![CDATA[
+                    def docMap = [
+                        DNK:['Ftd-SentAuthRejected','1','Documento Recibido por el SII pero Datos NO Coinciden con los registrados'],
+                        FAU:[null,'3','Documento No Recibido por el SII'],
+                        FNA:['Ftd-SentAuthRejected','4','Documento No Autorizado'],
+                        FAN:['Ftd-SentAuthRejected','5','Documento Anulado'],
+                        EMP:['Ftd-SentAuthRejected','6','Empresa no autorizada a Emitir Documentos Tributarios Electrónicos'],
+                        TMD:['Ftd-SentAuthRejected','10','Existe Nota de Debito que Modifica Texto Documento'],
+                        TMC:['Ftd-SentAuthRejected','11','Existe Nota de Crédito que Modifica Textos Documento'],
+                        MMD:['Ftd-SentAuthRejected','12','Existe Nota de Debito que Modifica Montos Documento'],
+                        MMC:['Ftd-SentAuthRejected','13','Existe Nota de Crédito que Modifica Montos Documento'],
+                        AND:['Ftd-SentAuthRejected','14','Existe Nota de Debito que Anula Documento'],
+                        ANC:['Ftd-SentAuthRejected','15','Existe Nota de Crédito que Anula Documento']
+                    ]
+                    if (code == 'DOK') { isAccepted = true; sentAuthStatusId = 'Ftd-SentAuthAccepted' }
+                    else if (docMap.containsKey(code)) { def m = docMap[code]; sentAuthStatusId = m[0]; expectedErrorCode = m[1]; changeReasonDetail = m[2] }
+                    else { isUnknown = true }
+                ]]></script>
+            </then><else-if condition="contextoType == 'envio'">
+                <script><![CDATA[
+                    def envioMap = [EPR:'Ftde-Processed', RSC:'Ftde-ProcessRejectedSchema', RFR:'Ftde-ProcessRejectedSignature', RCT:'Ftde-ProcessRejectedEnvelope']
+                    def inProcessCodes = ['PDR','PRD','FOK','CRT','SOK']
+                    if (envioMap.containsKey(code)) { targetStatusId = envioMap[code] }
+                    else if (inProcessCodes.contains(code)) { isInProcess = true }
+                    else { isUnknown = true }
+                ]]></script>
+            </else-if><else>
+                <return error="true" message="Unknown contextoType ${contextoType}"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="verifica" noun="DocumentoEnSii">
         <description>
             Verificación en el SII de DTE ya enviado
@@ -668,55 +725,20 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="toSentAuthStatusId" value="Ftd-SentAuthAccepted"/>
                 </then><else>
                     <log level="warn" message="Respuesta del SII para documento ${fiscalTaxDocumentId}: ${glosa} (${glosaError})"/>
-                    <if condition="status == 'DNK'"><then>
-                        <set field="changeReasonDetail" value="Documento Recibido por el SII pero Datos NO Coinciden con los registrados"/>
-                        <set field="expectedErrorCode" value="1"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </then><else-if condition="status == 'FAU'">
-                        <set field="changeReasonDetail" value="Documento No Recibido por el SII"/>
-                        <set field="expectedErrorCode" value="3"/>
-                    </else-if><else-if condition="status == 'FNA'">
-                        <set field="changeReasonDetail" value="Documento No Autorizado"/>
-                        <set field="expectedErrorCode" value="4"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'FAN'">
-                        <set field="changeReasonDetail" value="Documento Anulado"/>
-                        <set field="expectedErrorCode" value="5"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'EMP'">
-                        <set field="changeReasonDetail" value="Empresa no autorizada a Emitir Documentos Tributarios Electrónicos"/>
-                        <set field="expectedErrorCode" value="6"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'TMD'">
-                        <set field="changeReasonDetail" value="Existe Nota de Debito que Modifica Texto Documento"/>
-                        <set field="expectedErrorCode" value="10"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'TMC'">
-                        <set field="changeReasonDetail" value="Existe Nota de Crédito que Modifica Textos Documento"/>
-                        <set field="expectedErrorCode" value="11"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'MMD'">
-                        <set field="changeReasonDetail" value="Existe Nota de Debito que Modifica Montos Documento"/>
-                        <set field="expectedErrorCode" value="12"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'MMC'">
-                        <set field="changeReasonDetail" value="Existe Nota de Crédito que Modifica Montos Documento"/>
-                        <set field="expectedErrorCode" value="13"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'AND'">
-                        <set field="changeReasonDetail" value="Existe Nota de Debito que Anula Documento"/>
-                        <set field="expectedErrorCode" value="14"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="status == 'ANC'">
-                        <set field="changeReasonDetail" value="Existe Nota de Crédito que Anula Documento"/>
-                        <set field="expectedErrorCode" value="15"/>
-                        <set field="toSentAuthStatusId" value="Ftd-SentAuthRejected"/>
-                    </else-if><else-if condition="errorCode == 'Otro'">
-                        <log level="error" message="Error Interno del SII al consultar documento ${fiscalTaxDocumentId}"/>
-                    </else-if><else>
-                        <return error="true" message="Unknown status received from SII for DTE ${fiscalTaxDocumentId}: ${status}"/>
+                    <service-call name="mchile.sii.dte.DteCommServices.get#SiiEstadoMapping"
+                                  in-map="[contextoType:'documento', code:status]" out-map="estadoMap"/>
+                    <if condition="estadoMap.isUnknown"><then>
+                        <if condition="errorCode == 'Otro'"><then>
+                            <log level="error" message="Error Interno del SII al consultar documento ${fiscalTaxDocumentId}"/>
+                        </then><else>
+                            <return error="true" message="Unknown status received from SII for DTE ${fiscalTaxDocumentId}: ${status}"/>
+                        </else></if>
+                    </then><else>
+                        <set field="changeReasonDetail" from="estadoMap.changeReasonDetail"/>
+                        <set field="expectedErrorCode" from="estadoMap.expectedErrorCode"/>
+                        <set field="toSentAuthStatusId" from="estadoMap.sentAuthStatusId"/>
+                        <if condition="errorCode != expectedErrorCode"><log level="error" message="Respuesta del SII inconsistente, ESTADO ${status} y ERR_CODE ${errorCode}"/></if>
                     </else></if>
-                    <if condition="errorCode != expectedErrorCode"><log level="error" message="Respuesta del SII inconsistente, ESTADO ${status} y ERR_CODE ${errorCode}"/></if>
                 </else></if>
                 <if condition="toSentAuthStatusId">
                     <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte" for-update="true"/>
