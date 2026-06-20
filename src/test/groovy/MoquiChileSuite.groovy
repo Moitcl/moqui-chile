@@ -66,7 +66,8 @@ import org.moqui.Moqui
     contracts.RutCheckDigitValidityContractTests.class, // Data contract: rut-check-digit-validity (check#Rut EECA rejects invalid DV on PartyIdentification create/update; all seeded RUT/RUN verify clean via verify#Rut)
     contracts.InvoiceGrossNetModeContractTests.class, // Data contract: invoice-gross-net-mode (Invoice.montosBrutos is the single source of truth; NC/ND inherit referenced invoice's mode via get#InvoiceGrossNetMode; gross mode preserves IVA)
     contracts.CafValidity6MonthWindowContractTests.class, // Data contract: caf-validity-6month-window (get#MaximaFechaAutorizacion is the canonical 6-month boundary; get#Folio skips+deactivates expired CAFs; check#FolioAvailability agrees at the day boundary)
-    contracts.CafCryptoIdentityPayloadContractTests.class // Data contract: caf-crypto-identity-payload (load#CafInternal parses+stores cafFragment/privateKey/keyType/rut; get#Folio re-emits the payload; generaBoleta/Factura embed it into the TED timbre)
+    contracts.CafCryptoIdentityPayloadContractTests.class, // Data contract: caf-crypto-identity-payload (load#CafInternal parses+stores cafFragment/privateKey/keyType/rut; get#Folio re-emits the payload; generaBoleta/Factura embed it into the TED timbre)
+    contracts.CafFolioRollupOwnerRebindContractTests.class // Data contract: caf-folio-rollup-owner-rebind (get#Folio resolves the PrtOrgRollup CAF owner + rebinds the placeholder issuerPartyId to the requester; delete#Dte reverses the rebind)
 ])
 class MoquiChileSuite {
     @AfterAll
