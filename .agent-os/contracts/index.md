@@ -65,7 +65,7 @@ for the catalogue + Phase 2/3 ordering.
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
 `dte-codigo-referencia`, `dte-trackid-correlation-key`, `caf-available-folio-read`,
-`entity-filter-dte-tenant-scope`); the other 45 are `status: draft`.
+`entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`); the other 44 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -118,6 +118,12 @@ Four cross-cutting DTE contracts promoted 2026-06-19 (3 new finders + the existi
   Behavioral visibility is NOT enforced — the shared test user is ADMIN, which bypasses EntityFilters;
   enforcing the HIDDEN half needs a non-admin filtered test user (documented follow-up).
 
-> Next promotions: rest of the CAF cluster (`caf-folio-reservation-key`, `caf-validity-6month-window`,
-> `caf-crypto-identity-payload`); plus a non-admin MANTLE_USER_ORG test user to enforce the
+`caf-folio-reservation-key` promoted 2026-06-19 — ✅ `get#FolioPlaceholder` canonical read (identity-tuple
+lookup + constructed `${enumCode}-${rutNoDv}-${folio}` id); 3 invariants (id matches constructed key,
+get#Folio consumes the lowest Ftd-NotIssued in the active range, identity-tuple unique via the
+FiscalTaxDocumentIssuerNumber index). load#CafInternal idempotency is a documented finding (crypto-coupled).
+Discovered: get#Folio enforces a 6-month `fechaAutorizacion` cutoff (the `caf-validity-6month-window` draft).
+
+> Next promotions: rest of the CAF cluster (`caf-validity-6month-window` — the 6-month cutoff just
+> surfaced; `caf-crypto-identity-payload`); plus a non-admin MANTLE_USER_ORG test user to enforce the
 > `entity-filter-dte-tenant-scope` behavioral visibility half.
