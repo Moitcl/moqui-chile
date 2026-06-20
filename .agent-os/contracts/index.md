@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-25 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+26 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -68,8 +68,8 @@ for the catalogue + Phase 2/3 ordering.
 `entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`,
 `rut-check-digit-validity`, `invoice-gross-net-mode`, `caf-validity-6month-window`,
 `caf-crypto-identity-payload`, `caf-folio-rollup-owner-rebind`, `caf-auto-request-config`,
-`sii-production-environment-flag`, `sii-reception-estado-codes`);
-the other 35 are `status: draft`.
+`sii-production-environment-flag`, `sii-reception-estado-codes`, `sii-access-log-audit`);
+the other 34 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -128,6 +128,16 @@ get#Folio consumes the lowest Ftd-NotIssued in the active range, identity-tuple 
 FiscalTaxDocumentIssuerNumber index). load#CafInternal idempotency is a documented finding (crypto-coupled).
 Discovered: get#Folio enforces a 6-month `fechaAutorizacion` cutoff (the `caf-validity-6month-window` draft).
 
-> Next promotions: rest of the CAF cluster (`caf-validity-6month-window` — the 6-month cutoff just
-> surfaced; `caf-crypto-identity-payload`); plus a non-admin MANTLE_USER_ORG test user to enforce the
-> `entity-filter-dte-tenant-scope` behavioral visibility half.
+`sii-access-log-audit` promoted 2026-06-20 — ✅ new canonical finder `get#SiiAccessStatusByPurpose`
+(`SiiAccessServices.xml`) centralizes the per-(party, purpose) `SiiartSuccess` success/failure partition
+the `SiiAccess.xml` reporting screen previously hand-rolled across 4 inline queries; the screen is routed
+through it. 4 invariants green (enum taxonomy seeded; success-vs-failure-subtree partition; rows immutable —
+`EntityValue.update()` rejects create-only field mutation; finder matches the inline partition incl. the
+never-succeeded `ignore-if-empty` all-failures count). Confirmed the `SiiAccessPurpose/AuthenticationType/
+Result` enums ARE seeded — inline in the entity `<seed-data>` block (`DteEntities.xml:1502-1527`), not a
+`data/` file, which is why a `data/` grep showed nothing.
+
+> Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
+> generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);
+> plus a non-admin MANTLE_USER_ORG test user to enforce the `entity-filter-dte-tenant-scope` behavioral
+> visibility half.

@@ -1,7 +1,7 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: sii-access-log-audit
 kind: payload
-status: draft
+status: enforced
 description: >
   SiiAccessLog (mchile.sii.SiiAccessLog) is the SII-interaction audit/telemetry record written on
   every SII folio/CAF/token/authentication call. Each row classifies the interaction by a three-enum
@@ -9,7 +9,8 @@ description: >
   SiiapBhe), authenticationTypeEnumId (SiiAccessAuthenticationType: SiiaatCertificate / SiiaatPassword),
   and resultEnumId (SiiAccessResult: SiiartSuccess vs the SiiartFailure subtree, e.g. SiiartRestClientFailure /
   SiiartForbiddenFailure / SiiartPermissionFailure) — plus optional errorMessage. That enum taxonomy IS the
-  contract: writers populate it, the SII access-reporting screen reads it.
+  contract: writers populate it, the SII access-reporting screen reads it. The success-vs-failure partition
+  (resultEnumId == 'SiiartSuccess' vs the SiiartFailure subtree) is now centralized in a canonical finder.
 
 # payload shape (the create#SiiAccessLog parameter map / the SiiAccessLog row)
 schema:
@@ -22,40 +23,53 @@ schema:
     resultEnumId:             { type: string, maps_to: SiiAccessLog.resultEnumId }       # Enumeration enumTypeId=SiiAccessResult (SiiartSuccess | SiiartFailure subtree)
     errorMessage:             { type: string, maps_to: SiiAccessLog.errorMessage }       # optional, populated on failure results
 
-# the only call that should create these rows
+# the only call that should create these rows (implicit entity auto create-service; no explicit definition)
 producers:
-  - mchile.sii.create#SiiAccessLog   # auto create#-service for entity mchile.sii.SiiAccessLog; invoked (requireNewTransaction) by:
-                                     #   service/mchile/sii/SIIServices.xml:103,106,171,188
-                                     #   service/mchile/sii/dte/DteFolioServices.xml:410,425,470,520,610,647,654,743,751,913,921
-                                     #   moit-dte/screen/MoitDteAdmin/BoletasHonorarios/ValidateSiiPassword.xml:34
+  - mchile.sii.create#SiiAccessLog   # auto create#-service for entity mchile.sii.SiiAccessLog (DteEntities.xml:1485-1528),
+                                     # always invoked .requireNewTransaction(true). Call sites:
+                                     #   service/mchile/sii/SIIServices.xml:97,103,106,152,171,188
+                                     #   service/mchile/sii/dte/DteFolioServices.xml:432,444,459,504,554,644,681,688,777,785,947,955
+                                     #   ../moit-dte/screen/MoitDteAdmin/BoletasHonorarios/ValidateSiiPassword.xml
 
-# who reads the audit trail (must use the enum taxonomy, not raw text)
+# who reads the audit trail (must use the enum taxonomy + canonical partition, not raw inline econditions)
 consumers:
-  - ../../../moit-dte/screen/MoitDteSiteAdmin/TenantManagement/SiiAccess.xml   # lines 91-124: section-iterate over SiiAccessPurpose enumIds, entity-find/entity-find-count on SiiAccessLog predicating resultEnumId == 'SiiartSuccess' vs != 'SiiartSuccess'
+  - ../moit-dte/screen/MoitDteSiteAdmin/TenantManagement/SiiAccess.xml   # section-iterate "AccessByPurpose" over the
+                                     # hard-coded purpose list ['SiiapConsultaDte','SiiapPortalMipyme','SiiapConsultaCesiones','SiiapBhe'];
+                                     # ROUTED through get#SiiAccessStatusByPurpose (was 4 inline entity-find/-count per purpose, l.94-124)
 
-# canonical read — NONE today; the reporting screen hand-rolls econditions against the base entity
+# canonical read — the centralized per-(party,purpose) status finder; encapsulates the SiiartSuccess success/failure partition
 canonical_read:
-  type: none-yet
-  name: mchile.sii.SiiAccessServices.get#SiiAccessStatusByPurpose   # PROPOSED — no view-entity or finder exists yet; today SiiAccess.xml issues 4 ad-hoc entity-find/-count per purpose. TODO: pin verb#Noun once the finder/view-entity is created.
+  type: finder-service
+  name: mchile.sii.SiiAccessServices.get#SiiAccessStatusByPurpose
+  # in: partyId, purposeEnumId -> out: firstSuccessfulDate, lastSuccessfulDate, failCountSinceSuccess,
+  #     lastUnsuccessfulDate, lastUnsuccessfulMessage (failCountSinceSuccess counts result != SiiartSuccess
+  #     after lastSuccessfulDate, or ALL failures when never succeeded — null-safe boundary).
+  consumers:
+    - ../moit-dte/screen/MoitDteSiteAdmin/TenantManagement/SiiAccess.xml
 
 forbidden_writes: >
   No service may create a SiiAccessLog row with a purposeEnumId / authenticationTypeEnumId / resultEnumId
   outside the seeded SiiAccessPurpose / SiiAccessAuthenticationType / SiiAccessResult enumerations
-  (DteEntities.xml:1492-1517). Rows are create-only/immutable (all data fields create-only="true") — no
+  (DteEntities.xml:1502-1527). Rows are create-only/immutable (all data fields create-only="true") — no
   service may update or delete a SiiAccessLog after creation. SiiAccessLog is audit/telemetry ONLY: it must
   NOT be read as, or conflated with, the dte-envio / dte-sent-auth / dte-sent-rec DTE status machines.
+  Readers MUST NOT re-implement the success/failure partition inline; they must go through
+  get#SiiAccessStatusByPurpose so 'SiiartSuccess'-vs-failure stays defined in one place.
 
 invariants:
   - id: sii-access-enums-seeded
     assert: Every purposeEnumId / authenticationTypeEnumId / resultEnumId written by create#SiiAccessLog resolves to an Enumeration of the matching SiiAccessPurpose / SiiAccessAuthenticationType / SiiAccessResult EnumerationType present in the active seed.
-    test: SiiAccessLogAuditContractTests#writtenEnumsAreSeeded   # PROPOSED — test class not yet created
+    test: SiiAccessLogAuditContractTests#writtenEnumsAreSeeded
   - id: sii-access-result-success-predicate
-    assert: The reporting "success vs failure" partition is exactly resultEnumId == 'SiiartSuccess' vs the SiiartFailure subtree; SiiartSuccess and at least one SiiartFailure child are seeded, and SiiAccess.xml predicates only on that distinction.
-    test: SiiAccessLogAuditContractTests#successFailurePartitionHolds   # PROPOSED — test class not yet created
+    assert: The reporting "success vs failure" partition is exactly resultEnumId == 'SiiartSuccess' vs the SiiartFailure subtree; SiiartSuccess and at least one SiiartFailure child are seeded, and the partition is defined only via get#SiiAccessStatusByPurpose.
+    test: SiiAccessLogAuditContractTests#successFailurePartitionHolds
   - id: sii-access-row-immutable
     assert: A SiiAccessLog row is create-only — its purpose/authenticationType/result/errorMessage cannot be mutated after creation.
-    test: SiiAccessLogAuditContractTests#rowIsImmutable   # PROPOSED — test class not yet created
+    test: SiiAccessLogAuditContractTests#rowIsImmutable
+  - id: sii-access-canonical-read-agrees
+    assert: get#SiiAccessStatusByPurpose(partyId, purposeEnumId) returns firstSuccessfulDate/lastSuccessfulDate from the SiiartSuccess rows, failCountSinceSuccess counting result != SiiartSuccess after the last success (all failures when never succeeded), and lastUnsuccessfulDate/Message from the latest non-SiiartSuccess row — matching the partition the SiiAccess.xml screen previously computed inline.
+    test: SiiAccessLogAuditContractTests#finderMatchesInlinePartition
 
 enforcement:
-  spock: SiiAccessLogAuditContractTests   # PROPOSED — test class not yet created
+  spock: SiiAccessLogAuditContractTests
   gradle: validateContracts

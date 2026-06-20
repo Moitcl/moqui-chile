@@ -69,6 +69,7 @@ import org.moqui.Moqui
     contracts.CafCryptoIdentityPayloadContractTests.class, // Data contract: caf-crypto-identity-payload (load#CafInternal parses+stores cafFragment/privateKey/keyType/rut; get#Folio re-emits the payload; generaBoleta/Factura embed it into the TED timbre)
     contracts.CafFolioRollupOwnerRebindContractTests.class, // Data contract: caf-folio-rollup-owner-rebind (get#Folio resolves the PrtOrgRollup CAF owner + rebinds the placeholder issuerPartyId to the requester; delete#Dte reverses the rebind)
     contracts.CafAutoRequestConfigContractTests.class, // Data contract: caf-auto-request-config (run#CafAutoRequest scans only isActive=Y configs, honors rate limit + threshold; process#CafAutoRequest logs every attempt; get#CafAutoRequestConfig canonical read)
+    contracts.SiiAccessLogAuditContractTests.class, // Data contract: sii-access-log-audit (SiiAccessLog append-only ledger; enum vocabulary seeded; SiiartSuccess vs SiiartFailure subtree partition centralized in get#SiiAccessStatusByPurpose; rows immutable)
     contracts.SiiProductionEnvironmentFlagContractTests.class, // Data contract: sii-production-environment-flag (resolve#IsProductionFlags derives flag = systemIsProduction && PartySetting; nearest-ancestor PrtOrgRollup inheritance with own-setting-wins)
     contracts.SiiReceptionEstadoCodesContractTests.class // Data contract: sii-reception-estado-codes (get#SiiEstadoMapping centralizes SII envio/documento ESTADO -> Moqui status vocabulary; verifica#DocumentoEnSii routed through it; unknown codes flagged)
 ])
