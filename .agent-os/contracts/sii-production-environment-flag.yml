@@ -1,7 +1,7 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: sii-production-environment-flag
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The per-party SII environment flags (dteIsProduction / boletaIsProduction / bheIsProduction,
   plus the global systemIsProduction). They select which SII endpoint host every outbound DTE
@@ -61,15 +61,32 @@ forbidden_writes: >
 
 invariants:
   - id: flag-is-system-and-setting
-    assert: resolve#IsProductionFlags returns each flag == (systemIsProduction && that-type PartySetting settingValue=='true'); false whenever systemIsProduction is false regardless of PartySetting.
-    test: SiiProductionEnvironmentFlagContractTests#flagIsSystemAndSetting   # PROPOSED
-  - id: host-matches-flag
-    assert: Every SII-host selection site maps production->palena.sii.cl and certification->maullin.sii.cl consistently (DteFolioServices request#NewCaf, enviaSiiEnvioDte upload, DteCommServices verifica/seed branches).
-    test: SiiProductionEnvironmentFlagContractTests#hostMatchesFlag           # PROPOSED
-  - id: send-gated-on-system-production
-    assert: create#EnvioDteReceiver only schedules send#PendingEnvioDteReceiver when systemIsProduction is true.
-    test: SiiProductionEnvironmentFlagContractTests#sendGatedOnSystemProduction # PROPOSED
+    assert: resolve#IsProductionFlags returns each flag == (systemIsProduction && that-type PartySetting settingValue=='true'); false whenever systemIsProduction is false regardless of PartySetting (production is impossible for a party while the system runs in certification mode).
+    test: SiiProductionEnvironmentFlagContractTests#flagIsSystemAndSetting
+  - id: flag-inherits-nearest-ancestor-setting
+    assert: The per-type PartySetting is resolved nearest-ancestor-first over PrtOrgRollup — a descendant with no own moit.dte.{Dte,Boleta,Bhe}IsProduction setting inherits the nearest ancestor's value, and the descendant's OWN setting (even 'false') overrides the ancestor's.
+    test: SiiProductionEnvironmentFlagContractTests#flagInheritsNearestAncestorSetting
+
+# host-matches-flag and send-gated-on-system-production are documented (findings) rather than unit-tested:
+# the host-selection / send-gating sites invoke live SII (palena/maullin SOAP + uploads), so they are
+# enforced STRUCTURALLY by already deriving from the canonical reads, not by a Spock assertion. See findings.
+findings:
+  - DteFolioServices.xml host selection (request#NewCaf / list#IssuedCafs / import#CafFromFile) already
+    derives the host from check#ProductionEnvironment's per-party maps (isProduction ? palena : maullin) —
+    compliant, not drift.
+  - enviaSiiEnvioDte.groovy upload URL derives palena/maullin from dteIsProduction, which load#DteConfig
+    sets via resolve#IsProductionFlags — compliant.
+  - DteCommServices.xml uses INTENTIONAL separate Production/Certification SOAP service definitions
+    (verifica#…/get#Seed…/get#Token…) with hard-coded palena/maullin endpoints; the get#Token/get#Seed
+    routers dispatch on the dteIsProduction flag. This is by design (remote-xml-soap binds a fixed URL),
+    not a hand-rolled host literal to refactor.
+  - PartySettingType rows moit.dte.{Dte,Boleta,Bhe}IsProduction are seeded cross-component in
+    moit-erp/data/ABAPreferenceData.xml (see seed_writers); the contract test provisions them create-if-absent
+    because the MoquiChile test data set does not load moit-erp seed.
+
+seed_writers:
+  - component://moit-erp/data/ABAPreferenceData.xml   # PartySettingType moit.dte.{Dte,Boleta,Bhe}IsProduction
 
 enforcement:
-  spock: SiiProductionEnvironmentFlagContractTests   # PROPOSED — not yet created under src/test/groovy/contracts/
+  spock: SiiProductionEnvironmentFlagContractTests
   gradle: validateContracts

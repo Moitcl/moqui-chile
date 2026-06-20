@@ -68,7 +68,8 @@ import org.moqui.Moqui
     contracts.CafValidity6MonthWindowContractTests.class, // Data contract: caf-validity-6month-window (get#MaximaFechaAutorizacion is the canonical 6-month boundary; get#Folio skips+deactivates expired CAFs; check#FolioAvailability agrees at the day boundary)
     contracts.CafCryptoIdentityPayloadContractTests.class, // Data contract: caf-crypto-identity-payload (load#CafInternal parses+stores cafFragment/privateKey/keyType/rut; get#Folio re-emits the payload; generaBoleta/Factura embed it into the TED timbre)
     contracts.CafFolioRollupOwnerRebindContractTests.class, // Data contract: caf-folio-rollup-owner-rebind (get#Folio resolves the PrtOrgRollup CAF owner + rebinds the placeholder issuerPartyId to the requester; delete#Dte reverses the rebind)
-    contracts.CafAutoRequestConfigContractTests.class // Data contract: caf-auto-request-config (run#CafAutoRequest scans only isActive=Y configs, honors rate limit + threshold; process#CafAutoRequest logs every attempt; get#CafAutoRequestConfig canonical read)
+    contracts.CafAutoRequestConfigContractTests.class, // Data contract: caf-auto-request-config (run#CafAutoRequest scans only isActive=Y configs, honors rate limit + threshold; process#CafAutoRequest logs every attempt; get#CafAutoRequestConfig canonical read)
+    contracts.SiiProductionEnvironmentFlagContractTests.class // Data contract: sii-production-environment-flag (resolve#IsProductionFlags derives flag = systemIsProduction && PartySetting; nearest-ancestor PrtOrgRollup inheritance with own-setting-wins)
 ])
 class MoquiChileSuite {
     @AfterAll
