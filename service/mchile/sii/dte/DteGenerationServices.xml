@@ -267,10 +267,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <econdition field-name="fiscalTaxDocumentNumber" from="preCheckRef.folio as Integer"/>
                     </entity-find>
                     <if condition="refDteList &amp;&amp; refDteList.first.invoiceId">
-                        <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="refInvoice"
-                            auto-field-map="[invoiceId:refDteList.first.invoiceId]"/>
-                        <!-- Use montosBrutos field, with type-based fallback for existing data without the field -->
-                        <if condition="refInvoice?.montosBrutos == 'Y' || (refInvoice?.montosBrutos == null &amp;&amp; preCheckRef.fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
+                        <!-- Inherit gross/net mode from the referenced invoice via the canonical read
+                             (data contract: invoice-gross-net-mode) -->
+                        <service-call name="mchile.sii.dte.DteGenerationServices.get#InvoiceGrossNetMode"
+                            in-map="[invoiceId:refDteList.first.invoiceId, fallbackFiscalTaxDocumentTypeEnumId:preCheckRef.fiscalTaxDocumentTypeEnumId]"
+                            out-map="grossModeMap"/>
+                        <if condition="grossModeMap.useGrossMode">
                             <set field="useGrossMode" from="true"/>
                             <set field="generarXmlMontosBrutos" from="true"/>
                             <set field="preciosIncluyenIva" from="false"/>
@@ -471,6 +473,34 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="systemProd"/>
                 <script>if (systemProd.systemIsProduction) ec.service.special().name("mchile.sii.dte.DteCommServices.start#EnviaEnvioDteToSiiJob").parameter("envioIdList", envioIdList).registerOnCommit()</script>
             </if>
+        </actions>
+    </service>
+
+    <service verb="get" noun="InvoiceGrossNetMode">
+        <description>Canonical read for the gross-vs-net amount mode of an invoice/DTE (data contract:
+            invoice-gross-net-mode). Reads the persisted Invoice.montosBrutos flag — the single source of
+            truth. For legacy rows where the flag is null, falls back to type-based inference from the
+            optional fallbackFiscalTaxDocumentTypeEnumId (Boletas Ftdt-39 / Ftdt-41 are gross). No caller
+            may re-derive mode from DTE type when montosBrutos is set; type inference is the legacy
+            fallback only.</description>
+        <in-parameters>
+            <parameter name="invoiceId" required="true"/>
+            <parameter name="fallbackFiscalTaxDocumentTypeEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="montosBrutos"/>
+            <parameter name="useGrossMode" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
+            <if condition="invoice?.montosBrutos == 'Y'"><then>
+                <set field="useGrossMode" from="true"/>
+            </then><else-if condition="invoice?.montosBrutos == 'N'">
+                <set field="useGrossMode" from="false"/>
+            </else-if><else>
+                <set field="useGrossMode" from="fallbackFiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41']"/>
+            </else></if>
+            <set field="montosBrutos" from="useGrossMode ? 'Y' : 'N'"/>
         </actions>
     </service>
 

@@ -21,12 +21,9 @@
     <transition-include name="downloadCaf" location="component://MoquiChile/template/dte/DteTransitions.xml"/>
 
     <actions>
-        <set field="mesesDuracionCaf" from="6"/>
-        <script>
-            Calendar cal = Calendar.instance
-            cal.add(Calendar.MONTH, -mesesDuracionCaf)
-            maxFechaAutorizacion = new java.sql.Date(cal.time.time)
-        </script>
+        <!-- 6-month validity floor from the canonical source (data contract: caf-validity-6month-window) -->
+        <service-call name="mchile.sii.dte.DteFolioServices.get#MaximaFechaAutorizacion" out-map="boundaryMap"/>
+        <set field="maxFechaAutorizacion" from="new java.sql.Date(boundaryMap.maximaFechaAutorizacion.time)"/>
         <service-call name="mchile.sii.dte.DteInfoServices.get#DteGeneratorParties"
                       in-map="[partyIdList:filterOrgIds]" out-map="dteGenResult"/>
         <set field="dteGenPartyIdList" from="dteGenResult.dteConfigPartyIdList"/>
@@ -75,12 +72,10 @@
                 </search-form-inputs>
             </entity-find>
             <row-actions>
-                <script>
-                    Calendar cal = Calendar.instance
-                    cal.setTimeInMillis(fechaAutorizacion.time)
-                    cal.add(Calendar.MONTH, mesesDuracionCaf)
-                    fechaExpiracion = new java.sql.Date(cal.time.time)
-                </script>
+                <!-- per-row expiry from the canonical source (data contract: caf-validity-6month-window) -->
+                <service-call name="mchile.sii.dte.DteFolioServices.get#FechaMaximaValidez"
+                              in-map="[fechaAutorizacion:fechaAutorizacion]" out-map="validezMap"/>
+                <set field="fechaExpiracion" from="validezMap.fechaMaximaValidez"/>
             </row-actions>
             <field name="cafId">
                 <header-field show-order-by="true"><text-line size="6"/></header-field>

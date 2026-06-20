@@ -62,7 +62,10 @@ import org.moqui.Moqui
     contracts.CafAvailableFolioReadContractTests.class, // Data contract: caf-available-folio-read (CafDetail.availableFolios formula; Caf type field resolves to FiscalTaxDocumentType enum)
     contracts.EntityFilterDteTenantScopeContractTests.class, // Data contract: entity-filter-dte-tenant-scope (EntityFilter.filterMap scoping keys for FiscalTaxDocument/DteEnvio; behavioral halves blocked by ADMIN bypass — see class header)
     contracts.CafFolioReservationKeyContractTests.class, // Data contract: caf-folio-reservation-key (placeholder id == load#CafInternal key; get#Folio consumes lowest NotIssued folio in active CAF range; FiscalTaxDocumentIssuerNumber identity-tuple uniqueness)
-    contracts.NationalTaxIdentifierLookupContractTests.class // Data contract: national-tax-identifier-lookup (PartyAndIdentification view discriminates RUT/RUN by partyIdTypeEnumId; idValue alone is not a key; IN-clause lookup is order-independent)
+    contracts.NationalTaxIdentifierLookupContractTests.class, // Data contract: national-tax-identifier-lookup (PartyAndIdentification view discriminates RUT/RUN by partyIdTypeEnumId; idValue alone is not a key; IN-clause lookup is order-independent)
+    contracts.RutCheckDigitValidityContractTests.class, // Data contract: rut-check-digit-validity (check#Rut EECA rejects invalid DV on PartyIdentification create/update; all seeded RUT/RUN verify clean via verify#Rut)
+    contracts.InvoiceGrossNetModeContractTests.class, // Data contract: invoice-gross-net-mode (Invoice.montosBrutos is the single source of truth; NC/ND inherit referenced invoice's mode via get#InvoiceGrossNetMode; gross mode preserves IVA)
+    contracts.CafValidity6MonthWindowContractTests.class // Data contract: caf-validity-6month-window (get#MaximaFechaAutorizacion is the canonical 6-month boundary; get#Folio skips+deactivates expired CAFs; check#FolioAvailability agrees at the day boundary)
 ])
 class MoquiChileSuite {
     @AfterAll

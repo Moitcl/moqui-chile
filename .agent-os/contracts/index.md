@@ -18,9 +18,9 @@ The three MoquiChile-owned concepts that `/contract-discover` first surfaced in 
 
 | Slug | Kind | Status | Description |
 |------|------|--------|-------------|
-| `rut-check-digit-validity` | domain-invariant | draft | Every RUT/RUN PartyIdentification has a valid check digit; the `check#Rut` EECA rejects invalid ones. |
+| `rut-check-digit-validity` | domain-invariant | **ENFORCED** | ✅ Every RUT/RUN PartyIdentification has a valid check digit; the `check#Rut` EECA (run-before on PartyIdentification create/update) rejects an invalid DV via `verify#Rut`. 2 invariant tests (rejects-invalid-dv with EECA active + all seeded RUT/RUN verify clean). |
 | `national-tax-identifier-lookup` | domain-invariant | **ENFORCED** | RUT/RUN lookups use a fixed `partyIdTypeEnumId` set per use-case; read through `mchile.party.PartyAndIdentification`. |
-| `invoice-gross-net-mode` | domain-invariant | draft | `Invoice.montosBrutos` is the single source of truth for gross/net mode; NC/ND inherit the referenced invoice's mode. |
+| `invoice-gross-net-mode` | domain-invariant | **ENFORCED** | ✅ `Invoice.montosBrutos` is the single source of truth for gross/net mode; NC/ND inherit the referenced invoice's mode. New canonical read `get#InvoiceGrossNetMode` (persisted flag + legacy type fallback); the inline NC/ND-inheritance consumer routed through it. 2 invariant tests (end-to-end NC inheritance + read; gross-mode preserves IVA / no tax recalc). |
 
 ### Discovered contracts (`/contract-discover`)
 
@@ -60,13 +60,14 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-15 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+20 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
 `dte-codigo-referencia`, `dte-trackid-correlation-key`, `caf-available-folio-read`,
-`entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`);
-the other 43 are `status: draft`.
+`entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`,
+`rut-check-digit-validity`, `invoice-gross-net-mode`, `caf-validity-6month-window`);
+the other 40 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
