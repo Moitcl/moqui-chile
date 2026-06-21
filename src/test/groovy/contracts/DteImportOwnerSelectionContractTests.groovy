@@ -26,32 +26,34 @@ import java.sql.Timestamp
  *   - resolves receiverPartyId via get#PartyIdByRut(idValue=envio.rutReceptor, createUnknown:false,
  *                                                   failOnDuplicate:true, failOnNotFound:false, roleTypeId:'OrgInternal')
  *   - issuerInternalRole/receiverInternalRole via get#IsPartyOrgInternal (OrgInternal PartyRole existence)
- *   - if issuerInternalRole:   reads PartySetting DteLoadUseReceiverAsOwner on the ISSUER  -> setIssuerOwnerPartyId
- *   - if receiverInternalRole: reads PartySetting DteLoadUseReceiverAsOwner on the RECEIVER -> setReceiverOwnerPartyId
- *     (KNOWN BUG documented in the contract findings: DteLoadUseIssuerAsOwner is NEVER read —
- *      so this test deliberately does NOT exercise the issuer flag.)
- *   - owner selection:
- *       if setReceiverOwnerPartyId -> if issuerInternalRole RETURN ERROR
- *                                       "No se puede dejar como owner tanto a receptor como emisor!"
- *                                     else owner = receiverPartyId
- *       else-if issuerInternalRole -> owner = issuerPartyId
+ *   - SYMMETRIC flag read (bug fix): reads PartySetting DteLoadUseIssuerAsOwner on the ISSUER and
+ *     DteLoadUseReceiverAsOwner on the RECEIVER.
+ *   - owner selection (symmetric precedence):
+ *       if BOTH flags 'Y' -> RETURN ERROR "No se puede dejar como owner tanto a receptor como emisor!"
+ *       else-if receiver flagged -> owner = receiverPartyId
+ *       else-if issuer flagged   -> owner = issuerPartyId
+ *       else (neither flagged)   -> default = issuer-when-internal
  *   - walks owner up PrtOrgRollup (relationshipTypeEnumId='PrtOrgRollup', date-filtered,
  *     excluding self-references) to the single top ancestor -> organizationPartyIdAsOwnerWhenCreating
  *   - out: issuerPartyId, receiverPartyId, organizationPartyIdAsOwnerWhenCreating
  *
- * THREE INVARIANTS (method names match the YAML):
+ * FOUR INVARIANTS (method names match the YAML):
  *   1. settingValuesAreYorN
  *        Trivial seed check: PartySettingType DteLoadUseReceiverAsOwner and DteLoadUseIssuerAsOwner
  *        exist with defaultValue='N' (data/AAAInstallData.xml:58-59). No fixtures.
  *   2. issuerAndReceiverOwnerMutuallyExclusive
  *        issuer (OrgInternal) + receiver (OrgInternal); DteEnvio rutEmisor=issuer, rutReceptor=receiver;
- *        DteLoadUseReceiverAsOwner='Y' on the RECEIVER. Calling the finder hard-errors because the
- *        receiver is flagged AND the issuer is internal -> "owner tanto a receptor como emisor".
+ *        BOTH flags 'Y' (DteLoadUseReceiverAsOwner on the RECEIVER AND DteLoadUseIssuerAsOwner on the
+ *        ISSUER). Calling the finder hard-errors -> "owner tanto a receptor como emisor". This guards
+ *        the bug fix: the error fires ONLY when BOTH flags are set, so the issuer flag MUST be read.
  *   3. ownerResolvesToTopAncestor
  *        receiver (OrgInternal) with DteLoadUseReceiverAsOwner='Y' and a PrtOrgRollup chain
- *        receiver -> parent -> TOP; issuer that is NOT OrgInternal (so the mutual-exclusivity branch
- *        does NOT fire). organizationPartyIdAsOwnerWhenCreating must equal the TOP ancestor partyId,
- *        not the receiver itself.
+ *        receiver -> parent -> TOP; issuer that is NOT OrgInternal. organizationPartyIdAsOwnerWhenCreating
+ *        must equal the TOP ancestor partyId, not the receiver itself.
+ *   4. receiverFlagPrecedenceWithInternalIssuer
+ *        receiver (OrgInternal, NO rollup parent) flagged DteLoadUseReceiverAsOwner='Y'; issuer
+ *        (OrgInternal) NOT flagged. The case the bug fix flips: previously a spurious error, now NO
+ *        error and the receiver is selected as owner (top ancestor IS the receiver, no rollup chain).
  *
  * RUTs (all fresh, unique to THIS class, mod-11 DV verified):
  *   test2 issuer   64567890-7   (sum 191; 191%11=4; DV=11-4=7)
@@ -60,6 +62,8 @@ import java.sql.Timestamp
  *   test3 chain top    67890123-7   (sum 158; 158%11=4; DV=11-4=7)   -- on taTopPartyId (expected owner)
  *   test3 receiver 68901234-5   (sum 127; 127%11=6; DV=11-6=5)   -- unique + OrgInternal -> failOnDuplicate:true safe
  *   test3 issuer   69012345-2   (sum 86;  86%11=9;  DV=11-9=2)   -- party WITHOUT OrgInternal role
+ *   test4 issuer   70123456-1   (sum 98;  98%11=10; DV=11-10=1)  -- OrgInternal, NOT flagged
+ *   test4 receiver 71234567-5   (sum 127; 127%11=6; DV=11-6=5)   -- unique + OrgInternal -> failOnDuplicate:true safe; flagged owner, no rollup parent
  *
  * Sequence band: 71500 (Party) — verified free against the suite (CafAutoRequest/CafValidity use 71000,
  * CafFolioRollup uses 77100; 71500 sits in an unused gap). DteEnvio uses 71600 (no other class bases
@@ -81,10 +85,21 @@ class DteImportOwnerSelectionContractTests extends Specification {
     @Shared String parentRut = "66789012-8"
     @Shared String topRut = "67890123-7"
 
+    // Fresh RUTs for the receiver-flag-precedence test (test 4) — distinct from all above.
+    //   rp issuer   70123456-1  (sum 98;  98%11=10; DV=11-10=1)
+    //   rp receiver 71234567-5  (sum 127; 127%11=6; DV=11-6=5)
+    @Shared String rpIssuerRut = "70123456-1"
+    @Shared String rpReceiverRut = "71234567-5"
+
     // -- Fixture for the mutual-exclusivity test (test 2): both parties internal --
     @Shared String meIssuerPartyId
     @Shared String meReceiverPartyId
     @Shared String meEnvioId
+
+    // -- Fixture for the receiver-flag-precedence test (test 4): both internal, only receiver flagged --
+    @Shared String rpIssuerPartyId      // issuer (OrgInternal) — NOT flagged
+    @Shared String rpReceiverPartyId    // receiver (OrgInternal, NO rollup parent) — flagged owner
+    @Shared String rpEnvioId
 
     // -- Fixture for the top-ancestor test (test 3): receiver internal (+rollup), issuer NOT internal --
     @Shared String taIssuerPartyId      // issuer party WITHOUT OrgInternal role
@@ -104,12 +119,28 @@ class DteImportOwnerSelectionContractTests extends Specification {
         ec.transaction.begin(null)
         try {
             // ===== Test-2 fixture (committed): issuer (OrgInternal,RUT) + receiver (OrgInternal,RUT) =====
-            // DteEnvio rutEmisor=issuerRut, rutReceptor=receiverRut; receiver flagged DteLoadUseReceiverAsOwner='Y'.
+            // DteEnvio rutEmisor=issuerRut, rutReceptor=receiverRut. BOTH flags set:
+            // receiver DteLoadUseReceiverAsOwner='Y' AND issuer DteLoadUseIssuerAsOwner='Y'.
+            // Under the symmetric logic the hard-error fires ONLY when BOTH flags are 'Y', so this
+            // case now genuinely requires the issuer flag to be READ (it guards the bug fix).
             meIssuerPartyId = createInternalOrg("ME Issuer Test DIOS", issuerRut)
             meReceiverPartyId = createInternalOrg("ME Receiver Test DIOS", receiverRut)
             ec.service.sync().name("create#mantle.party.PartySetting").parameters([
                     partyId: meReceiverPartyId, partySettingTypeId: "DteLoadUseReceiverAsOwner", settingValue: "Y"]).call()
+            ec.service.sync().name("create#mantle.party.PartySetting").parameters([
+                    partyId: meIssuerPartyId, partySettingTypeId: "DteLoadUseIssuerAsOwner", settingValue: "Y"]).call()
             meEnvioId = createEnvio(issuerRut, receiverRut)
+
+            // ===== Test-4 fixture (committed): receiver-flag precedence with an internal-but-unflagged issuer =====
+            // The case the bug fix flips: previously a spurious error, now selects the receiver.
+            // receiver (OrgInternal, NO rollup parent) flagged DteLoadUseReceiverAsOwner='Y';
+            // issuer (OrgInternal) with NO DteLoadUseIssuerAsOwner setting. Expect NO error and
+            // owner = receiver itself (no rollup chain -> top ancestor IS the receiver).
+            rpIssuerPartyId = createInternalOrg("RP Issuer Test DIOS", rpIssuerRut)
+            rpReceiverPartyId = createInternalOrg("RP Receiver Test DIOS", rpReceiverRut)
+            ec.service.sync().name("create#mantle.party.PartySetting").parameters([
+                    partyId: rpReceiverPartyId, partySettingTypeId: "DteLoadUseReceiverAsOwner", settingValue: "Y"]).call()
+            rpEnvioId = createEnvio(rpIssuerRut, rpReceiverRut)
 
             // ===== Test-3 PARTIES (committed) — RUTs/flag/rollup/envío are added INSIDE the test tx =====
             // issuer: NO OrgInternal role -> get#IsPartyOrgInternal=false -> mutual-exclusivity branch
@@ -167,11 +198,12 @@ class DteImportOwnerSelectionContractTests extends Specification {
         ec.artifactExecution.disableAuthz()
         ec.transaction.begin(null)
         try {
-            for (String eid : [meEnvioId, taEnvioId]) {
+            for (String eid : [meEnvioId, taEnvioId, rpEnvioId]) {
                 if (eid) ec.entity.find("mchile.dte.DteEnvio").condition("envioId", eid).deleteAll()
             }
             List<String> pids = [meIssuerPartyId, meReceiverPartyId,
-                                 taIssuerPartyId, taReceiverPartyId, taParentPartyId, taTopPartyId].findAll { it }
+                                 taIssuerPartyId, taReceiverPartyId, taParentPartyId, taTopPartyId,
+                                 rpIssuerPartyId, rpReceiverPartyId].findAll { it }
             // Rollup relationships first (FK to Party), then party-scoped child rows, then Party.
             for (String pid : pids) {
                 ec.entity.find("mantle.party.PartyRelationship").condition("fromPartyId", pid).deleteAll()
@@ -221,13 +253,27 @@ class DteImportOwnerSelectionContractTests extends Specification {
     }
 
     def "issuerAndReceiverOwnerMutuallyExclusive"() {
-        when: "the finder runs on an envío whose receiver is flagged owner AND whose issuer is internal"
+        when: "the finder runs on an envío whose receiver AND issuer are BOTH flagged owner (both internal)"
         ec.service.sync().name("mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio")
                 .parameters([envioId: meEnvioId]).call()
 
-        then: "the service hard-errors: receiver and issuer cannot both be owner"
+        then: "the service hard-errors: receiver and issuer cannot both be owner (issuer flag IS read)"
         ec.message.hasError()
         ec.message.errorsString.contains("owner tanto a receptor como emisor")
+    }
+
+    def "receiverFlagPrecedenceWithInternalIssuer"() {
+        when: "the finder runs on an envío whose receiver is flagged owner and whose issuer is internal but UNFLAGGED"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio")
+                .parameters([envioId: rpEnvioId]).call()
+
+        then: "no error: only the receiver is flagged, so receiver precedence applies (the bug-fix case)"
+        !ec.message.hasError()
+
+        and: "the receiver is selected as owner; with no rollup parent the top ancestor IS the receiver"
+        result.receiverPartyId == rpReceiverPartyId
+        result.issuerPartyId == rpIssuerPartyId
+        result.organizationPartyIdAsOwnerWhenCreating == rpReceiverPartyId
     }
 
     def "ownerResolvesToTopAncestor"() {

@@ -10,9 +10,12 @@ invariant: >
   When an inbound DTE is imported via the envío-processing path, the owning org
   (organizationPartyIdAsOwnerWhenCreating) is chosen from the issuer/receiver
   internal-org PartyRoles, optionally overridden by the per-party owner-selection
-  PartySetting flag. The setting value is constrained to 'Y'/'N' (default 'N'),
-  and the two flags are mutually exclusive for a single envío — issuer and receiver
-  may not both be marked as owner (the service hard-errors in that case). After
+  PartySetting flag (DteLoadUseIssuerAsOwner on the issuer, DteLoadUseReceiverAsOwner on the
+  receiver). The setting value is constrained to 'Y'/'N' (default 'N'), and the two flags are
+  mutually exclusive — when BOTH are 'Y' the service hard-errors. A single flag takes precedence
+  over the default (receiver-flagged → receiver; issuer-flagged → issuer; neither → the internal
+  issuer by default), so flagging only the receiver selects the receiver even when the issuer is
+  also an internal org. After
   selection, the owner is walked up the PrtOrgRollup chain to its top ancestor
   (tenant) so the owner is always the top-level org, never a sub-organization.
 
@@ -40,21 +43,23 @@ invariants:
     assert: DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner PartySetting values are 'Y' or 'N' (default 'N')
     test: DteImportOwnerSelectionContractTests#settingValuesAreYorN   # PROPOSED
   - id: owner-mutually-exclusive
-    assert: a single envío cannot mark both issuer and receiver as owner — service returns error
-    test: DteImportOwnerSelectionContractTests#issuerAndReceiverOwnerMutuallyExclusive   # PROPOSED
+    assert: when BOTH DteLoadUseIssuerAsOwner=Y (issuer) and DteLoadUseReceiverAsOwner=Y (receiver) are set, the service returns an error (this also guards that the issuer flag is actually read)
+    test: DteImportOwnerSelectionContractTests#issuerAndReceiverOwnerMutuallyExclusive
   - id: owner-is-top-ancestor
     assert: the chosen owner is walked up PrtOrgRollup to the tenant top-ancestor org
     test: DteImportOwnerSelectionContractTests#ownerResolvesToTopAncestor
+  - id: receiver-flag-precedence
+    assert: flagging only the receiver (DteLoadUseReceiverAsOwner=Y) selects the receiver as owner with no error even when the issuer is also an internal org
+    test: DteImportOwnerSelectionContractTests#receiverFlagPrecedenceWithInternalIssuer
 
 findings:
-  - GAP / BUG: the DteLoadUseIssuerAsOwner flag is SEEDED but NEVER read. get#PartyIdProcessingDetailForEnvio
-    (DteEnvioProcessingServices.xml:641 and :645) reads partySettingTypeId='DteLoadUseReceiverAsOwner' for BOTH
-    the issuer party and the receiver party; DteLoadUseIssuerAsOwner is referenced nowhere except its seed
-    definition (AAAInstallData.xml:59). Consequently setting DteLoadUseIssuerAsOwner=Y on the issuer does NOT
-    make the issuer the owner — the issuer only becomes owner as the default fallback when the receiver is not
-    flagged/internal. The fix is line 641: read DteLoadUseIssuerAsOwner for the issuer and feed it into the
-    owner-selection branch. Left as a documented gap (the fix changes critical import-path ownership logic and
-    warrants its own focused change) rather than enforced as a passing invariant.
+  - The DteLoadUseIssuerAsOwner flag is honored as of 2026-06-21 (fixed): get#PartyIdProcessingDetailForEnvio
+    now reads DteLoadUseIssuerAsOwner for the issuer and DteLoadUseReceiverAsOwner for the receiver, and the
+    mutual-exclusivity error fires symmetrically only when BOTH flags are 'Y'. (Previously line 641 read the
+    receiver key for the issuer and the guard fired on "receiver flagged + issuer internal", so the issuer flag
+    was inert and a receiver-flagged import with an internal issuer spuriously errored.) Because the no-flag
+    default already selects the internal issuer, the issuer flag has no outcome-distinct selection case; its
+    correctness is guarded by the both-flags-error test (which requires the issuer flag to be read).
   - No canonical_writers: the flag definition is seed data and per-party values are written by the framework
     mantle.party set#PartySettingValue (cross-component, not a MoquiChile service). The contract enforces the
     read-time selection invariants on the canonical_read finder instead.
