@@ -75,7 +75,10 @@ import org.moqui.Moqui
     contracts.DteItemTypeExtensionsContractTests.class, // Data contract: dte-item-type-extensions (marker ItemTypes seeded; ItemTCChlDte family has unique enumCode; get#DteItemTypeByCode resolves inbound SII Otros-Impuestos code -> enumId)
     contracts.FormaPagoContractTests.class, // Data contract: ftd-forma-pago-enum (FiscalTaxDocumentFormaPago enumCode == SII FmaPago 1/2/3; Gratuita is sole enumCode '3'; get#FormaPagoEnumIdFromFmaPago round-trips enumCode<->enumId)
     contracts.DteEmailProcessingStatusSeedContractTests.class, // Data contract: dte-email-processing-status-seed (DteEmailProcessing StatusItem set is unique+coded; get#DteEmailProcessingStatusList returns that set; writer statuses seeded)
-    contracts.DteGenerationPreferencesContractTests.class // Data contract: dte-generation-user-preferences (mchile.dte.* keys seeded as UserPreferenceKey + ALL_USERS default; doctrine default values; get#DteGenerationPreferences returns non-null Booleans)
+    contracts.DteGenerationPreferencesContractTests.class, // Data contract: dte-generation-user-preferences (mchile.dte.* keys seeded as UserPreferenceKey + ALL_USERS default; doctrine default values; get#DteGenerationPreferences returns non-null Booleans)
+    contracts.DteSchemaValidationFailureNotificationContractTests.class, // Data contract: dte-schema-validation-failure-notification (DTE_SCHEMA_VALIDATION_FAILURE NotificationTopic seed shape; titleTemplate vars are all producer-suppliable)
+    contracts.GuiaDespachoContractTests.class, // Data contract: guia-despacho-fiscal-document-extension (indTraslado/anulacion enum domains; sale guia carries invoice DTE; GuiaDespacho 1:1 extends guia-type FiscalTaxDocument via GuiaDespachoDetails)
+    contracts.FtdSiiActionDeadlineContractTests.class // Data contract: ftd-sii-action-deadline (calculate#FechaLimiteAccionSii = recepcion local-midnight + 9 days, null->null; FechaLimiteAccionSii EECA maintains the persisted attribute on write)
 ])
 class MoquiChileSuite {
     @AfterAll

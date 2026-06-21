@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-30 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+33 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -70,8 +70,9 @@ for the catalogue + Phase 2/3 ordering.
 `caf-crypto-identity-payload`, `caf-folio-rollup-owner-rebind`, `caf-auto-request-config`,
 `sii-production-environment-flag`, `sii-reception-estado-codes`, `sii-access-log-audit`,
 `dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
-`dte-generation-user-preferences`);
-the other 30 are `status: draft`.
+`dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
+`guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`);
+the other 27 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -160,6 +161,22 @@ finders, 11 invariants green, `validateContracts` clean. Batched authoring (one 
   absent FmaPago/impuestoCode (common on the generate→import round-trip) into a service-validation error
   that broke DteGenerationTests "017 — ROUNDING". Fixed by making the finder inputs optional (empty →
   null → caller fallback), restoring behavior-preservation.
+
+**Loop L2 — DTE test-only/read-only cluster (3 light contracts) promoted 2026-06-20** — ✅ test-only, NO
+code changes (every canonical read already existed and resolved). 9 invariants green, `validateContracts`
+clean:
+- `dte-schema-validation-failure-notification` — `kind: payload` (the gate does NOT resolve a canonical
+  read for payload contracts, so no builder service was needed). 2 tests: the seeded NotificationTopic
+  shape, and a template→keys guard (every `${var}` in the topic titleTemplate is a declared payload field +
+  both required keys referenced) — catches the blank-`${}`-placeholder failure mode from the seed alone.
+- `guia-despacho-fiscal-document-extension` — canonical read is the existing `GuiaDespachoDetails` view
+  (fixed the YAML to the UNQUALIFIED name the gate requires). 4 tests: IndTraslado / AnulacionGuiaDespachoType
+  enum domains + sale-guía→invoice + 1:1-with-FTD as loaded-row invariants. The runtime sale-guía guard is
+  inline in generaFactura (finding — needs generation fixtures to unit-test).
+- `ftd-sii-action-deadline` — canonical read is the existing `calculate#FechaLimiteAccionSii`; all 8
+  consumers (in moit-dte) are read-only, no routing. 3 tests: midnight+9-days, null→null, and the EECA
+  maintains the attribute on write (creates a minimal FiscalTaxDocument + attributes, asserts the
+  run-before EECA stamped the deadline).
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

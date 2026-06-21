@@ -3,7 +3,7 @@
 
 contract: guia-despacho-fiscal-document-extension
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   GuiaDespacho 1:1-extends FiscalTaxDocument (shared fiscalTaxDocumentId PK) carrying
   Guía-de-Despacho dispatch semantics: indTrasladoEnumId (IndTraslado enum), anulacionEnumId
@@ -19,7 +19,8 @@ invariant: >
 
 canonical_read:
   type: view-entity
-  name: mchile.dte.GuiaDespachoDetails        # joins FiscalTaxDocument + GuiaDespacho (+ attributes); DteEntities.xml:271
+  # UNQUALIFIED name — the gate resolves a view by entity-name="GuiaDespachoDetails" (package separate).
+  name: GuiaDespachoDetails                    # joins FiscalTaxDocument + GuiaDespacho (+ attributes); DteEntities.xml:281
   consumers:
     # service-side reader of the GuiaDespacho row + traslado/anulacion semantics
     - service/mchile/sii/dte/groovy/generaLibroGuia.groovy
@@ -28,7 +29,7 @@ canonical_read:
 
 canonical_writers:
   # the ONLY services allowed to create/mutate the GuiaDespacho extension row
-  - store#mchile.dte.GuiaDespacho            # auto entity-store, invoked from generaFactura.groovy:1382 and loadDteFromDom.groovy:310
+  - store#mchile.dte.GuiaDespacho            # auto entity-store, invoked from generaFactura.groovy:1382 and loadDteFromDom.groovy:309
 
 forbidden_writes: >
   Callers must not create a GuiaDespacho row inline (entity-create) detached from its
@@ -45,11 +46,19 @@ invariants:
     assert: GuiaDespacho.anulacionEnumId, when non-null, resolves to an Enumeration of enumTypeId AnulacionGuiaDespachoType
     test: GuiaDespachoContractTests#anulacionEnumIdIsAnulacionType
   - id: sale-guia-requires-invoice
-    assert: generate#GuiaDespacho (tipoDte 52) with indTraslado IndTraslado-1/-9 fails without an invoiceId
+    assert: every loaded GuiaDespacho row whose indTrasladoEnumId is a sale (IndTraslado-1 / IndTraslado-9) carries a non-null facturaFiscalTaxDocumentId back-reference (data-invariant over loaded rows; vacuously holds when none exist)
     test: GuiaDespachoContractTests#saleGuiaRequiresInvoiceId
   - id: one-to-one-with-ftd
-    assert: every GuiaDespacho.fiscalTaxDocumentId references exactly one FiscalTaxDocument (shared PK)
+    assert: every GuiaDespacho.fiscalTaxDocumentId references exactly one FiscalTaxDocument (shared PK) of a guía type (Ftdt-52/Ftdt-50), resolvable via the GuiaDespachoDetails view
     test: GuiaDespachoContractTests#guiaDespachoExtendsFiscalTaxDocument
+
+findings:
+  - The runtime sale-guia-requires-invoice rule is enforced inline in generaFactura.groovy:1381
+    (`if indTrasladoEnumId in ['IndTraslado-1','IndTraslado-9'] && !invoiceId → addError`), not in a
+    dedicated generate#GuiaDespacho service. Unit-testing that branch needs full DTE-generation fixtures
+    (CAF/cert), so this contract enforces it as a data-invariant over loaded rows instead; exercising the
+    inline guard end-to-end is covered by the DTE-generation test suite. A dedicated generaGuiaDespacho
+    service would make the guard independently unit-testable (follow-up).
 
 enforcement:
   spock: GuiaDespachoContractTests

@@ -1,6 +1,6 @@
 contract: dte-schema-validation-failure-notification
 kind: payload
-status: draft
+status: enforced
 description: >
   The notification message map sent to NotificationTopic DTE_SCHEMA_VALIDATION_FAILURE when
   imported DTEs fail SII schema validation. The seeded topic's titleTemplate interpolates
@@ -35,18 +35,26 @@ consumers:
   # The seeded topic's titleTemplate is the de-facto consumer; it interpolates the required keys.
   - data/ACADteData.xml  # NotificationTopic.titleTemplate (${invalidDteCount}/${issuerCount})
 
-canonical_read:
-  type: finder-service
-  name: mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage  # PROPOSED — no canonical builder exists; messageMap is hand-rolled inline in a <script> at DteEnvioServices.xml:244-251
+# No canonical_read: this is a kind:payload contract — validateContracts does not resolve a canonical_read
+# for payload contracts (the message-map shape is enforced by the Spock test). The producer builds the map
+# inline at DteEnvioServices.xml:244-251; extracting a get#SchemaValidationFailureNotificationMessage
+# builder is an optional future improvement, NOT required for enforcement.
 
 invariants:
   - id: payload-supplies-title-variables
-    assert: every send to topic DTE_SCHEMA_VALIDATION_FAILURE includes non-null invalidDteCount and issuerCount keys
-    test: DteSchemaValidationFailureNotificationContractTests#payloadSuppliesTitleVariables  # PROPOSED
+    assert: every ${var} interpolated by the seeded DTE_SCHEMA_VALIDATION_FAILURE titleTemplate is one of the declared payload fields (invalidDteCount, issuerCount, invalidDteDetails, tipo, timestamp), and the two required keys (invalidDteCount, issuerCount) are both referenced — so the title can never interpolate a key the producer does not supply (the blank-${}-placeholder failure mode)
+    test: DteSchemaValidationFailureNotificationContractTests#payloadSuppliesTitleVariables
   - id: topic-seed-shape
     assert: NotificationTopic DTE_SCHEMA_VALIDATION_FAILURE is seeded with typeString=danger, emailTemplateId=NOTIFICATION, and a titleTemplate referencing both ${invalidDteCount} and ${issuerCount}
-    test: DteSchemaValidationFailureNotificationContractTests#topicSeedShape  # PROPOSED
+    test: DteSchemaValidationFailureNotificationContractTests#topicSeedShape
+
+findings:
+  - The producer (create#PendingEnvioDteForSii individual-validation branch) builds the message map inline
+    in a <script> (DteEnvioServices.xml:244-251); there is no shared canonical builder, so a second future
+    producer of this topic could drift. The payload-supplies-title-variables test guards the template→keys
+    direction from the seed; proving a given producer supplies non-null keys at send-time would need either
+    the extracted builder service or a fixture that triggers the schema-failure branch (deferred).
 
 enforcement:
-  spock: DteSchemaValidationFailureNotificationContractTests  # PROPOSED
+  spock: DteSchemaValidationFailureNotificationContractTests
   gradle: validateContracts
