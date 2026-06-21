@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-33 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+35 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -71,8 +71,9 @@ for the catalogue + Phase 2/3 ordering.
 `sii-production-environment-flag`, `sii-reception-estado-codes`, `sii-access-log-audit`,
 `dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
 `dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
-`guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`);
-the other 27 are `status: draft`.
+`guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`,
+`party-business-activity-giro`, `org-internal-role-issuer-discriminator`);
+the other 25 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -177,6 +178,24 @@ clean:
   consumers (in moit-dte) are read-only, no routing. 3 tests: midnight+9-days, null→null, and the EECA
   maintains the attribute on write (creates a minimal FiscalTaxDocument + attributes, asserts the
   run-before EECA stamped the deadline).
+
+**Loop M1a — Party cluster (2 of 3; counterpart deferred) promoted 2026-06-20** — ✅ 2 real bug fixes +
+1 new finder; 6 invariants green; `validateContracts` clean. First loop with code changes on critical
+DTE paths — full suite re-verified each fix:
+- `party-business-activity-giro` — FIXED the `PartyGiro.isPrimary` token bug: reader `get#GiroPrimario`
+  searched `'Primario'` but `create#UnknownOrganization` + 2 test services + 5 seed rows wrote `'Y'`, so
+  those parties were never matched as primary (arbitrary fallback). Migrated all service/data writers+seeds
+  to `'Primario'` and made the no-primary fallback deterministic (`order-by giroId`). 3 invariants
+  (writer-equivalence token + canonical-read; deterministic resolution; business-activity date-window).
+  Legacy `'Y'`/`'true'` tokens persist in sibling test fixtures + a demo writer (finding); the token
+  invariant is enforced as writer-equivalence, not an all-rows scan.
+- `org-internal-role-issuer-discriminator` — NEW `mchile.PartyServices.get#IsPartyOrgInternal` (partyId →
+  isOrgInternal); routed the 4 safe service/groovy consumers (loadDteFromDom issuer+receiver,
+  DteEnvioProcessing, delete#Dte branch) behavior-preservingly; FIXED a `roleId`→`roleTypeId` typo in
+  DteCommServices (inert dead lookup). The 3 DTE-detail screens + the envio list-builder stay inline
+  (findings). 3 invariants (finder classification, finder↔direct-query agreement, EngItems group seeding).
+- M1b `counterpart-role-typing` deferred — `listFiltersByRole` runs through OpenSearch (not in the unit
+  suite); handle separately.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

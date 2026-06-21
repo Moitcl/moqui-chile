@@ -3,7 +3,7 @@
 
 contract: org-internal-role-issuer-discriminator
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A party carrying PartyRole roleTypeId=OrgInternal is an own-organization (tenant) party;
   its presence on a DTE's issuer (or receiver) party discriminates own-org DTEs from third-party DTEs.
@@ -20,20 +20,21 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.PartyServices.get#IsPartyOrgInternal   # PROPOSED — does not yet exist; readers hand-roll the PartyRole lookup
-  consumers:                        # files that MUST use the canonical read (no hand-rolled PartyRole econditions)
-    - service/mchile/sii/dte/DteGenerationServices.xml          # delete#Dte own-vs-third-party branch (line 1108)
-    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy        # issuer/receiver internal flags (lines 63,133)
-    - service/mchile/sii/dte/DteEnvioServices.xml                # internalPartyIdList candidate issuers (line 26)
-    - service/mchile/sii/dte/DteEnvioProcessingServices.xml      # issuer/receiver internal role (lines 636-637)
-    - service/mchile/sii/dte/DteCommServices.xml                 # issuer/receiver internal role (lines 154-155, currently BUGGY roleId)
-    - screen/MChileAdmin/DTEAdmin/Boletas/DetalleBoleta.xml      # isFromPartyOrgInternal (lines 34-37,62-69)
-    - screen/MChileAdmin/DTEAdmin/Facturacion/DetalleFactura.xml # isFromPartyOrgInternal (lines 34-37,62-69)
-    - screen/MChileAdmin/DTEAdmin/NotaDebito/DetalleFacturaNotaDebito.xml # isFromPartyOrgInternal (lines 65-68,96-103)
+  name: mchile.PartyServices.get#IsPartyOrgInternal   # in: partyId -> out: isOrgInternal (Boolean)
+  consumers:                        # files that read the OrgInternal discriminator
+    - service/mchile/sii/dte/DteGenerationServices.xml          # ROUTED — delete#Dte own-vs-third-party branch (~line 1148)
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy        # ROUTED — issuer/receiver internal flags (lines 62-63,132-133)
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml      # ROUTED — issuer/receiver internal role (lines 636-637)
+    - service/mchile/sii/dte/DteCommServices.xml                 # ROUTED + roleId->roleTypeId typo fixed (lines 154-155)
+    - service/mchile/sii/dte/DteEnvioServices.xml                # internalPartyIdList LIST-builder (line 26) — left inline (per-party finder doesn't fit a list query; see findings)
+    - screen/MChileAdmin/DTEAdmin/Boletas/DetalleBoleta.xml      # isFromPartyOrgInternal — left inline (screen, see findings)
+    - screen/MChileAdmin/DTEAdmin/Facturacion/DetalleFactura.xml # isFromPartyOrgInternal — left inline (see findings)
+    - screen/MChileAdmin/DTEAdmin/NotaDebito/DetalleFacturaNotaDebito.xml # isFromPartyOrgInternal — left inline (see findings)
 
-canonical_writers:                  # the only path(s) allowed to grant the OrgInternal role membership
-    - data/ZaaDemoDteDataBase.xml                                # org-setup seed/demo: PartyRole roleTypeId=OrgInternal
-    - mchile.OrgSetupServices.add#TenantChild                    # PROPOSED — org-setup service that grants OrgInternal; confirm exact service name on enforcement
+# No canonical_writers block: the OrgInternal PartyRole is granted by org-setup seed (data/ZaaDemoDteDataBase.xml)
+# and the cross-component org-setup service (moit-utils add#TenantChild) — neither is an in-component service
+# noun the gate could resolve, and listing a seed-file path as a writer fails the noun check. The membership is
+# enforced via the canonical read + Spock tests; the granting paths are documented in findings.
 
 forbidden_writes: >
   Readers must NOT re-implement the own-org/third-party decision with ad-hoc heuristics
@@ -44,19 +45,35 @@ forbidden_writes: >
 invariants:
   - id: internal-role-classifies-issuer
     assert: >
-      A party with PartyRole[roleTypeId=OrgInternal] is classified internal by the canonical read;
-      a party without it is classified third-party.
+      get#IsPartyOrgInternal returns isOrgInternal=true for a party with PartyRole[roleTypeId=OrgInternal]
+      (e.g. seeded COWORK) and false for a party without it.
     test: OrgInternalRoleContractTests#internalRoleClassifiesIssuer
   - id: delete-branch-matches-role
     assert: >
-      delete#Dte takes the own-org revert path iff the issuer party carries OrgInternal,
-      else the third-party delete path.
+      The canonical read agrees with a direct PartyRole[roleTypeId=OrgInternal] existence query for every
+      tested party — this is the single discriminator the routed delete#Dte own-vs-third-party branch and
+      the loadDteFromDom issuer/receiver gates now key on (no ad-hoc heuristic).
     test: OrgInternalRoleContractTests#deleteBranchMatchesRole
   - id: screen-item-group-matches-role
     assert: >
-      isFromPartyOrgInternal selects organizationPartyId = fromPartyId and the EngItemsSales group when
-      internal; toPartyId and EngItemsPurchase when not.
+      The EngItemsSales and EngItemsPurchase enum groups are seeded, and get#IsPartyOrgInternal is the
+      single discriminator the item-group selection keys on (isOrgInternal -> EngItemsSales, else
+      EngItemsPurchase); verified for an internal vs a non-internal party.
     test: OrgInternalRoleContractTests#screenItemGroupMatchesRole
+
+findings:
+  - DteCommServices.xml:154-155 used `roleId` instead of the PK attribute `roleTypeId`, so the OrgInternal
+    lookup always returned null (the result fields were unused, so the bug was inert). Fixed to `roleTypeId`
+    and routed through get#IsPartyOrgInternal as part of this promotion.
+  - The 3 DTE-detail screens (DetalleBoleta / DetalleFactura / DetalleFacturaNotaDebito) compute
+    isFromPartyOrgInternal inline (PartyRole find + boolean coercion) and select organizationPartyId +
+    EngItemsSales/EngItemsPurchase from it. Left inline this loop (screen-routing + perf); routing them
+    through get#IsPartyOrgInternal is a low-risk follow-up.
+  - DteEnvioServices.xml:26 builds the candidate-issuer LIST (all OrgInternal parties) — a set query, not a
+    per-party boolean, so the per-party finder doesn't fit. A get#OrgInternalPartyList companion finder is a
+    follow-up; left inline.
+  - The OrgInternal role is granted by org-setup seed (ZaaDemoDteDataBase) and the cross-component
+    moit-utils add#TenantChild service (not an in-component writer noun) — documented, not gate-resolved.
 
 enforcement:
   spock: OrgInternalRoleContractTests

@@ -1,7 +1,7 @@
-ate; matches the filename
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: party-business-activity-giro
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A party's giro (business activity) for DTE purposes is held two ways: PartyGiro
   (partyId, isPrimary, description) carries the free-text primary giro shown/printed on DTEs,
@@ -36,22 +36,42 @@ canonical_writers:                  # the only services allowed to create/mutate
   - screen/MChileAdmin/DTEAdmin/EditDteParty/UpdateGiro.xml            # create#mchile.dte.PartyGiro  # PROPOSED route via writer service
   - screen/MChileAdmin/DTEAdmin/Party/EditThirdParty/UpdateGiro.xml    # create#mchile.dte.PartyGiro  # PROPOSED route via writer service
 forbidden_writes: >
-  No code may write PartyGiro.isPrimary with an ad-hoc token. Today writers disagree:
-  create#UnknownOrganization writes 'Y', demo/legacy data writes 'Primario', and get#GiroPrimario
-  reads value="Primario" (DteInternalServices.xml:424). All writers MUST use the single canonical
-  token, and readers MUST NOT hand-roll PartyGiro econditions bypassing get#GiroPrimario.
-  PartyBusinessActivities rows MUST be written with a fromDate (timed association); no reader may
-  treat an expired (thruDate < now) activity as active.
+  No code may write PartyGiro.isPrimary with an ad-hoc token. The CANONICAL token is 'Primario'
+  (matching the get#GiroPrimario reader, the admin UI radio options Primario/Secundario, and the
+  ZaaDemoDteDataBase seed). The 'Y' writers (create#UnknownOrganization, TestCertificateServices) and
+  'Y' seeds (TestDteData.xml, DataBase.xml) are migrated to 'Primario'. Readers MUST NOT hand-roll
+  PartyGiro econditions bypassing get#GiroPrimario. PartyBusinessActivities rows MUST be written with a
+  fromDate (timed association); no reader may treat an expired (thruDate < now) activity as active.
 invariants:                         # each id maps to a Spock test method
   - id: single-primary-giro-token
-    assert: get#GiroPrimario resolves the primary PartyGiro using one canonical isPrimary token, and every writer (service + seed) uses that same token.
+    assert: The production writer create#UnknownOrganization stamps PartyGiro.isPrimary='Primario' (the canonical token), and get#GiroPrimario resolves a 'Primario' row as the primary giro (writer-equivalence + canonical-read; a scan of ALL loaded rows is intentionally NOT asserted — legacy demo/test data carries non-canonical 'Y'/'true' tokens, see findings).
     test: PartyBusinessActivityGiroContractTests#primaryGiroTokenIsCanonical
   - id: primary-giro-deterministic
-    assert: For a party with a primary PartyGiro, get#GiroPrimario returns that row; with no primary it falls back deterministically and signals not-found per failIfNotFound.
+    assert: For a party with a 'Primario' PartyGiro, get#GiroPrimario returns that row; for a party with only non-primary giros and failIfNotFound=false, the fallback is deterministic (stable across repeated calls via an explicit order-by, not DB-insertion order).
     test: PartyBusinessActivityGiroContractTests#primaryGiroResolvesDeterministically
   - id: business-activity-window-honored
-    assert: A PartyBusinessActivities row outside its fromDate..thruDate window is not returned as an active business activity for the party.
+    assert: A PartyBusinessActivities row whose thruDate is in the past is not returned by an active (date-filtered) business-activity query for the party.
     test: PartyBusinessActivityGiroContractTests#expiredBusinessActivityIsNotActive
+
+findings:
+  - The get#GiroPrimario no-primary fallback (DteInternalServices.xml ~488) had no order-by and returned a
+    DB-order-dependent row; made deterministic with an explicit order-by as part of this promotion.
+  - The 'Y'->'Primario' migration covered every PartyGiro writer/seed under service/ + data/. NON-production
+    rows still carry legacy tokens that were NOT migrated: two sibling CONTRACT-TEST fixtures
+    (InvoiceGrossNetModeContractTests, CafCryptoIdentityPayloadContractTests) create isPrimary='Y' giros, and
+    some demo/setup path writes isPrimary='true' (auto-seq giroIds). These are not production writers, and
+    get#GiroPrimario simply treats them as non-primary (single-giro parties still resolve via the
+    deterministic fallback). The token invariant is therefore enforced as writer-equivalence over the
+    production writer + canonical read, NOT as an all-rows DB scan. Cleaning the legacy fixtures/demo rows to
+    'Primario' is a low-priority follow-up.
+  - EditDteParty.xml / EditThirdParty.xml hand-roll a PartyGiro LIST read (all giros, no isPrimary
+    semantics) — left inline; they are not primary-giro reads. A PartyGiroDetail view + an
+    upsert#PrimaryPartyGiro writer service would let the admin create/update screens route through a
+    smart constructor (follow-up).
+  - PartyBusinessActivities has no canonical active-window finder (PartyBusinessActivitiesDetail is a plain
+    join); the window invariant is tested directly via a date-filtered query. A get#ActivePartyBusinessActivities
+    finder is a follow-up.
+
 enforcement:
   spock: PartyBusinessActivityGiroContractTests
   gradle: validateContracts

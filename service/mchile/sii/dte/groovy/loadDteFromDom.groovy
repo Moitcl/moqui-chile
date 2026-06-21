@@ -59,8 +59,7 @@ if (rutEmisorCaratula != null && rutEmisor != rutEmisorCaratula) {
     discrepancyMessages.add("Rut mismatch: carátula indica Rut emisor ${rutEmisorCaratula}, pero documento ${i} indica ${rutEmisor}")
 }
 
-internalRole = ec.entity.find("mantle.party.PartyRole").condition([partyId:issuerPartyId, roleTypeId:'OrgInternal']).one()
-issuerIsInternalOrg = (internalRole != null)
+issuerIsInternalOrg = ec.service.sync().name("mchile.PartyServices.get#IsPartyOrgInternal").parameters([partyId:issuerPartyId]).call()?.isOrgInternal
 if (requireIssuerInternalOrg && !issuerIsInternalOrg) {
     ec.message.addError("Sujeto emisor de documento ${i} (${ec.resource.expand('PartyNameTemplate', null, issuer)}, rut ${rutEmisor}) no es organización interna")
 }
@@ -129,8 +128,7 @@ if (!skipReceiverRazonSocialCheck) {
     }
 }
 
-internalRole = ec.entity.find("mantle.party.PartyRole").condition([partyId:receiverPartyId, roleTypeId:'OrgInternal']).one()
-receiverIsInternalOrg = internalRole != null
+receiverIsInternalOrg = ec.service.sync().name("mchile.PartyServices.get#IsPartyOrgInternal").parameters([partyId:receiverPartyId]).call()?.isOrgInternal
 if (requireReceiverInternalOrg && !receiverIsInternalOrg) {
     errorMessages.add("Sujeto receptor de documento ${i} (${ec.resource.expand('PartyNameTemplate', null, receiver)}, rut ${rutReceptor}) no es organización interna")
 }
