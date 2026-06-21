@@ -1199,6 +1199,59 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="PaymentMethodInfoForInstrument">
+        <description>
+            Canonical map from a PaymentInstrument enumId to the SII (medioPago, formaPago) pair used on the DTE
+            forma-de-pago line. Defaults to the generic OT/3 fallback for a present-but-unmapped (or null)
+            instrument; known instruments override. (The "no payment at all" case maps to PE/2 in the calling
+            get#PaymentMethodInfo, not here — this finder is keyed on the instrument itself.)
+        </description>
+        <in-parameters>
+            <parameter name="paymentInstrumentEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="medioPago"/>
+            <parameter name="formaPago"/>
+        </out-parameters>
+        <actions>
+            <!-- Ajuste de forma de pago -->
+            <set field="medioPago" value="OT"/>
+            <set field="formaPago" value="3"/>
+            <if condition="paymentInstrumentEnumId == 'PiCreditCard'">
+                <set field="medioPago" value="TC"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCompanyCheck'">
+                <set field="medioPago" value="CH"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiPersonalCheck'">
+                <set field="medioPago" value="CH"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCompanyCheckDate'">
+                <set field="medioPago" value="CF"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiPersonalCheckDate'">
+                <set field="medioPago" value="CF"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCash'">
+                <set field="medioPago" value="EF"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiLetra'">
+                <set field="medioPago" value="LT"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiBillingAccount'">
+                <set field="medioPago" value="PE"/>
+                <set field="formaPago" value="1"/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="get" noun="PaymentMethodInfo">
         <description>
             Obtains payment method and means for an invoice
@@ -1216,42 +1269,10 @@ along with this software (see the LICENSE.md file). If not, see
 
             <if condition="paymentId"><then>
                 <entity-find-one entity-name="mantle.account.payment.Payment" value-field="payment"/>
-                <!-- Ajuste de forma de pago -->
-                <set field="medioPago" value="OT"/>
-                <set field="formaPago" value="3"/>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCreditCard'">
-                    <set field="medioPago" value="TC"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCompanyCheck'">
-                    <set field="medioPago" value="CH"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiPersonalCheck'">
-                    <set field="medioPago" value="CH"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCompanyCheckDate'">
-                    <set field="medioPago" value="CF"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiPersonalCheckDate'">
-                    <set field="medioPago" value="CF"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCash'">
-                    <set field="medioPago" value="EF"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiLetra'">
-                    <set field="medioPago" value="LT"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiBillingAccount'">
-                    <set field="medioPago" value="PE"/>
-                    <set field="formaPago" value="1"/>
-                </if>
+                <service-call name="mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfoForInstrument"
+                              in-map="[paymentInstrumentEnumId: payment.paymentInstrumentEnumId]" out-map="context"/>
             </then><else>
+                <!-- No payment applied: PE/2 (this is the original no-payment behavior; not an instrument case) -->
                 <set field="medioPago" value="PE"/>
                 <set field="formaPago" value="2"/>
             </else></if>

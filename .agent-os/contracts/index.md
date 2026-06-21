@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-43 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+46 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -75,8 +75,9 @@ for the catalogue + Phase 2/3 ordering.
 `party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`,
 `invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`,
 `dte-content-storage-base-url`, `dte-import-owner-selection-setting`, `dte-envio-type-enum`,
-`referencia-dte-type-discriminator`);
-the other 17 are `status: draft`.
+`referencia-dte-type-discriminator`, `chile-vat-rate-iva-line`, `payment-instrument-chile-enum`,
+`invoice-item-dte-rounding-reconciliation`);
+the other 14 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -262,6 +263,30 @@ finding, not fixed in-loop).
   Corrected the draft's writer name (add#NotaDebitoReference, not add#FiscalTaxDocReference). Findings: screens
   reference an UNDEFINED enum RefDteTypeReturn (dead filter); ReferenciaDte.fiscalTaxDocumentId is overloaded
   (owner key + FiscalTaxDocument target FK); loadDteFromDom groovy writer documented (not noun-resolvable).
+
+**Loop M4 — Payment/GL/tax cluster (3 of 4 promoted; 1 deferred) 2026-06-21** — ✅ 1 finder extracted;
+15 invariants green (3+10+2); `validateContracts` clean.
+- `chile-vat-rate-iva-line` — canonical read get#VatTaxRate (==0.19). 3 invariants: rate is 0.19;
+  calculate#SalesTaxForInvoice writes an ItemVatTax/CL_SII line; recompute yields exactly one VAT line (prior
+  ItemSalesTax/ItemVatTax deleted first). The "no hard-coded *0.19" half is a source-scan finding. Fixture is
+  light — calculate#SalesTaxForInvoice needs only two bare parties + an afecto ItemSales line (no cert/CAF).
+- `payment-instrument-chile-enum` — EXTRACTED a pure finder get#PaymentMethodInfoForInstrument
+  (paymentInstrumentEnumId -> medioPago/formaPago) out of the invoice-keyed get#PaymentMethodInfo, which now
+  delegates to it (behavior byte-for-byte preserved). 2 invariants: the 3 DTE extension Pi* enums seeded; every
+  POS instrument maps to its expected SII pair (EF/1, TC/2, CH/1, CF/2, LT/2, PE/1) with an OT/3 fallback.
+  Findings: PiDebitCard is unmapped (OT/3 fallback — correct code is a domain decision, not guessed); the POS
+  check-instrument BankAccountCheck behavior + the date-check/letra POS gap are integration concerns; corrected
+  the writer noun (getTransactionResult#Webpay).
+- `invoice-item-dte-rounding-reconciliation` (payload) — 2 invariants: ItemDteRoundingAdjust ItemType seeded;
+  enforce#RoundedTotalInvoiceItem reconciles a CLP invoice's item lines to the per-line rounded integer via the
+  ItemDteRoundingAdjust child (driven directly with a CLP invoice + one off-by-rounding ItemSales line — needs
+  two bare parties for create#Invoice). Finding/gap: dteQuantity/dteAmount are preserved only on the
+  parseDte->create#InvoiceFromDte import path; the enforce services don't persist them and OrderItem isn't even
+  extended with those fields.
+- **DEFERRED `productstore-payment-glaccount-mapping`** (kept draft): the entity + view live in moit-utils
+  (which depends-on MoquiChile — inverted for a library-owner), consumers use wrong mchile./tfpos. package
+  prefixes, and 3 of 4 invariants need full POS fixtures. Per the cross-ownership doctrine it should be authored
+  in moit-utils' own contracts (it has the capability). See its YAML findings for the relocation/fix plan.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

@@ -1,6 +1,6 @@
 contract: payment-instrument-chile-enum
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   PaymentInstrument enum (mantle base PiCash/PiCreditCard/PiDebitCard/PiPersonalCheck/PiCompanyCheck
   plus the Chile/DTE extensions PiLetra/PiPersonalCheckDate/PiCompanyCheckDate) drives POS payment
@@ -11,11 +11,11 @@ invariant: >
   one of the closed, seeded PaymentInstrument enumIds. The three DTE-specific extensions
   (PiLetra, PiPersonalCheckDate, PiCompanyCheckDate, enumTypeId=PaymentInstrument) MUST exist in seed,
   and EVERY Pi* value that reaches a Payment MUST map to a deterministic (medioPago, formaPago) pair in
-  get#PaymentMethodInfo so the DTE forma-de-pago line is never emitted from an unmapped instrument.
+  get#PaymentMethodInfoForInstrument so the DTE forma-de-pago line is never emitted from an unmapped instrument.
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfo  # PROPOSED as canonical read for instrument->SII mapping; today it is an inline if-chain, not a shared lookup
+  name: mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfoForInstrument  # EXISTS (DteGenerationServices.xml, extracted 2026-06-21): in paymentInstrumentEnumId -> out medioPago/formaPago; known instruments override the generic OT/3 fallback. get#PaymentMethodInfo(invoiceId) now delegates to it.
   consumers:
     # Readers that branch on paymentInstrumentEnumId and SHOULD route the SII mapping through the canonical read:
     - service/mchile/sii/dte/DteGenerationServices.xml          # get#PaymentMethodInfo (lines 1180-1217): Pi* -> medioPago/formaPago
@@ -26,27 +26,34 @@ canonical_read:
 canonical_writers:
     - mchile.SaleServices.add#Payment                          # POS payment create (Pi* via add#OrderPartPayment)
     - mchile.SaleServices.add#PrePayment                       # POS prepayment create
-    - mchile.TransbankServices.confirmTransaction#Webpay       # create#Payment with PiDebitCard/PiCreditCard (TransbankServices.xml:219-232) # PROPOSED canonical name — confirm verb#noun against file
+    - mchile.TransbankServices.getTransactionResult#Webpay     # create#Payment with PiDebitCard/PiCreditCard (TransbankServices.xml:~220-232) — corrected noun (the draft's confirmTransaction#Webpay does not exist)
     # Seed (not a service, but authoritative writer of the enum rows):
     #   data/ACADteData.xml lines 52-54  -> PiLetra / PiPersonalCheckDate / PiCompanyCheckDate
-    #   data/GlAccountsAndSettings.xml    -> ProductStorePaymentGlAccount maps Pi* -> GlAccount
 
 forbidden_writes: >
   Do NOT write a Payment with a paymentInstrumentEnumId that is not a seeded PaymentInstrument enum, and
   do NOT add a new Pi* instrument used by the POS/DTE flow without (a) seeding the Enumeration row and
-  (b) adding its (medioPago, formaPago) branch to get#PaymentMethodInfo. Do NOT hard-code SII
-  medioPago/formaPago codes outside get#PaymentMethodInfo.
+  (b) adding its (medioPago, formaPago) branch to get#PaymentMethodInfoForInstrument. Do NOT hard-code SII
+  medioPago/formaPago codes outside get#PaymentMethodInfoForInstrument.
 
 invariants:
   - id: dte-extension-enums-seeded
     assert: PiLetra, PiPersonalCheckDate and PiCompanyCheckDate exist as Enumeration rows with enumTypeId=PaymentInstrument
     test: PaymentInstrumentChileEnumContractTests#dteExtensionEnumsAreSeeded
   - id: every-instrument-maps-to-sii-forma-pago
-    assert: get#PaymentMethodInfo returns a non-null (medioPago, formaPago) for each seeded Pi* used by POS (PiCash/PiCreditCard/PiDebitCard/PiPersonalCheck/PiCompanyCheck/PiPersonalCheckDate/PiCompanyCheckDate/PiLetra)
+    assert: get#PaymentMethodInfoForInstrument returns the expected deterministic (medioPago, formaPago) for each seeded POS instrument (PiCash->EF/1, PiCreditCard->TC/2, PiPersonalCheck/PiCompanyCheck->CH/1, PiPersonalCheckDate/PiCompanyCheckDate->CF/2, PiLetra->LT/2, PiBillingAccount->PE/1) and a non-null OT/3 fallback for an unmapped instrument
     test: PaymentInstrumentChileEnumContractTests#everyInstrumentMapsToFormaPago
-  - id: check-instruments-treated-consistently
-    assert: PiPersonalCheck and PiCompanyCheck both drive BankAccountCheck + TillShiftDocument(TsdtCheck) creation in add#Payment/add#PrePayment
-    test: PaymentInstrumentChileEnumContractTests#checkInstrumentsCreateBankAccountCheck
+
+findings:
+  - PiDebitCard is created by TransbankServices.getTransactionResult#Webpay but has NO branch in the
+    instrument->SII mapping, so it falls through to the generic OT/3 fallback (the correct SII medioPago for a
+    debit card — likely TD — is a domain decision; left as a documented gap, not guessed). The extraction
+    (get#PaymentMethodInfoForInstrument) preserves this OT/3 behavior exactly.
+  - The POS check-instruments behavior (PiPersonalCheck/PiCompanyCheck drive BankAccountCheck +
+    TillShiftDocument(TsdtCheck) in add#Payment/add#PrePayment) is NOT unit-enforced here — it needs a full POS
+    fixture (Order/OrderPart/Till/ProductStore/ProductStorePaymentGlAccount). Documented as an integration
+    concern. Also: PiPersonalCheckDate / PiCompanyCheckDate / PiLetra are seeded and DTE-mapped but have no POS
+    add#Payment branch (reachable only on the DTE/import side, not POS) — documented.
 
 enforcement:
   spock: PaymentInstrumentChileEnumContractTests

@@ -1,7 +1,7 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: chile-vat-rate-iva-line
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The Chilean IVA fact has two coupled parts: (1) the rate constant is 19% (0.19),
   centralized in get#VatTaxRate; and (2) the VAT amount is materialized as a dedicated
@@ -18,7 +18,7 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.TaxServices.get#VatTaxRate     # the canonical 19% rate source (TaxServices.xml:75-85)
+  name: mchile.TaxServices.get#VatTaxRate     # the canonical 19% rate source (TaxServices.xml:60-70; out: taxRate=0.19)
   # PROPOSED: no canonical finder yet returns "the ItemVatTax line of an invoice/order";
   # readers currently hand-roll `itemTypeEnumId (not-)in ItemSalesTax,ItemVatTax` econditions.
   # PROPOSED canonical read for the line itself: mchile.TaxServices.get#VatLineForInvoice
@@ -47,14 +47,24 @@ forbidden_writes: >
 
 invariants:
   - id: vat-rate-is-canonical-19
-    assert: get#VatTaxRate returns 0.19, and no non-deprecated service/screen hard-codes the IVA rate (`* 0.19`) instead of calling get#VatTaxRate.
+    assert: get#VatTaxRate returns 0.19 (the single source for every IVA computation).
     test: ChileVatRateIvaLineContractTests#vatRateIsCanonicalNineteen
   - id: vat-line-shape
-    assert: Every VAT line written by calculate#SalesTaxChile / calculate#SalesTaxForInvoice / create#InvoiceFromDte has itemTypeEnumId='ItemVatTax' and taxAuthorityId='CL_SII'.
+    assert: A VAT line written by calculate#SalesTaxForInvoice has itemTypeEnumId='ItemVatTax' and taxAuthorityId='CL_SII'.
     test: ChileVatRateIvaLineContractTests#vatLineHasItemVatTaxAndClSii
   - id: single-vat-line-per-doc
-    assert: Recomputing tax for an invoice that already has a VAT line yields exactly one ItemVatTax InvoiceItem (prior lines deleted first).
+    assert: Recomputing tax for an invoice that already has a VAT line yields exactly one ItemVatTax InvoiceItem (prior ItemSalesTax/ItemVatTax lines deleted first).
     test: ChileVatRateIvaLineContractTests#recomputeYieldsSingleVatLine
+
+findings:
+  - The "no service/screen hard-codes the IVA rate (`* 0.19`) instead of calling get#VatTaxRate" half of the
+    rate invariant is a SOURCE-SCAN property, not a runtime unit invariant — enforced by the forbidden_writes
+    clause + review, not a Spock test. The runtime test pins get#VatTaxRate == 0.19.
+  - Writer line refs (corrected): calculate#SalesTaxChile TaxServices.xml:28-32 (OrderItem ItemVatTax/CL_SII);
+    calculate#SalesTaxForInvoice creates the InvoiceItem at :147-148 and entity-deletes prior
+    ItemSalesTax/ItemVatTax at :123-126; create#InvoiceFromDte at DteLoadServices.xml:~691. vat-line-shape +
+    single-vat-line are exercised through calculate#SalesTaxForInvoice (the OrderItem + import writers share
+    the same itemType/authority literals, covered by the same shape rule).
 
 enforcement:
   spock: ChileVatRateIvaLineContractTests

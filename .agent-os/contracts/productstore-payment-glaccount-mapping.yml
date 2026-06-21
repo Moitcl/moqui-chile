@@ -54,6 +54,26 @@ invariants:
     assert: change is only handed out when allowsHandingCashChange == 'Y'; otherwise add#Payment errors (SaleServices.xml:208-219)
     test: ProductStorePaymentGlAccountContractTests#cashChangeGated   # PROPOSED
 
+findings:
+  # DEFERRED in M4 (kept draft) — this contract belongs in moit-utils, not MoquiChile:
+  - OWNERSHIP: the entity moitutils.ProductStorePaymentGlAccount and the view
+    moitutils.ProductStorePaymentGlAccountAndEnumeration are defined in moit-utils
+    (entity/POSEntities.xml:33-47, entity/POSViewEntities.xml:74-82), and moit-utils DEPENDS ON MoquiChile
+    (inverted for a library-owner). moit-utils already has the data-contracts capability (its own
+    .agent-os/contracts/ + the contractsValidate gate), so per the cross-component ownership doctrine this
+    contract should be authored THERE, with MoquiChile's mchile.SaleServices/TillServices behaviors as
+    cross-component findings. Recommend relocating in a moit-utils loop.
+  - PACKAGE-PREFIX DRIFT: consumers reference the entity/view via wrong package prefixes
+    (mchile.ProductStorePaymentGlAccount in SaleServices.xml:159/253 + TillServices.xml:57/67;
+    mchile./tfpos.ProductStorePaymentGlAccountAndEnumeration in the moit-utils Orders screens). The real
+    package is moitutils. (Moqui resolves these by short name today, so POS works; the prefixes are still
+    wrong and should be corrected when the contract is authored.)
+  - CONSUMER PATHS: the moit-utils screen consumers are listed as `moit-utils/screen/...` which the gate would
+    resolve under MoquiChile (fails). When enforced (in moit-utils) they become local; if kept cross-component
+    they need the `component://moit-utils/...` form.
+  - TESTABILITY: only pk-shape is light; piCashGlAccountRequiredForTill / voucherRequiresRefNum /
+    cashChangeGated all need full POS fixtures (ProductStore + Till + Order/OrderPart/Payment).
+
 enforcement:
   spock: ProductStorePaymentGlAccountContractTests   # PROPOSED
   gradle: validateContracts

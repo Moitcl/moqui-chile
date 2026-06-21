@@ -1,6 +1,6 @@
 contract: invoice-item-dte-rounding-reconciliation
 kind: payload
-status: draft
+status: enforced
 description: >
   CLP DTE detail lines carry a rounded integer MontoItem (= round(qty*price)). To preserve
   the exact qty/unit-price received from the SII XML while the persisted InvoiceItem/OrderItem
@@ -51,19 +51,27 @@ forbidden_writes: >
   original declared qty/price remains recoverable.
 
 invariants:
-  - id: dte-values-preserved-on-collapse
-    assert: >
-      When an InvoiceItem/OrderItem quantity is collapsed to 1 because qty*price does not round
-      cleanly, dteQuantity holds the original declared quantity and dteAmount the original unit price.
-    test: InvoiceItemDteRoundingReconciliationContractTests#dteValuesPreservedOnCollapse   # PROPOSED
   - id: rounding-adjust-reconciles-total
     assert: >
-      For a CLP DTE, the sum of item MontoItem (incl. ItemDteRoundingAdjust child lines)
-      reconciles to the document total (invoice.invoiceTotal == declared DTE total).
-    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustReconcilesTotal   # PROPOSED
+      After enforce#RoundedTotalInvoiceItem on a CLP invoice whose item lines do not sum cleanly to the
+      target document total, the sum of item amounts (incl. the ItemDteRoundingAdjust child line)
+      reconciles to that total.
+    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustReconcilesTotal
   - id: rounding-adjust-itemtype-seeded
     assert: ItemType enum ItemDteRoundingAdjust exists so the child line FK resolves.
-    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustItemTypeSeeded     # PROPOSED
+    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustItemTypeSeeded
+
+findings:
+  - dteQuantity/dteAmount preservation on quantity-collapse is set ONLY on the import path
+    (parseDte.groovy -> create#InvoiceFromDte writes the InvoiceItem dteQuantity/dteAmount). The
+    enforce#RoundedTotal{Order,Invoice}Item services compute these locals but do NOT persist them on the
+    parent item, and mantle OrderItem is NOT extended with dteQuantity/dteAmount at all (only InvoiceItem is,
+    DteEntities.xml:1653-1660). So the "values preserved on collapse" invariant is only true via the full
+    DTE-XML import, not via the enforce services — documented as an integration-level invariant + a known gap
+    (the enforce services and the OrderItem variant don't round-trip the dte* fields), not a unit test here.
+  - canonical_read is the existing view-entity mchile.dte.FiscalTaxDocumentAndInvoice (DteEntities.xml:1604-1621)
+    exposing dteAmount (DTEATTR, prefix 'dte') alongside invoiceTotal; payload kind so the gate does not resolve
+    it by noun. Consumer screen FindDTETerceros.xml uses the dteAmount != invoiceTotal mismatch filter.
 
 enforcement:
   spock: InvoiceItemDteRoundingReconciliationContractTests   # PROPOSED *ContractTests Spock class

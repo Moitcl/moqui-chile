@@ -88,7 +88,10 @@ import org.moqui.Moqui
     contracts.DteContentStorageBaseUrlContractTests.class, // Data contract: dte-content-storage-base-url (BASE get#DocumentStorageBaseUrl env-or-default resolver; moit.dte.DocumentStorageBaseUrl PartySettingType seeded; per-party/PrtOrgRollup resolution is the moit-utils override - finding)
     contracts.DteImportOwnerSelectionContractTests.class, // Data contract: dte-import-owner-selection-setting (DteLoadUse*AsOwner Y/N seed; get#PartyIdProcessingDetailForEnvio mutual-exclusivity error + PrtOrgRollup top-ancestor owner; issuer-flag gap is a finding)
     contracts.DteEnvioTypeContractTests.class, // Data contract: dte-envio-type-enum (DteEnvioType writer/reader literals defined; inbound enumCode -> process#<enumCode> service resolves, send/generate-only excluded; get#ValidEnvioTypeList)
-    contracts.ReferenciaDteTypeContractTests.class // Data contract: referencia-dte-type-discriminator (referenciaTypeEnumId under ReferenciaDteType, not Factura; add#*Reference set discriminator matching populated FK; get#ReferencesForDocument)
+    contracts.ReferenciaDteTypeContractTests.class, // Data contract: referencia-dte-type-discriminator (referenciaTypeEnumId under ReferenciaDteType, not Factura; add#*Reference set discriminator matching populated FK; get#ReferencesForDocument)
+    contracts.ChileVatRateIvaLineContractTests.class, // Data contract: chile-vat-rate-iva-line (get#VatTaxRate==0.19; calculate#SalesTaxForInvoice writes ItemVatTax/CL_SII; recompute yields a single VAT line)
+    contracts.PaymentInstrumentChileEnumContractTests.class, // Data contract: payment-instrument-chile-enum (PiLetra/PiPersonalCheckDate/PiCompanyCheckDate seeded; get#PaymentMethodInfoForInstrument maps each Pi* to its SII medioPago/formaPago, OT/3 fallback)
+    contracts.InvoiceItemDteRoundingReconciliationContractTests.class // Data contract: invoice-item-dte-rounding-reconciliation (ItemDteRoundingAdjust seeded; enforce#RoundedTotalInvoiceItem reconciles CLP item lines to the rounded total via the adjust child line)
 ])
 class MoquiChileSuite {
     @AfterAll
