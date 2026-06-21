@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-39 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+43 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -73,8 +73,10 @@ for the catalogue + Phase 2/3 ordering.
 `dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
 `guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`,
 `party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`,
-`invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`);
-the other 21 are `status: draft`.
+`invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`,
+`dte-content-storage-base-url`, `dte-import-owner-selection-setting`, `dte-envio-type-enum`,
+`referencia-dte-type-discriminator`);
+the other 17 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -234,6 +236,32 @@ behaviorally-risky refactor out of proportion to a draft→enforced loop).
   (proven by storing a second blob under Ftdct-Misc, via the `dbresource://` scheme so it rolls back
   in-tx), and a written row carries exactly the requested enum. The ~13 direct create sites + ~9 hand-rolled
   reads (drift) and the cedible-only-for-sale rule (lives in generation groovy) are findings.
+
+**Loop M3 — DTE config/content/dispatch cluster (4 contracts) promoted 2026-06-21** — ✅ 2 new finders;
+12 invariants green (2+3+4+3); `validateContracts` clean; suite green first try (M2 lessons applied — unique
+sequence bases, plain @Unroll names, valid mod-11 RUTs). Surfaced one real import-path BUG (documented as a
+finding, not fixed in-loop).
+- `dte-content-storage-base-url` (payload) — enforces only the MoquiChile-testable surface: the BASE
+  get#DocumentStorageBaseUrl env-or-default resolver (DteInternalServices.xml:796) + the seeded
+  moit.dte.DocumentStorageBaseUrl PartySettingType. The real per-party/PrtOrgRollup/tenant resolution is the
+  moit-utils OVERRIDE (not loaded in this suite) — inherits-up-PrtOrgRollup + content-io-routing are
+  cross-component/source-scan findings. 2 invariants.
+- `dte-import-owner-selection-setting` — canonical read get#PartyIdProcessingDetailForEnvio. 3 invariants:
+  DteLoadUse*AsOwner Y/N seed, issuer+receiver owner mutual-exclusivity hard-error, owner walks PrtOrgRollup to
+  the tenant top-ancestor. **BUG finding:** DteLoadUseIssuerAsOwner is seeded but NEVER read (the finder reads
+  DteLoadUseReceiverAsOwner on BOTH parties, :641/:645) — the issuer flag does nothing; fix is a focused
+  import-path change, documented rather than enforced. No canonical_writers (seed + framework value-write).
+- `dte-envio-type-enum` — NEW get#ValidEnvioTypeList finder (DteEnvioServices.xml:615-636). 3 invariants:
+  every writer/reader envioTypeEnumId literal is a defined DteEnvioType member, and every INBOUND enumCode
+  resolves to a process#<enumCode> service (send-only EnviaBoleta + generate-only RegistroConsumoFolios
+  excluded by design) via ec.service.isServiceDefined. Writers named honestly (store#ReceivedEnvio +
+  genera#/generate# envelope creators).
+- `referencia-dte-type-discriminator` — NEW get#ReferencesForDocument finder (DteReferenceServices.xml:176-191).
+  3 invariants: persisted referenciaTypeEnumId ∈ ReferenciaDteType (not the in-memory-only RefDteTypeFactura),
+  populated FK matches the discriminator, and each add#*Reference writer sets the matching discriminator.
+  Corrected the draft's writer name (add#NotaDebitoReference, not add#FiscalTaxDocReference). Findings: screens
+  reference an UNDEFINED enum RefDteTypeReturn (dead filter); ReferenciaDte.fiscalTaxDocumentId is overloaded
+  (owner key + FiscalTaxDocument target FK); loadDteFromDom groovy writer documented (not noun-resolvable).
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

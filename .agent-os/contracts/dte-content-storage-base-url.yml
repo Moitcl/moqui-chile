@@ -10,7 +10,7 @@
 
 contract: dte-content-storage-base-url
 kind: payload
-status: draft
+status: enforced
 description: >
   The base storage URL (dbresource://… or aws3://{bucket}…) under which a party's DTE
   document artifacts are persisted and located, resolved per-party (issuer/receiver,
@@ -31,7 +31,7 @@ schema:
 # env-var reads or inline PartySetting lookups for the storage location)
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl   # DteInternalServices.xml:733 (base: env/default)
+  name: mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl   # DteInternalServices.xml:796 (BASE: reads MOIT_DTE_BUCKET_LOCATION env, else dbresource://moit/erp/dte; the per-party PartySetting + PrtOrgRollup + tenant-prefix resolution lives in the moit-utils OVERRIDE — see findings)
   consumers:
     - service/mchile/sii/dte/DteLoadServices.xml                        # :342 create#FiscalTaxDocument PDF, :428 load#Dt, :468 load#DteContent
     - service/mchile/sii/dte/DteInternalServices.xml                    # :810 get#DteStoragePath, :849 get#DateBasedStoragePath
@@ -62,17 +62,28 @@ forbidden_writes: >
   in one place.
 
 invariants:
-  - id: resolves-configured-base-url            # PROPOSED test
-    assert: get#DocumentStorageBaseUrl returns the party's moit.dte.DocumentStorageBaseUrl PartySetting value when set, else the MOIT_DTE_BUCKET_LOCATION env value, else dbresource://moit/erp/dte.
+  - id: resolves-configured-base-url
+    assert: the BASE get#DocumentStorageBaseUrl returns a non-null baseUrl equal to the MOIT_DTE_BUCKET_LOCATION env value when set, else the dbresource://moit/erp/dte default (the env-or-default fallback the whole content I/O layer depends on).
     test: DteContentStorageBaseUrlContractTests#resolvesConfiguredBaseUrl
-  - id: inherits-up-prt-org-rollup              # PROPOSED test (override behavior)
-    assert: A child org with no own setting inherits the nearest PrtOrgRollup ancestor's moit.dte.DocumentStorageBaseUrl value.
-    test: DteContentStorageBaseUrlContractTests#inheritsUpPrtOrgRollup
-  - id: content-io-routes-through-finder        # PROPOSED structural test
-    assert: DTE content writers/readers obtain their storage base via get#DocumentStorageBaseUrl and do not hand-roll the env var or PartySetting lookup.
-    test: DteContentStorageBaseUrlContractTests#contentIoRoutesThroughFinder
+  - id: party-setting-type-seeded
+    assert: the moit.dte.DocumentStorageBaseUrl PartySettingType is seeded (the per-party config knob the override resolves) so PartySetting value writes have a defined type.
+    test: DteContentStorageBaseUrlContractTests#partySettingTypeSeeded
+
+findings:
+  - The per-party / PrtOrgRollup-inheritance / tenant-prefix resolution is NOT in MoquiChile — it lives in the
+    moit-utils OVERRIDE of get#DocumentStorageBaseUrl (moit-utils/service/mchile/sii/dte/DteInternalServices.xml,
+    via moitutils.PartyServices.get#PartyOrParentSetting + UserOrgInfoServices.get#TopAncestor). That override
+    is the real canonical_writer of the resolved value. The MoquiChile contract enforces only the BASE
+    env/default resolver + the seeded PartySettingType; the inherits-up-PrtOrgRollup invariant is owned and
+    tested downstream (the override is not loaded in MoquiChile's unit suite), recorded here as a cross-component
+    finding rather than a MoquiChile test.
+  - content-io-routes-through-finder (every artifact path derived from get#DocumentStorageBaseUrl, no hand-rolled
+    env/PartySetting reads) is a SOURCE-SCAN structural property, not a runtime unit invariant; the 11 consumers
+    are listed under canonical_read.consumers (all exist) and the forbidden_writes clause documents the rule.
+  - Consumer line drift corrected: get#DteStoragePath / get#DateBasedStoragePath calls in DteInternalServices.xml
+    are at :873 / :912 (the YAML's :810 / :849 were stale).
 
 enforcement:
-  spock: DteContentStorageBaseUrlContractTests        # PROPOSED — not yet on disk
+  spock: DteContentStorageBaseUrlContractTests
   gradle: validateContracts
 

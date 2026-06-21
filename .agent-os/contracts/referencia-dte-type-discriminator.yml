@@ -14,7 +14,7 @@
 
 contract: referencia-dte-type-discriminator
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   mchile.dte.ReferenciaDte.referenciaTypeEnumId (Enumeration enumTypeId=ReferenciaDteType) is the
   discriminator that selects which referenced-document FK is populated on the row:
@@ -33,7 +33,7 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteReferenceServices.get#ReferencesForDocument   # PROPOSED — does not exist yet; readers hand-roll per-type econditions today. Pin verb#Noun when extracted.
+  name: mchile.sii.dte.DteReferenceServices.get#ReferencesForDocument   # EXISTS (DteReferenceServices.xml:176-191): in fiscalTaxDocumentId (the owning DTE) → referenceList. Single-sources the owner-keyed query DteInfoServices/generaLibroCV hand-roll. (Readers not yet routed — drift, see findings.)
   consumers:                        # files that resolve / filter ReferenciaDte by the discriminator
     - service/mchile/sii/dte/groovy/generaLibroCV.groovy                       # line 101: find ReferenciaDte where referenciaTypeEnumId=RefDteTypeFiscalTaxDocument (libro CV)
     - service/mchile/sii/dte/DteInfoServices.xml                               # line 86: econdition referenciaTypeEnumId=RefDteTypeFiscalTaxDocument
@@ -44,12 +44,13 @@ canonical_read:
     - screen/MChileAdmin/DTEAdmin/GuiaDespacho/VerReferenciasShipment.xml      # per-type econdition (RefDteTypeShipment)
     - screen/MChileAdmin/DTEAdmin/Boletas/VerReferenciasBoleta.xml             # per-type econdition
 
-canonical_writers:                  # the only services allowed to create ReferenciaDte rows + set the discriminator
+canonical_writers:                  # the services that create ReferenciaDte rows + set the discriminator (each verifiable by noun)
     - mchile.sii.dte.DteReferenceServices.add#InvoiceReference        # hardcodes referenciaTypeEnumId='RefDteTypeInvoice' (DteReferenceServices.xml:57)
-    - mchile.sii.dte.DteReferenceServices.add#FiscalTaxDocReference   # 'RefDteTypeFiscalTaxDocument' (DteReferenceServices.xml:86)
+    - mchile.sii.dte.DteReferenceServices.add#NotaDebitoReference     # 'RefDteTypeFiscalTaxDocument' (DteReferenceServices.xml:86) — NOTE: noun is NotaDebitoReference, not the draft's add#FiscalTaxDocReference
     - mchile.sii.dte.DteReferenceServices.add#ShipmentReference       # 'RefDteTypeShipment' (DteReferenceServices.xml:119)
     - mchile.sii.dte.DteReferenceServices.add#OrderReference          # 'RefDteTypeOrder' (DteReferenceServices.xml:146)
-    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy             # import path: create#ReferenciaDte with RefDteTypeInvoice (line 392) and RefDteTypeFiscalTaxDocument (line 399)
+    # loadDteFromDom.groovy (import path) also create#ReferenciaDte with RefDteTypeInvoice (:389) and
+    # RefDteTypeFiscalTaxDocument (:396) — a groovy script, not a noun-resolvable service (finding).
 
 forbidden_writes: >
   No code may create a ReferenciaDte row whose referenciaTypeEnumId is unset, outside the
@@ -69,6 +70,23 @@ invariants:
   - id: refdte-writers-set-discriminator
     assert: Each add#*Reference writer sets the discriminator matching its noun, and no writer leaves referenciaTypeEnumId null.
     test: ReferenciaDteTypeContractTests#writersSetCorrectDiscriminator
+
+findings:
+  - The FiscalTaxDocument-referencing writer is mchile.sii.dte.DteReferenceServices.add#NotaDebitoReference
+    (sets RefDteTypeFiscalTaxDocument, :86) — the earlier draft's name 'add#FiscalTaxDocReference' does not
+    exist. Corrected.
+  - GAP: several NotaCredito screens econdition on referenciaTypeEnumId='RefDteTypeReturn', an enumId that is
+    NOT seeded under ReferenciaDteType (VerReferencias.xml:22, NotaCredito/NotaDebito screens). Those filters
+    match nothing (no writer ever sets RefDteTypeReturn). It is either dead/legacy or a missing seed; documented
+    as drift, out of scope for this contract's persisted-row invariant (which only constrains the defined set).
+  - ReferenciaDte.fiscalTaxDocumentId is OVERLOADED: it is both the owning-document key the readers query
+    (DteInfoServices.get#DteInfo:86, generaLibroCV.groovy:101, and the new get#ReferencesForDocument) AND the
+    target FK selected by the RefDteTypeFiscalTaxDocument discriminator. The fk-matches-discriminator invariant
+    is asserted on rows created via the add#*Reference writers (where the owner is distinct from the target),
+    not over the whole table, to avoid conflating the two roles.
+  - The import path loadDteFromDom.groovy (:389/:396) also creates ReferenciaDte rows directly (RefDteTypeInvoice
+    / RefDteTypeFiscalTaxDocument) — a groovy script, not a noun-resolvable canonical writer; governed by the
+    same discriminator/FK rule, documented here rather than gate-enforced as a writer.
 
 enforcement:
   spock: ReferenciaDteTypeContractTests

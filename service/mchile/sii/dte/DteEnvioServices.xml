@@ -612,6 +612,30 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="ValidEnvioTypeList">
+        <description>Canonical read of the DteEnvioType envelope-type vocabulary: every defined Enumeration (enumId + enumCode). enumCode is the inbound dispatch key - process#PendingEnvioDte routes to process#&lt;enumCode&gt;.</description>
+        <out-parameters>
+            <parameter name="envioTypeList" type="List"/>
+            <parameter name="enumIdList" type="List"/>
+            <parameter name="enumCodeByEnumId" type="Map"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="enumerationList">
+                <econdition field-name="enumTypeId" value="DteEnvioType"/>
+                <select-field field-name="enumId,enumCode"/>
+                <order-by field-name="enumId"/>
+            </entity-find>
+            <set field="envioTypeList" from="[]"/>
+            <set field="enumIdList" from="[]"/>
+            <set field="enumCodeByEnumId" from="[:]"/>
+            <iterate list="enumerationList" entry="enumeration">
+                <script>envioTypeList.add([enumId:enumeration.enumId, enumCode:enumeration.enumCode])</script>
+                <script>enumIdList.add(enumeration.enumId)</script>
+                <script>enumCodeByEnumId.put(enumeration.enumId, enumeration.enumCode)</script>
+            </iterate>
+        </actions>
+    </service>
+
     <service verb="get" noun="ValidEnvioStatusList">
         <description>Canonical read of the defined DteEnvio status set (StatusItem rows of statusTypeId='DteEnvio'). Single source of truth for "what statuses a DteEnvio may legitimately hold"; used by the dte-envio-status contract test to assert no writer/reader references an undefined status.</description>
         <out-parameters>

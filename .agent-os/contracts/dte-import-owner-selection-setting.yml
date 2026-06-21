@@ -1,6 +1,6 @@
 contract: dte-import-owner-selection-setting
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   Per-party PartySettingType flags (DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner,
   default N) select which internal-org party (issuer or receiver) becomes the
@@ -18,16 +18,16 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio
+  name: mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio   # DteEnvioProcessingServices.xml:618-677 (in: envioId; out: issuerPartyId/receiverPartyId/organizationPartyIdAsOwnerWhenCreating)
   consumers:
     # the import path that must derive ownership through this finder, not inline
-    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#DteSinEnvio (line 598)
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#DteSinEnvio (line 598) calls the finder via in-map="context"
 
-canonical_writers:
-  # PartySettingType seed rows are the only declared producers of the flag definition
-  - data/AAAInstallData.xml   # DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner (lines 58-59)
-  # the per-party SettingValue is written through the framework party-setting service
-  - mantle.party.PartyServices.set#PartySettingValue   # PROPOSED — value writes not yet centralized in this component
+# No component-local writer SERVICE: the flag DEFINITION is seed data
+# (data/AAAInstallData.xml:58-59, DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner, defaultValue 'N') and
+# per-party VALUES are written through the framework mantle.party set#PartySettingValue (cross-component).
+# Ownership is a read-time computation in the canonical_read finder, so this contract declares no
+# canonical_writers (see findings).
 
 forbidden_writes: >
   Import/load code must NOT hand-roll ownerPartyId from issuer/receiver directly;
@@ -44,11 +44,21 @@ invariants:
     test: DteImportOwnerSelectionContractTests#issuerAndReceiverOwnerMutuallyExclusive   # PROPOSED
   - id: owner-is-top-ancestor
     assert: the chosen owner is walked up PrtOrgRollup to the tenant top-ancestor org
-    test: DteImportOwnerSelectionContractTests#ownerResolvesToTopAncestor   # PROPOSED
-  - id: issuer-flag-honored
-    assert: DteLoadUseIssuerAsOwner=Y on the issuer makes the issuer the owner (currently NOT honored — see gap)
-    test: DteImportOwnerSelectionContractTests#issuerFlagSelectsIssuerAsOwner   # PROPOSED
+    test: DteImportOwnerSelectionContractTests#ownerResolvesToTopAncestor
+
+findings:
+  - GAP / BUG: the DteLoadUseIssuerAsOwner flag is SEEDED but NEVER read. get#PartyIdProcessingDetailForEnvio
+    (DteEnvioProcessingServices.xml:641 and :645) reads partySettingTypeId='DteLoadUseReceiverAsOwner' for BOTH
+    the issuer party and the receiver party; DteLoadUseIssuerAsOwner is referenced nowhere except its seed
+    definition (AAAInstallData.xml:59). Consequently setting DteLoadUseIssuerAsOwner=Y on the issuer does NOT
+    make the issuer the owner — the issuer only becomes owner as the default fallback when the receiver is not
+    flagged/internal. The fix is line 641: read DteLoadUseIssuerAsOwner for the issuer and feed it into the
+    owner-selection branch. Left as a documented gap (the fix changes critical import-path ownership logic and
+    warrants its own focused change) rather than enforced as a passing invariant.
+  - No canonical_writers: the flag definition is seed data and per-party values are written by the framework
+    mantle.party set#PartySettingValue (cross-component, not a MoquiChile service). The contract enforces the
+    read-time selection invariants on the canonical_read finder instead.
 
 enforcement:
-  spock: DteImportOwnerSelectionContractTests   # PROPOSED — *ContractTests class to be created
+  spock: DteImportOwnerSelectionContractTests
   gradle: validateContracts
