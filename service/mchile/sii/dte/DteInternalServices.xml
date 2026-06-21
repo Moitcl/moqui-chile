@@ -391,6 +391,50 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="DteItemTypeByCode">
+        <description>Canonical inbound resolver for the SII "Otros Impuestos" code -&gt; ItemType enumId (data contract dte-item-type-extensions); single-sources the parentEnumId='ItemTCChlDte' + enumCode lookup. Returns null enumId when not found (caller handles the miss).</description>
+        <in-parameters>
+            <!-- optional: an empty code must resolve to null (no match), NOT a service-validation error,
+                 to preserve the original inline lookup's behavior at the caller's miss/fallback path -->
+            <parameter name="impuestoCode"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="enumId"/>
+            <parameter name="enumCode"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="itemTypeList">
+                <econdition field-name="parentEnumId" value="ItemTCChlDte"/>
+                <econdition field-name="enumCode" from="impuestoCode"/>
+                <select-field field-name="enumId"/>
+                <select-field field-name="enumCode"/>
+            </entity-find>
+            <set field="enumId" from="itemTypeList ? itemTypeList.first?.enumId : null"/>
+            <set field="enumCode" from="itemTypeList ? itemTypeList.first?.enumCode : null"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FormaPagoEnumIdFromFmaPago">
+        <description>Canonical SII FmaPago code -&gt; FiscalTaxDocumentFormaPago enumId resolver (data contract ftd-forma-pago-enum). No silent default — returns null on miss; the caller keeps its own fallback.</description>
+        <in-parameters>
+            <!-- optional: a DTE/invoice with no FmaPago must resolve to null (caller falls back to
+                 Ftdfp-Credito), NOT a service-validation error — this is the generate->import round-trip
+                 path where FmaPago is frequently absent -->
+            <parameter name="fmaPago"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="formaPagoEnumId"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="formaPagoList">
+                <econdition field-name="enumTypeId" value="FiscalTaxDocumentFormaPago"/>
+                <econdition field-name="enumCode" from="fmaPago as String"/>
+                <select-field field-name="enumId"/>
+            </entity-find>
+            <set field="formaPagoEnumId" from="formaPagoList ? formaPagoList.first?.enumId : null"/>
+        </actions>
+    </service>
+
     <service verb="get" noun="CodigoReferenciaForCodRef">
         <description>Canonical CodRef numeric -&gt; FtdCodigoReferencia enumId read for the dte-codigo-referencia contract (inverse of the enumId-&gt;enumCode generation mapping).</description>
         <in-parameters>

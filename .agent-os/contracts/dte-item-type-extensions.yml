@@ -1,6 +1,6 @@
 contract: dte-item-type-extensions
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   DTE-specific InvoiceItem/OrderItem ItemType enum vocabulary that composes a DTE detail:
   structural markers (ItemDteRoundingAdjust, ItemDetailedDescription, ItemLiquidacionDocumentDetail,
@@ -45,6 +45,15 @@ invariants:
   - id: inbound-code-resolves-unique
     assert: an inbound impuestoCode resolves to exactly one ItemTCChlDte* enum (no duplicate enumCode within the family)
     test: DteItemTypeExtensionsContractTests#inboundCodeResolvesUnique
+
+findings:
+  - The marker enumIds (ItemDteRoundingAdjust / ItemDetailedDescription / ItemLiquidacionDocumentDetail /
+    ItemVatRetention) are compared as inline string literals in ~8 branch conditions across
+    DteGenerationServices.xml and DteInternalServices.xml. These are stable enumId comparisons on the
+    critical DTE-generation path; routing them through a marker-set finder is deferred as a follow-up to
+    keep this promotion behavior-preserving. The canonical finder get#DteItemTypeByCode single-sources the
+    inbound enumCode->enumId resolution (the one place that maps an SII numeric code), which is the
+    contract's core; the DteLoadServices inbound resolver is routed through it.
 
 enforcement:
   spock: DteItemTypeExtensionsContractTests

@@ -71,7 +71,11 @@ import org.moqui.Moqui
     contracts.CafAutoRequestConfigContractTests.class, // Data contract: caf-auto-request-config (run#CafAutoRequest scans only isActive=Y configs, honors rate limit + threshold; process#CafAutoRequest logs every attempt; get#CafAutoRequestConfig canonical read)
     contracts.SiiAccessLogAuditContractTests.class, // Data contract: sii-access-log-audit (SiiAccessLog append-only ledger; enum vocabulary seeded; SiiartSuccess vs SiiartFailure subtree partition centralized in get#SiiAccessStatusByPurpose; rows immutable)
     contracts.SiiProductionEnvironmentFlagContractTests.class, // Data contract: sii-production-environment-flag (resolve#IsProductionFlags derives flag = systemIsProduction && PartySetting; nearest-ancestor PrtOrgRollup inheritance with own-setting-wins)
-    contracts.SiiReceptionEstadoCodesContractTests.class // Data contract: sii-reception-estado-codes (get#SiiEstadoMapping centralizes SII envio/documento ESTADO -> Moqui status vocabulary; verifica#DocumentoEnSii routed through it; unknown codes flagged)
+    contracts.SiiReceptionEstadoCodesContractTests.class, // Data contract: sii-reception-estado-codes (get#SiiEstadoMapping centralizes SII envio/documento ESTADO -> Moqui status vocabulary; verifica#DocumentoEnSii routed through it; unknown codes flagged)
+    contracts.DteItemTypeExtensionsContractTests.class, // Data contract: dte-item-type-extensions (marker ItemTypes seeded; ItemTCChlDte family has unique enumCode; get#DteItemTypeByCode resolves inbound SII Otros-Impuestos code -> enumId)
+    contracts.FormaPagoContractTests.class, // Data contract: ftd-forma-pago-enum (FiscalTaxDocumentFormaPago enumCode == SII FmaPago 1/2/3; Gratuita is sole enumCode '3'; get#FormaPagoEnumIdFromFmaPago round-trips enumCode<->enumId)
+    contracts.DteEmailProcessingStatusSeedContractTests.class, // Data contract: dte-email-processing-status-seed (DteEmailProcessing StatusItem set is unique+coded; get#DteEmailProcessingStatusList returns that set; writer statuses seeded)
+    contracts.DteGenerationPreferencesContractTests.class // Data contract: dte-generation-user-preferences (mchile.dte.* keys seeded as UserPreferenceKey + ALL_USERS default; doctrine default values; get#DteGenerationPreferences returns non-null Booleans)
 ])
 class MoquiChileSuite {
     @AfterAll

@@ -29,8 +29,7 @@ rutEmisor = dteMap.rutEmisor
 rutReceptor = dteMap.rutReceptor
 montoTotal = dteMap.montoTotal
 formaPago = dteMap.formaPago
-formaPagoEv = ec.entity.find("moqui.basic.Enumeration").condition([enumTypeId:"FiscalTaxDocumentFormaPago"]).condition([enumCode:(formaPago as String)]).one()
-formaPagoEnumId = formaPagoEv?.enumId
+formaPagoEnumId = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#FormaPagoEnumIdFromFmaPago").parameters([fmaPago: formaPago]).call()?.formaPagoEnumId
 if (formaPagoEnumId == null)
     formaPagoEnumId = 'Ftdfp-Credito'
 

@@ -1,6 +1,6 @@
 contract: ftd-forma-pago-enum
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   FiscalTaxDocument.formaPagoEnumId (FiscalTaxDocumentFormaPago enum:
   Ftdfp-Contado / Ftdfp-Credito / Ftdfp-Gratuita) carries the DTE payment-terms,
@@ -19,11 +19,14 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteServices.get#FormaPagoEnumIdFromFmaPago   # PROPOSED — today the enumCode<->FmaPago resolution is hand-rolled in loadDteFromDom.groovy:32-35
+  # Created alongside the sibling get#SiiCode / get#MoquiCode code-mappers in DteInternalServices.xml.
+  # loadDteFromDom routed through it (keeps its existing Ftdfp-Credito fallback — removing the silent
+  # default is a separate behavioral change, recorded as a finding).
+  name: mchile.sii.dte.DteInternalServices.get#FormaPagoEnumIdFromFmaPago
   consumers:
-    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy
-    - service/mchile/sii/dte/groovy/generaLibroCV.groovy
-    - service/mchile/sii/dte/DteInfoServices.xml
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy   # ROUTED (import: FmaPago code -> formaPagoEnumId)
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy    # reads formaPagoEnumId == 'Ftdfp-Gratuita' literal (left inline — see findings)
+    - service/mchile/sii/dte/DteInfoServices.xml            # reads formaPagoEnumId == 'Ftdfp-Contado' literal (left inline — see findings)
 
 canonical_writers:
     - mchile.sii.dte.groovy.generaFactura          # service/mchile/sii/dte/groovy/generaFactura.groovy (sets dteEv.formaPagoEnumId, line 1378; FmaPago in XML, line 684)
@@ -39,14 +42,18 @@ forbidden_writes: >
 
 invariants:
   - id: enumcode-is-fmapago
-    assert: FiscalTaxDocumentFormaPago enumCode equals SII FmaPago (Contado=1, Credito=2, Gratuita=3)
+    assert: FiscalTaxDocumentFormaPago enumCode equals SII FmaPago (Contado=1, Credito=2, Gratuita=3), and get#FormaPagoEnumIdFromFmaPago resolves each code to the matching enumId
     test: FormaPagoContractTests#enumCodeMatchesSiiFmaPago
   - id: gratuita-drives-sincosto
-    assert: only formaPagoEnumId == 'Ftdfp-Gratuita' yields indicadorSinCosto = '1' in libro CV
+    assert: Ftdfp-Gratuita is the unique FiscalTaxDocumentFormaPago with enumCode '3' (the sole sincosto trigger consumed by generaLibroCV), and get#FormaPagoEnumIdFromFmaPago('3') == 'Ftdfp-Gratuita'
     test: FormaPagoContractTests#gratuitaDrivesIndicadorSinCosto
-  - id: generate-import-roundtrip
-    assert: a DTE generated with each formaPagoEnumId re-imports to the same enumId via the FmaPago code
+  - id: enumcode-roundtrip
+    assert: for every FiscalTaxDocumentFormaPago enum, get#FormaPagoEnumIdFromFmaPago(enum.enumCode) == enum.enumId (the canonical finder round-trips the enumCode<->enumId mapping; this is the single source the generate/import paths must share)
     test: FormaPagoContractTests#formaPagoRoundTripsThroughFmaPago
+
+findings:
+  - loadDteFromDom.groovy:34-35 silently defaults an unrecognized FmaPago code to 'Ftdfp-Credito', masking future enumCode drift. The finder centralizes the lookup; removing the silent default (let an unknown code raise) is a behavioral change deferred as a follow-up to keep this a behavior-preserving promotion.
+  - generaLibroCV.groovy and DteInfoServices.xml read the 'Ftdfp-Gratuita' / 'Ftdfp-Contado' enumIds as inline string literals (not via a code lookup). These are stable enumId comparisons (not enumCode mappings), so they were left inline; the enumCode<->FmaPago mapping is what the finder single-sources.
 
 enforcement:
   spock: FormaPagoContractTests

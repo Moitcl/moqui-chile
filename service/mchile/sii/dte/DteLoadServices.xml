@@ -664,15 +664,16 @@ along with this software (see the LICENSE.md file). If not, see
             </iterate>
 
             <iterate list="impuestosMap" entry="impuestoMap" key="impuestoCode">
-                <entity-find entity-name="moqui.basic.Enumeration" list="impuestoEnumList">
-                    <econdition field-name="parentEnumId" value="ItemTCChlDte"/>
-                    <econdition field-name="enumCode" from="impuestoCode"/>
-                </entity-find>
-                <set field="impuestoEnum" from="impuestoEnumList.first"/>
-                <if condition="impuestoEnum == null"><then>
+                <service-call name="mchile.sii.dte.DteInternalServices.get#DteItemTypeByCode"
+                              in-map="[impuestoCode:impuestoCode]" out-map="itemTypeResult"/>
+                <set field="impuestoEnumId" from="itemTypeResult.enumId"/>
+                <if condition="impuestoEnumId == null"><then>
                     <script>internalErrors.add("Did not find impuesto for code ${impuestoCode}")</script>
                 </then><else>
-                    <service-call name="mantle.account.InvoiceServices.create#InvoiceItem" in-map="[invoiceId  : invoiceId, itemTypeEnumId: impuestoEnum.enumId,
+                    <entity-find-one entity-name="moqui.basic.Enumeration" value-field="impuestoEnum">
+                        <field-map field-name="enumId" from="impuestoEnumId"/>
+                    </entity-find-one>
+                    <service-call name="mantle.account.InvoiceServices.create#InvoiceItem" in-map="[invoiceId  : invoiceId, itemTypeEnumId: impuestoEnumId,
                                 description: impuestoEnum.description, quantity: 1, amount: impuestoMap.monto]"/>
                     <set field="invoiceItemCount" from="invoiceItemCount+1"/>
                 </else></if>

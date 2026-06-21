@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-26 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+30 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -68,8 +68,10 @@ for the catalogue + Phase 2/3 ordering.
 `entity-filter-dte-tenant-scope`, `caf-folio-reservation-key`, `national-tax-identifier-lookup`,
 `rut-check-digit-validity`, `invoice-gross-net-mode`, `caf-validity-6month-window`,
 `caf-crypto-identity-payload`, `caf-folio-rollup-owner-rebind`, `caf-auto-request-config`,
-`sii-production-environment-flag`, `sii-reception-estado-codes`, `sii-access-log-audit`);
-the other 34 are `status: draft`.
+`sii-production-environment-flag`, `sii-reception-estado-codes`, `sii-access-log-audit`,
+`dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
+`dte-generation-user-preferences`);
+the other 30 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -136,6 +138,25 @@ through it. 4 invariants green (enum taxonomy seeded; success-vs-failure-subtree
 never-succeeded `ignore-if-empty` all-failures count). Confirmed the `SiiAccessPurpose/AuthenticationType/
 Result` enums ARE seeded — inline in the entity `<seed-data>` block (`DteEntities.xml:1502-1527`), not a
 `data/` file, which is why a `data/` grep showed nothing.
+
+**Loop L1 — DTE seed/enum cluster (4 light contracts) promoted 2026-06-20** — ✅ 4 new canonical
+finders, 11 invariants green, `validateContracts` clean. Batched authoring (one suite run + commit):
+- `dte-item-type-extensions` — `get#DteItemTypeByCode` (inbound SII "Otros Impuestos" code → ItemType
+  enumId, single-sources the DteLoadServices resolver); 3 seed invariants (markers seeded, tax-family has
+  enumCode, code→enumId unique). Marker-literal branches across generation left inline (finding).
+- `ftd-forma-pago-enum` — `get#FormaPagoEnumIdFromFmaPago` (FmaPago code ↔ enumId; routed loadDteFromDom,
+  keeping its Ftdfp-Credito fallback); 3 invariants (enumCode mapping, Gratuita-is-unique-code-3,
+  finder-level round-trip). Silent-default removal deferred (finding).
+- `dte-email-processing-status-seed` — `get#DteEmailProcessingStatusList`; routed the FindEmail filter
+  dropdown; 2 invariants (status set consistent across the 2 seed files + writer statuses seeded).
+- `dte-generation-user-preferences` — `get#DteGenerationPreferences` accessor (single Boolean coercion
+  point); fixed a real value-domain bug (DteCommServices read `FetchEmailFromSiiInCert` via raw
+  `type="Boolean"` while 4 others use `== 'true'`); 3 invariants (keys+ALL_USERS defaults, default values,
+  no-unseeded-read). The 4 DteGenerationServices reads left inline (finding).
+- Caught a regression during the batch: marking the two new finders' inputs `required="true"` turned an
+  absent FmaPago/impuestoCode (common on the generate→import round-trip) into a service-validation error
+  that broke DteGenerationTests "017 — ROUNDING". Fixed by making the finder inputs optional (empty →
+  null → caller fallback), restoring behavior-preservation.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);
