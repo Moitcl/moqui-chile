@@ -80,7 +80,8 @@ import org.moqui.Moqui
     contracts.GuiaDespachoContractTests.class, // Data contract: guia-despacho-fiscal-document-extension (indTraslado/anulacion enum domains; sale guia carries invoice DTE; GuiaDespacho 1:1 extends guia-type FiscalTaxDocument via GuiaDespachoDetails)
     contracts.FtdSiiActionDeadlineContractTests.class, // Data contract: ftd-sii-action-deadline (calculate#FechaLimiteAccionSii = recepcion local-midnight + 9 days, null->null; FechaLimiteAccionSii EECA maintains the persisted attribute on write)
     contracts.PartyBusinessActivityGiroContractTests.class, // Data contract: party-business-activity-giro (PartyGiro.isPrimary canonical token Primario/Secundario; get#GiroPrimario resolves the single primary or deterministic order-by giroId fallback; PartyBusinessActivities active-window honored)
-    contracts.OrgInternalRoleContractTests.class // Data contract: org-internal-role-issuer-discriminator (get#IsPartyOrgInternal == PartyRole[OrgInternal] existence; seeded COWORK internal; EngItemsSales/EngItemsPurchase enum groups seeded via EnumGroupMember)
+    contracts.OrgInternalRoleContractTests.class, // Data contract: org-internal-role-issuer-discriminator (get#IsPartyOrgInternal == PartyRole[OrgInternal] existence; seeded COWORK internal; EngItemsSales/EngItemsPurchase enum groups seeded via EnumGroupMember)
+    contracts.CounterpartRoleTypingContractTests.class // Data contract: counterpart-role-typing (create#Counterpart materializes PartyRole[roleTypeId=counterpartType]; change#Counterpart routes Customer->customerPartyId / Supplier->vendorPartyId; entity-level roleTypeId partition mirrors the ES-bound get#CounterpartList)
 ])
 class MoquiChileSuite {
     @AfterAll

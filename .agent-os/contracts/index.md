@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-35 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+36 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -72,8 +72,8 @@ for the catalogue + Phase 2/3 ordering.
 `dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
 `dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
 `guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`,
-`party-business-activity-giro`, `org-internal-role-issuer-discriminator`);
-the other 25 are `status: draft`.
+`party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`);
+the other 24 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -194,8 +194,15 @@ DTE paths — full suite re-verified each fix:
   DteEnvioProcessing, delete#Dte branch) behavior-preservingly; FIXED a `roleId`→`roleTypeId` typo in
   DteCommServices (inert dead lookup). The 3 DTE-detail screens + the envio list-builder stay inline
   (findings). 3 invariants (finder classification, finder↔direct-query agreement, EngItems group seeding).
-- M1b `counterpart-role-typing` deferred — `listFiltersByRole` runs through OpenSearch (not in the unit
-  suite); handle separately.
+**Loop M1b — `counterpart-role-typing` promoted 2026-06-20** — ✅ test-only (the canonical reads/writers
+already existed). 3 invariants green; `validateContracts` clean. Counterparts are role-typed by
+`mantle.party.PartyRole.roleTypeId` (Customer vs Supplier/Vendor): `counterpartHasMatchingRole`
+(create#Counterpart stamps the matching PartyRole), `typeDrivesOrderPartSide` (change#Counterpart sets
+customerPartyId vs vendorPartyId by type, tested with a minimal Order+OrderPart fixture), `listFiltersByRole`
+(reframed to the ENTITY-level roleTypeId partition — `get#CounterpartList`'s OpenSearch `roles.roleTypeId:`
+filter is not unit-testable without Elasticsearch). Findings: create#UnknownOrganization declares a
+`roleTypeId` param but stamps no counterpart role (not a canonical writer); 'Vendor' is a documented seller
+alias of 'Supplier'.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

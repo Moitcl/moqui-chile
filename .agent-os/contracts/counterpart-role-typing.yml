@@ -1,6 +1,6 @@
 contract: counterpart-role-typing
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A trading counterpart is typed by its mantle.party.PartyRole.roleTypeId
   (Customer vs Supplier/Vendor); that type drives whether it is assigned to
@@ -18,7 +18,7 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.SaleServices.get#CounterpartList   # PROPOSED canonical read — must own the roleTypeId filter (currently a hand-rolled OpenSearch 'roles.roleTypeId:' query string, SaleServices.xml:543); get#PartyIdByRut candidate filtering (GeneralServices.xml:329-335) must route through a shared PartyRole-by-type read
+  name: mchile.SaleServices.get#CounterpartList   # EXISTS (SaleServices.xml:531) — owns the roleTypeId filter via an OpenSearch `roles.roleTypeId:` query (line 543); not unit-testable (no ES), see findings. get#PartyIdByRut candidate filtering (GeneralServices.xml:329-335) applies the same PartyRole-by-roleTypeId filter at the entity level.
   consumers:
     - service/mchile/SaleServices.xml          # get#CustomerList -> get#CounterpartList (Customer)
     - service/mchile/PurchaseServices.xml       # get#SupplierList -> get#CounterpartList (Supplier)
@@ -29,7 +29,9 @@ canonical_read:
 canonical_writers:
     - mchile.SaleServices.create#Counterpart        # SaleServices.xml:661 create#mantle.party.PartyRole roleTypeId=counterpartType
     - mchile.SaleServices.change#Counterpart        # SaleServices.xml:605-609 sets orderPart.customerPartyId vs vendorPartyId by counterpartType
-    - mchile.GeneralServices.create#UnknownOrganization  # GeneralServices.xml:396/410 roleTypeId=createRoleTypeId (default Vendor)
+    # NOTE: create#UnknownOrganization is NOT a canonical counterpart writer — it declares a roleTypeId
+    # in-param but never creates a counterpart PartyRole from it (it creates an org + identification + giro
+    # only). See findings.
 
 forbidden_writes: >
   Callers must NOT assign orderPart.customerPartyId / orderPart.vendorPartyId
@@ -48,8 +50,24 @@ invariants:
     assert: change#Counterpart with counterpartType 'Customer' sets orderPart.customerPartyId, otherwise orderPart.vendorPartyId
     test: CounterpartRoleTypingContractTests#typeDrivesOrderPartSide       # PROPOSED
   - id: list-filters-by-role
-    assert: get#CounterpartList only returns parties carrying the requested roleTypeId
-    test: CounterpartRoleTypingContractTests#listFiltersByRole             # PROPOSED
+    assert: counterpart parties are typed such that a PartyRole.roleTypeId filter cleanly separates Customer-typed from Supplier-typed parties (the entity-level invariant get#CounterpartList mirrors via its OpenSearch `roles.roleTypeId:` filter) — create#Counterpart('Customer') and create#Counterpart('Supplier') produce parties a roleTypeId='Customer' query returns and excludes respectively.
+    test: CounterpartRoleTypingContractTests#listFiltersByRole
+
+findings:
+  - get#CounterpartList (the canonical list read) executes an OpenSearch query (search#DataDocuments with a
+    `roles.roleTypeId:` filter, SaleServices.xml:543-546), which is NOT exercisable in the unit suite (no
+    Elasticsearch). The list-filters-by-role invariant is therefore enforced at the ENTITY level (PartyRole
+    roleTypeId cleanly partitions Customer vs Supplier counterparts); the OpenSearch filter string itself is
+    integration-tested, not unit-tested.
+  - create#UnknownOrganization declares a `roleTypeId` in-param but never creates a counterpart PartyRole
+    from it — it builds an org + PartyIdentification + PartyGiro only. So an auto-created unknown
+    org/issuer/receiver is NOT role-typed as Customer/Supplier. If unknown counterparts should carry the
+    role, stamping it (create#mantle.party.PartyRole) is a follow-up; for now it is documented, not a
+    canonical counterpart writer.
+  - counterpartType is constrained to {Customer, Supplier} at create#Counterpart (SaleServices.xml:637), but
+    the seller side also surfaces as 'Vendor' on PartyRole/PartyRelationship (SaleServices.xml:680) and the
+    screen filters OR Supplier,Vendor,OrgInternal. The contract treats Supplier as the canonical seller
+    roleTypeId; Vendor is a documented alias.
 
 enforcement:
   spock: CounterpartRoleTypingContractTests
