@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-36 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+39 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -72,8 +72,9 @@ for the catalogue + Phase 2/3 ordering.
 `dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
 `dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
 `guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`,
-`party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`);
-the other 24 are `status: draft`.
+`party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`,
+`invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`);
+the other 21 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -203,6 +204,36 @@ customerPartyId vs vendorPartyId by type, tested with a minimal Order+OrderPart 
 filter is not unit-testable without Elasticsearch). Findings: create#UnknownOrganization declares a
 `roleTypeId` param but stamps no counterpart role (not a canonical writer); 'Vendor' is a documented seller
 alias of 'Supplier'.
+
+**Loop M2 — invoice/FTD status cluster (3 contracts) promoted 2026-06-20** — ✅ 1 new finder + 1 consumer
+routed; 14 invariants green (5+6+3); `validateContracts` clean. The shared judgment across all three:
+enforce the real canonical read/write + data invariants via Spock, and DOCUMENT the divergent
+consumers/writers as findings rather than mechanically re-routing them (the routing would be a large,
+behaviorally-risky refactor out of proportion to a draft→enforced loop).
+- `invoice-status-dte-lifecycle` — canonical read is the existing `get#InvoiceIssuingInfo`
+  (DteGenerationServices.xml:634-730): computes `invoiceToStatusId` per DTE-type group + the
+  `validStatusIdList` gate. 5 invariants: sales InProcess→Finalized, purchase Received→Approved, invalid
+  source rejected, `delete#Dte` reverts an OrgInternal-issued InvoiceFinalized→InvoiceInProcess (built via
+  a direct minimal FiscalTaxDocument fixture, NOT the CAF/generation path — avoids the cafId collision with
+  sibling classes), and `InvoiceRequiresManualIntervention` seeded. Corrected the draft: dropped the false
+  `InvoiceFinalized@412` writer claim; the two groovy-script writers (loadDteFromDom→InvoiceCancelled,
+  generaEnvioAceptacionComercial→InvoiceApproved) and the 3 divergent selection screens (Facturacion even
+  filters on payment statuses) are findings, not routed.
+- `ftd-modification-status` — NEW `get#FiscalTaxDocumentModificationState` finder (DteInfoServices.xml:154-175;
+  in fiscalTaxDocumentId → modificationStatusId/modificationAmount/isModified/isRevoked); routed the
+  `cancel#Dte` anulación guard through it (was reading the raw attribute). 3 invariants: Ftdms* StatusItems
+  defined, status matches the aggregate amount (driven via the canonical writer
+  `process#ModificationReferencesForDte` → finder read-back), and revoked/modified DTE cannot be anulled
+  (real end-to-end `cancel#Dte` rejection). The guard is in `cancel#Dte`, NOT a non-existent
+  `generate#AnulacionFromDte` (draft correction). Cascade-amount behavior remains covered by
+  DteModificationCascadeTests (not duplicated).
+- `fiscal-tax-document-content-type` — canonical read `get#DteContent` + canonical writer `store#DteContent`
+  (both existing). DROPPED the proposed `create#DteContentForFiscalTaxDocument` wrapper — `store#DteContent`
+  already IS the wrapper. 3 invariants: every FiscalTaxDocumentContent enumId ∈ TaxDocumentContentType (+ the
+  8 enum values seeded), a Ftdct-Xml blob round-trips through store/get and is located BY ENUM not extension
+  (proven by storing a second blob under Ftdct-Misc, via the `dbresource://` scheme so it rolls back
+  in-tx), and a written row carries exactly the requested enum. The ~13 direct create sites + ~9 hand-rolled
+  reads (drift) and the cedible-only-for-sale rule (lives in generation groovy) are findings.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

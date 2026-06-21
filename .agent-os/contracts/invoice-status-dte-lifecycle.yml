@@ -1,6 +1,6 @@
 contract: invoice-status-dte-lifecycle
 kind: domain-invariant
-status: draft
+status: enforced
 description: Invoice.statusId transitions are driven by DTE issuance — generation advances InProcess->Finalized (sales) and Incoming|Received->Approved (purchase/FCE), deletion reverts to InProcess/Received, and import sets Cancelled/Approved/RequiresManualIntervention, gated by per-DTE-type validStatusIdList.
 
 invariant: >
@@ -23,19 +23,16 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # PROPOSED canonical read for "is this invoice billable / what status does it move to" — today the billable-selection screens hand-roll their own statusId lists instead of calling this
-  consumers:                        # files that MUST use the canonical read instead of inline statusId lists
-    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml      # currently inline: statusId in InvoiceInProcess,InvoicePmtRecvd,PmntConfirmed,PmntReceived,PmntAuthorized,PmntDelivered (line 53)
-    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml              # currently inline: statusId == InvoiceInProcess (line 62)
-    - screen/MChileAdmin/DTEAdmin/LoadDte.xml                      # currently inline: statusId not-equals InvoiceCancelled (line 38)
+  name: mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # EXISTS (DteGenerationServices.xml:634-730): computes invoiceToStatusId per DTE-type group and enforces the validStatusIdList gate (errors at :705-707 when the source statusId is not eligible). This is the single source of truth for "what status does this invoice move to on issuance".
+  consumers:                        # files that read "is this invoice billable" status — they currently hand-roll DIVERGENT inline lists instead of routing through the read (drift; see findings — not mechanically routed because their semantics differ)
+    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml      # inline: statusId in InvoiceInProcess,InvoicePmtRecvd,PmntConfirmed,PmntReceived,PmntAuthorized,PmntDelivered (line 53)
+    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml              # inline: statusId == InvoiceInProcess (line 62)
+    - screen/MChileAdmin/DTEAdmin/LoadDte.xml                      # inline: statusId not-equals InvoiceCancelled (line 38)
 
-canonical_writers:                  # the only services allowed to transition Invoice.statusId for DTE reasons
-    - mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # computes invoiceToStatusId (validStatusIdList gate)
-    - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # applies invoiceToStatusId when !draft (line 243-245)
-    - mchile.sii.dte.DteGenerationServices.delete#Dte               # reverts to InvoiceInProcess / InvoiceReceived (line 1110-1117)
-    - mchile.sii.dte.DteLoadServices.create#InvoiceFromDte          # sets InvoiceRequiresManualIntervention on mismatch (lines 687,757) and InvoiceFinalized (line 412)
-    - mchile.sii.dte.groovy.loadDteFromDom                          # sets InvoiceCancelled for anulada/reversed (line 342)
-    - mchile.sii.dte.groovy.generaEnvioAceptacionComercial         # sets InvoiceApproved on commercial acceptance (line 44)
+canonical_writers:                  # the only services that transition Invoice.statusId for DTE reasons (groovy-script writers are documented in findings — they are not noun-resolvable services)
+    - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # applies invoiceToStatusId when !draft (DteGenerationServices.xml:242-245)
+    - mchile.sii.dte.DteGenerationServices.delete#Dte               # reverts an OrgInternal-issued invoice to InvoiceInProcess / InvoiceReceived (DteGenerationServices.xml:1148-1158)
+    - mchile.sii.dte.DteLoadServices.create#InvoiceFromDte          # sets InvoiceRequiresManualIntervention on an unreconcilable total mismatch (DteLoadServices.xml:688,758)
 
 forbidden_writes: >
   Screens and ad-hoc callers must NOT hand-roll their own "billable invoice" statusId econdition lists
@@ -60,6 +57,24 @@ invariants:
   - id: manual-intervention-status-exists
     assert: StatusItem InvoiceRequiresManualIntervention (statusTypeId=Invoice) is present in seed data
     test: InvoiceStatusDteLifecycleContractTests#manualInterventionStatusSeeded
+
+findings:
+  - Two import/acceptance status transitions are written by GROOVY SCRIPTS, not noun-resolvable services, so
+    they cannot be canonical_writers (the gate resolves writers by verb#Noun): loadDteFromDom sets
+    InvoiceCancelled for an anulada/reversed DTE (loadDteFromDom.groovy:339) and generaEnvioAceptacionComercial
+    sets InvoiceApproved on a commercial acceptance (generaEnvioAceptacionComercial.groovy:44). They transition
+    Invoice.statusId for DTE reasons but are documented here rather than gate-enforced as writers.
+  - The three selection screens hand-roll DIVERGENT statusId econditions and are NOT mechanically routed
+    through get#InvoiceIssuingInfo, because their filtering semantics differ and routing would change
+    behavior: Facturacion.xml (:53) includes PAYMENT statuses (PmntConfirmed/PmntReceived/PmntAuthorized/
+    PmntDelivered) that are not in any DTE validStatusIdList; Boletas.xml (:62) filters on InvoiceInProcess
+    only; LoadDte.xml (:38) uses a negative not-equals InvoiceCancelled. Converging them onto a single
+    canonical billable-status list would require a separate finder (get#BillableInvoiceStatusList) and is a
+    follow-up refactor, not part of this contract.
+  - create#InvoiceFromDte does NOT directly set InvoiceFinalized (an earlier draft claimed line 412; that line
+    is a create#EntireOrderPartInvoice call in a different purchase-order context). Its DTE-lifecycle write is
+    InvoiceRequiresManualIntervention on an unreconcilable mismatch; the default import status comes from its
+    invoiceStatusId parameter (InvoiceReceived).
 
 enforcement:
   spock: InvoiceStatusDteLifecycleContractTests

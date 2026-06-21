@@ -1,17 +1,16 @@
 # Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
 contract: ftd-modification-status
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The cumulative modified-by-NC/ND state of a referenced DTE, carried on
   mchile.dte.FiscalTaxDocumentAttributes.modificationStatusId (StatusType
   FiscalTaxDocumentModificationStatus: FtdmsUnmodified / FtdmsModified / FtdmsRevoked,
-  seeded in entity/DteEntities.xml:646-651) plus the signed aggregate
-  modificationAmount (entity/DteEntities.xml:638-639). It is distinct from the issuance
+  seeded in entity/DteEntities.xml:656-661) plus the signed aggregate
+  modificationAmount (entity/DteEntities.xml:648-649). It is distinct from the issuance
   lifecycle (fiscal-tax-document-issued-status / FiscalTaxDocument.statusId) and from the
   referencing-document semantics (dte-codigo-referencia): it records what NCs/NDs that
-  reference this DTE have done to it. Today there is no canonical read — the state is
-  written by one service and re-read ad hoc by the anulación guard.
+  reference this DTE have done to it.
 invariant: >
   For a FiscalTaxDocument that can be modified by referencing NCs/NDs, its attributes row
   satisfies: modificationStatusId == 'FtdmsUnmodified' (and modificationAmount == null) iff
@@ -22,15 +21,13 @@ invariant: >
   'FtdmsModified'); and modificationStatusId is always a defined StatusItem of
   statusTypeId='FiscalTaxDocumentModificationStatus'.
 canonical_read:
-  # PROPOSED: no finder exists. The two views (FiscalTaxDocumentAndAttributes :1574-1583,
-  # FiscalTaxDocumentAndInvoice :1594-1611) carry the field only incidentally via alias-all
-  # and NO screen reads it; the only real cross-service read is the hand-rolled anulación
-  # guard in DteGenerationServices.xml:1668-1670. Introduce a shared finder returning the
+  # The two views (FiscalTaxDocumentAndAttributes :1584-1593, FiscalTaxDocumentAndInvoice :1604-1621)
+  # carry the field only incidentally via alias-all and NO screen reads it. The shared finder returns the
   # modified state for a fiscalTaxDocumentId so callers stop re-reading the raw attribute.
   type: finder-service
-  name: mchile.sii.dte.DteInfoServices.get#FiscalTaxDocumentModificationState  # PROPOSED — pin verb#Noun + file once created
+  name: mchile.sii.dte.DteInfoServices.get#FiscalTaxDocumentModificationState  # EXISTS (DteInfoServices.xml:154-175): in fiscalTaxDocumentId; out modificationStatusId, modificationAmount, isModified, isRevoked
   consumers:
-    - service/mchile/sii/dte/DteGenerationServices.xml      # :1668-1670 anulación guard reads modificationStatusId
+    - service/mchile/sii/dte/DteGenerationServices.xml      # cancel#Dte anulación guard (:1707-1711) now routes through the finder (modState.isRevoked / modState.modificationStatusId=='FtdmsModified')
     # NOTE: FiscalTaxDocumentAndAttributes / FiscalTaxDocumentAndInvoice expose the field via
     # alias-all but no screen consumes it today (FindBoletas.xml:109, FindDTETerceros.xml:112).
 canonical_writers:
@@ -42,7 +39,7 @@ forbidden_writes: >
   modified state (e.g. anulación / NC-ND eligibility) MUST consume the canonical read rather
   than re-reading the raw attribute and hard-coding the Ftdms* string literals. No caller may
   introduce a modificationStatusId value outside the seeded FiscalTaxDocumentModificationStatus
-  StatusItem set (entity/DteEntities.xml:646-651).
+  StatusItem set (entity/DteEntities.xml:656-661).
 invariants:
   - id: modification-status-defined
     assert: Every modificationStatusId written by the canonical writer is a defined StatusItem of statusTypeId='FiscalTaxDocumentModificationStatus' (FtdmsUnmodified/FtdmsModified/FtdmsRevoked).
@@ -51,8 +48,21 @@ invariants:
     assert: After process#ModificationReferencesForDte, modificationStatusId is FtdmsModified iff amount+modificationAmount > 0, FtdmsRevoked iff <= 0, and FtdmsUnmodified iff there is no active modification (modificationAmount null).
     test: FtdModificationStatusContractTests#statusMatchesAggregateAmount
   - id: revoked-is-terminal
-    assert: A DTE with modificationStatusId == 'FtdmsRevoked' (or 'FtdmsModified') cannot be anulled directly via generate#AnulacionFromDte; the guard rejects it.
+    assert: A DTE with modificationStatusId == 'FtdmsRevoked' (or 'FtdmsModified') cannot be anulled directly via cancel#Dte; the guard (now routed through get#FiscalTaxDocumentModificationState) rejects it.
     test: FtdModificationStatusContractTests#revokedOrModifiedDteCannotBeAnulled
+
+findings:
+  - The anulación guard lives in mchile.sii.dte.DteGenerationServices.cancel#Dte (NOT generate#AnulacionFromDte —
+    that service name does not exist). The guard previously read FiscalTaxDocumentAttributes.modificationStatusId
+    directly; this contract introduced get#FiscalTaxDocumentModificationState and routed cancel#Dte through it.
+  - Behavioral coverage of the modificationStatusId/modificationAmount aggregate transitions already exists in
+    DteModificationCascadeTests (5 scenarios: FtdmsModified/FtdmsRevoked transitions, partial cancellation,
+    multiple NCs, cascade chains). The new contract tests pin the canonical-read + guard + status-domain
+    invariants without duplicating that cascade coverage.
+  - process#ModificationReferencesForDte allows a negative aggregate only when checkPositiveModifiedTotal is
+    false (the import path); the "aggregate never < 0" half of the invariant holds for the
+    checkPositiveModifiedTotal=true path.
+
 enforcement:
-  spock: FtdModificationStatusContractTests   # PROPOSED — does not exist yet (behavior covered today by DteModificationCascadeTests)
+  spock: FtdModificationStatusContractTests
   gradle: validateContracts

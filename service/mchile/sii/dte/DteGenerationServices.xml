@@ -1704,10 +1704,11 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!originalDte.invoiceId"><return error="true" message="El DTE no tiene una Nota de Cobro asociada"/></if>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="originalInvoice" auto-field-map="originalDte"/>
 
-            <!-- Check if already cancelled or modified -->
-            <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAttributes" value-field="originalDteAttrs"/>
-            <if condition="originalDteAttrs?.modificationStatusId == 'FtdmsRevoked'"><return error="true" message="El DTE ya ha sido anulado previamente"/></if>
-            <if condition="originalDteAttrs?.modificationStatusId == 'FtdmsModified'"><return error="true" message="El DTE ya ha sido modificado y no puede ser anulado directamente"/></if>
+            <!-- Check if already cancelled or modified (canonical read) -->
+            <service-call name="mchile.sii.dte.DteInfoServices.get#FiscalTaxDocumentModificationState"
+                          in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="modState"/>
+            <if condition="modState.isRevoked"><return error="true" message="El DTE ya ha sido anulado previamente"/></if>
+            <if condition="modState.modificationStatusId == 'FtdmsModified'"><return error="true" message="El DTE ya ha sido modificado y no puede ser anulado directamente"/></if>
 
             <!-- Determine cancellation document type -->
             <set field="isExportDte" from="originalDte.fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112']"/>

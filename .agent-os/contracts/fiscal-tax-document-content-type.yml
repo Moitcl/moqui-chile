@@ -1,6 +1,6 @@
 contract: fiscal-tax-document-content-type
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   FiscalTaxDocumentContent.fiscalTaxDocumentContentTypeEnumId (EnumerationType
   TaxDocumentContentType: Ftdct-Xml / Ftdct-Pdf / Ftdct-PdfCedible / Ftdct-Envio /
@@ -39,19 +39,18 @@ canonical_read:
     - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml                 # lines 55,77: hand-rolled field-map lookups
     - screen/MChileAdmin/DTEAdmin/FindBoletas.xml                    # lines 70,92: hand-rolled field-map lookups
 
-canonical_writers:                  # the only services that may create/store a FiscalTaxDocumentContent blob
-    - mchile.sii.dte.DteContentServices.store#DteContent            # canonical: builds location, writes blob + row atomically
-    - mchile.sii.dte.DteContentServices.create#DteContentForFiscalTaxDocument  # PROPOSED canonical wrapper around create#FiscalTaxDocumentContent for inline generation paths
+canonical_writers:                  # the canonical service that creates/stores a FiscalTaxDocumentContent blob
+    - mchile.sii.dte.DteContentServices.store#DteContent            # canonical: builds location (enum->extension), writes blob + row atomically (DteContentServices.xml:17-68). It is ALREADY the wrapper — no separate create#DteContentForFiscalTaxDocument is needed.
 
 forbidden_writes: >
   Callers must NOT create#mchile.dte.FiscalTaxDocumentContent rows with an ad-hoc
   or out-of-enum fiscalTaxDocumentContentTypeEnumId, and must NOT persist a blob to
   a resource location without recording the matching content-type row. Direct
   create#FiscalTaxDocumentContent calls scattered through generaFactura.groovy
-  (1390/1406/1413), generaBoleta.groovy (529/546), generaEnvio*.groovy (Ftdct-Envio),
-  DteLoadServices.xml (346/432) and DteContentServices.xml (158/353) should route
-  through store#DteContent (or the proposed wrapper) so the location-building and
-  content-type taxonomy stay in one place.
+  (1390/1406/1413), generaBoleta.groovy (529/546), generaEnvioDte.groovy:149 /
+  generaEnvioBoleta.groovy:146 (Ftdct-Envio), DteLoadServices.xml (348/434) and
+  DteContentServices.xml (158/353) should route through store#DteContent so the
+  location-building and content-type taxonomy stay in one place (drift — see findings).
 
 invariants:
   - id: content-type-in-enumeration
@@ -60,10 +59,28 @@ invariants:
   - id: xml-content-resolved-by-enum
     assert: store#DteContent + get#DteContent round-trips a Ftdct-Xml blob and get#DteContent locates it by the enum value (not by extension/position)
     test: FiscalTaxDocumentContentTypeContractTests#xmlBlobResolvedByContentTypeEnum
-  - id: cedible-only-for-cedible-types
-    assert: a Ftdct-PdfCedible row is only produced for doc types that constitute a sale (dteConstituyeVentaTypeList); non-cedible types never get a Ftdct-PdfCedible blob
-    test: FiscalTaxDocumentContentTypeContractTests#pdfCedibleOnlyForSaleDocTypes
+  - id: store-content-type-from-enum
+    assert: store#DteContent only accepts a fiscalTaxDocumentContentTypeEnumId that is a defined TaxDocumentContentType Enumeration, and the row it writes carries exactly that enum value (the content-type taxonomy is the single classifier)
+    test: FiscalTaxDocumentContentTypeContractTests#storeWritesRowWithGivenContentTypeEnum
+
+findings:
+  - The proposed create#DteContentForFiscalTaxDocument wrapper is NOT needed and was dropped: store#DteContent
+    is already the canonical wrapper (location-building + blob write + row create, atomic). Routing the ~13
+    direct create#FiscalTaxDocumentContent sites (generaFactura.groovy 1390/1406/1413, generaBoleta.groovy
+    529/546, generaEnvioDte.groovy:149, generaEnvioBoleta.groovy:146, DteLoadServices.xml 348/434,
+    DteContentServices.xml 158/353) through store#DteContent is a separate refactor with blob-storage risk
+    (they pass a pre-built contentLocation rather than raw bytes) — documented as drift, not done here.
+  - Read drift: most read sites hand-roll the (fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId='Ftdct-Xml')
+    econdition instead of calling get#DteContent (generaEnvioDte.groovy:40, generaEnvioBoleta.groovy:36,
+    generaEnvioAceptacionComercial.groovy:57, loadDteFromDom.groovy:156, DteEnvioServices.xml:319,
+    DteInfoServices.xml:96, and the EmittedDTE/EmittedBOLETAS/FindBoletas screen transitions). validateDteFromInvoice.groovy
+    and FindDTETerceros.xml already route through get#DteContent. Not mechanically routed (behavior-preserving
+    risk across the envio assembly path); documented as drift.
+  - The cedible-only-for-sale rule (Ftdct-PdfCedible produced only for dteConstituyeVentaTypeList types) lives
+    in the generation groovy scripts (generaFactura.groovy:21 list + :1409 conditional), NOT in the
+    content-type services, and is not unit-testable without full generation fixtures. It is an
+    integration-level invariant, documented here rather than enforced as a contract test.
 
 enforcement:
-  spock: FiscalTaxDocumentContentTypeContractTests   # PROPOSED *ContractTests class
+  spock: FiscalTaxDocumentContentTypeContractTests
   gradle: validateContracts
