@@ -150,9 +150,12 @@ finders, 11 invariants green, `validateContracts` clean. Batched authoring (one 
 - `dte-email-processing-status-seed` — `get#DteEmailProcessingStatusList`; routed the FindEmail filter
   dropdown; 2 invariants (status set consistent across the 2 seed files + writer statuses seeded).
 - `dte-generation-user-preferences` — `get#DteGenerationPreferences` accessor (single Boolean coercion
-  point); fixed a real value-domain bug (DteCommServices read `FetchEmailFromSiiInCert` via raw
-  `type="Boolean"` while 4 others use `== 'true'`); 3 invariants (keys+ALL_USERS defaults, default values,
-  no-unseeded-read). The 4 DteGenerationServices reads left inline (finding).
+  point); unified a value-domain inconsistency (DteCommServices read `FetchEmailFromSiiInCert` via raw
+  `type="Boolean"` while 4 others use `== 'true'`) — NOTE this was a style inconsistency, not a behavioral
+  bug: Moqui's `type="Boolean"` converter maps the string `'false'`→`false` correctly (only `'true'`/`'y'`
+  are true; see framework-guide.md), so both forms agreed for the seeded values; routing single-sources the
+  coercion. 3 invariants (keys+ALL_USERS defaults, default values, no-unseeded-read). The 4
+  DteGenerationServices reads left inline (finding).
 - Caught a regression during the batch: marking the two new finders' inputs `required="true"` turned an
   absent FmaPago/impuestoCode (common on the generate→import round-trip) into a service-validation error
   that broke DteGenerationTests "017 — ROUNDING". Fixed by making the finder inputs optional (empty →
