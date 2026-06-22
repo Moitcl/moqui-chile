@@ -79,7 +79,7 @@ for the catalogue + Phase 2/3 ordering.
 `invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
 `chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
 `chile-holiday-workeffort`);
-the other 9 are `status: draft`.
+the other 8 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -285,10 +285,12 @@ finding, not fixed in-loop).
   two bare parties for create#Invoice). Finding/gap: dteQuantity/dteAmount are preserved only on the
   parseDte->create#InvoiceFromDte import path; the enforce services don't persist them and OrderItem isn't even
   extended with those fields.
-- **DEFERRED `productstore-payment-glaccount-mapping`** (kept draft): the entity + view live in moit-utils
-  (which depends-on MoquiChile — inverted for a library-owner), consumers use wrong mchile./tfpos. package
-  prefixes, and 3 of 4 invariants need full POS fixtures. Per the cross-ownership doctrine it should be authored
-  in moit-utils' own contracts (it has the capability). See its YAML findings for the relocation/fix plan.
+- **RELOCATED `productstore-payment-glaccount-mapping` -> moit-utils (2026-06-22).** The entity + view live in
+  moit-utils (which depends-on MoquiChile — inverted ownership), so per the cross-ownership doctrine the contract
+  now lives at moit-utils/.agent-os/contracts/productstore-payment-glaccount-mapping.yml (enforced; payload). The
+  wrong mchile./tfpos. package prefixes (15 refs across SaleServices/TillServices + 3 Orders screens) were
+  corrected to moitutils. as a shipped fix. The MoquiChile draft was removed. Enforced invariant: open#Till
+  requires a PiCash mapping; FK validity is DB-enforced; voucher/cash-change behavioral invariants are findings.
 
 **Loop M5 — Currency chain (3 contracts) promoted 2026-06-22** — ✅ no extractions (both finders already
 existed); 13 invariants green (4+5+4); `validateContracts` clean. Surfaced two period-math inconsistencies
