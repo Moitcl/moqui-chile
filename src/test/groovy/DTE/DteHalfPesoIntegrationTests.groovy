@@ -421,7 +421,7 @@ MntNeto: ${xmlData.mntNeto}, IVA: ${xmlData.iva}, MntNeto+IVA: ${calculatedTotal
                     ]).call()
 
             ec.service.sync().name("create#mchile.dte.PartyGiro")
-                    .parameters([giroId: testIssuerPartyId + "-GIRO", partyId: testIssuerPartyId, isPrimary: "Y", description: "Giro de Prueba"]).call()
+                    .parameters([giroId: testIssuerPartyId + "-GIRO", partyId: testIssuerPartyId, isPrimary: "Primario", description: "Giro de Prueba"]).call()
 
             if (ec.message.hasError()) {
                 ec.message.clearErrors()

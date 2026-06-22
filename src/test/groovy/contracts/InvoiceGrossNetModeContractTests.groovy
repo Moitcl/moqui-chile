@@ -385,7 +385,7 @@ Tax InvoiceItem amount changed during gross-mode generation (IVA was recomputed 
 
             ec.service.sync().name("create#mchile.dte.PartyGiro")
                 .parameters([giroId: testIssuerPartyId + "-GIRO", partyId: testIssuerPartyId,
-                    isPrimary: "Y", description: "Giro de Prueba"]).call()
+                    isPrimary: "Primario", description: "Giro de Prueba"]).call()
             if (ec.message.hasError()) ec.message.clearErrors()
 
             // Receiver
@@ -410,7 +410,7 @@ Tax InvoiceItem amount changed during gross-mode generation (IVA was recomputed 
             // Receiver giro (required for NC generation via generate#DteFromInvoice -> get#GiroPrimario)
             ec.service.sync().name("create#mchile.dte.PartyGiro")
                 .parameters([giroId: testReceiverPartyId + "-GIRO", partyId: testReceiverPartyId,
-                    isPrimary: "Y", description: "Giro Receptor Prueba"]).call()
+                    isPrimary: "Primario", description: "Giro Receptor Prueba"]).call()
             if (ec.message.hasError()) ec.message.clearErrors()
 
             // Receiver PostalTax address (required by get#ReceiverInfo for Factura type 33)

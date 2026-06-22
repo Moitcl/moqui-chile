@@ -1318,6 +1318,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="retencionMontoAcumulado" from="0" type="BigDecimal"/>
             <set field="numeroLineaDescuentoORecargoGlobal" from="0"/>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
+            <service-call name="mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences" out-map="prefs"/>
             <iterate list="invoiceItemEVList" entry="invoiceItemEV">
                 <if condition="invoiceItemEV.itemTypeEnumId == 'ItemVatRetention'"><then>
                     <!-- Aggregate buyer-retained IVA for Ftdt-46 (cambio de sujeto, TipoImp=15). -->
@@ -1406,7 +1407,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </else></if>
                                 </if>
                             </then><else>
-                                <set field="hide" from="ec.user.getPreference('mchile.dte.PreferHiddenDiscountInParent') == 'true' &amp;&amp; (first || hide)"/>
+                                <set field="hide" from="prefs.preferHiddenDiscountInParent &amp;&amp; (first || hide)"/>
                                 <set field="invoiceItem.porcentajeDescuento" from="null"/>
                             </else></if>
                         </if>
@@ -1446,7 +1447,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="first" from="false"/>
                     </iterate>
                     <if condition="hide"><then>
-                        <if condition="ec.user.getPreference('mchile.dte.AddDiscountSubitemDescription') == 'true'">
+                        <if condition="prefs.addDiscountSubitemDescription">
                             <set field="invoiceItem.detailedDescription" value="${invoiceItem.detailedDescription ? (invoiceItem.detailedDescription + '; '): ''}Incluye ${subitem.description ?: 'descuento'} por ${ec.l10n.formatCurrency((-1*subitem.amount*subitem.quantity/invoiceItem.quantity as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP), currencyUomId)}${subitem.quantity > 1? ' (unitario)': ''}"/>
                         </if>
                         <set field="invoiceItem.amount" from="invoiceItem.amount + (totalDiscount/invoiceItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP)
@@ -1513,6 +1514,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="descuentoORecargoGlobalList" from="[]"/>
             <set field="numeroLineaDescuentoORecargoGlobal" from="0"/>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
+            <service-call name="mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences" out-map="prefs"/>
             <iterate list="orderItemEVList" entry="orderItemEV">
                 <if condition="orderItemEV.itemTypeEnumId in ['ItemDiscount', 'ItemPromoDiscount']"><then>
                     <set field="numeroLineaDescuentoORecargoGlobal" from="numeroLineaDescuentoORecargoGlobal+1"/>
@@ -1557,7 +1559,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="totalSurcharge" from="0" type="BigDecimal"/>
                     <iterate list="subitemList" entry="subitem">
                         <if condition="subitem?.hideInParent == null"><then>
-                            <set field="hide" from="(first || hide) &amp;&amp; ec.user.getPreference('mchile.dte.PreferHiddenDiscountInParent') == 'true'"/>
+                            <set field="hide" from="(first || hide) &amp;&amp; prefs.preferHiddenDiscountInParent"/>
                         </then><else>
                             <set field="hide" from="subitem.hideInParent == 'Y'"/>
                         </else></if>
@@ -1615,7 +1617,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="totalNeto" from="(totalNeto ?: 0.0) + ((orderItem.amount ?: 0.0) * (orderItem.quantity ?: 1.0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
                     </if>
                     <if condition="hide"><then>
-                        <if condition="ec.user.getPreference('mchile.dte.AddDiscountSubitemDescription') == 'true'">
+                        <if condition="prefs.addDiscountSubitemDescription">
                             <set field="orderItem.detailedDescription" value="${orderItem.detailedDescription ? (orderItem.detailedDescription + '; '): ''}Incluye ${subitem.itemDescription ?: 'descuento'} por ${ec.l10n.formatCurrency((-1*(subitem.unitAmount*subitem.quantity*exchangeRate)/subitem.quantity as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP), currencyUomId)}${subitem.quantity > 1? ' (unitario)': ''}"/>
                         </if>
                     </then><else>

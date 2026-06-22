@@ -1186,7 +1186,7 @@ MntTotal mismatch between bruto and neto input:
                 ]).call()
 
             ec.service.sync().name("create#mchile.dte.PartyGiro")
-                .parameters([giroId: testIssuerPartyId + "-GIRO", partyId: testIssuerPartyId, isPrimary: "Y", description: "Giro de Prueba"]).call()
+                .parameters([giroId: testIssuerPartyId + "-GIRO", partyId: testIssuerPartyId, isPrimary: "Primario", description: "Giro de Prueba"]).call()
 
             if (ec.message.hasError()) {
                 ec.message.clearErrors()
@@ -1223,7 +1223,7 @@ MntTotal mismatch between bruto and neto input:
 
             // Create Party Giro for receiver (required for NC generation via generate#DteFromInvoice)
             ec.service.sync().name("create#mchile.dte.PartyGiro")
-                .parameters([giroId: testReceiverPartyId + "-GIRO", partyId: testReceiverPartyId, isPrimary: "Y", description: "Giro Receptor Prueba"]).call()
+                .parameters([giroId: testReceiverPartyId + "-GIRO", partyId: testReceiverPartyId, isPrimary: "Primario", description: "Giro Receptor Prueba"]).call()
 
             if (ec.message.hasError()) { ec.message.clearErrors() }
 

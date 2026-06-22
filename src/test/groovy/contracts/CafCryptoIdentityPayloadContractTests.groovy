@@ -307,7 +307,7 @@ class CafCryptoIdentityPayloadContractTests extends Specification {
                     .parameters([
                             giroId: testIssuerPartyId + "-GIRO",
                             partyId: testIssuerPartyId,
-                            isPrimary: "Y",
+                            isPrimary: "Primario",
                             description: "Giro de Organizacion Prueba"
                     ]).call()
 
@@ -345,7 +345,7 @@ class CafCryptoIdentityPayloadContractTests extends Specification {
                     .parameters([
                             giroId: testReceiverPartyId + "-GIRO",
                             partyId: testReceiverPartyId,
-                            isPrimary: "Y",
+                            isPrimary: "Primario",
                             description: "Giro de Organizacion Receptora Prueba"
                     ]).call()
 
