@@ -17,8 +17,12 @@ invariant: >
       thruDate = the day before the next 10th (i.e. anchored-10th + 1 month - 1 ms);
   (c) the CLA (UTA) rate is never stored independently — it is always derived as the CLM
       (UTM) rate for the same period multiplied by 12.
-  All callers that need the validity window for a special currency MUST obtain it from the
-  canonical finder rather than re-deriving Calendar arithmetic inline.
+  Two distinct period operations exist and are NOT interchangeable (see findings): the WRITER
+  set#ExchangerateValue stamps a stored rate's per-observation validity window (CLF/UF = a 1-day window
+  at the observation date, CLM/UTM = the observation month), while the canonical finder
+  get#ExchangeratePeriodDates computes rate-range ITERATION period boundaries (month-stepped, 10th-anchored)
+  for the lookup/iterator path. Iteration/lookup callers MUST use the finder; the writer legitimately
+  computes its own per-observation window.
 
 canonical_read:
   type: finder-service
@@ -52,25 +56,25 @@ invariants:
     test: CurrencyPeriodContractTests#periodFinderMatchesWriterWindow
 
 findings:
-  - GAP: the CLF day-10 anchor lives in the canonical finder get#ExchangeratePeriodDates (:454-462) and in the
-    fetch#ExchangerateValues caller (:158-164), but NOT in the canonical_writer set#ExchangerateValue, which
-    only snaps CLM to the 1st (:123) — for CLF it stores the input day's window verbatim. In the normal flow
-    this is safe because fetch#ExchangerateValues snaps the date to the 10th BEFORE calling set#ExchangerateValue;
-    a DIRECT set#ExchangerateValue(CLF, day<=9) would persist a non-anchored window. So the CLF invariant is
-    enforced at the FINDER (the authority), and periodFinderMatchesWriterWindow is asserted for CLM (where the
-    writer's own snapping agrees with the finder). Fixing set#ExchangerateValue to delegate to
-    get#ExchangeratePeriodDates (eliminating the duplicated period math across set/fetch/get#ExchangerateValues)
-    is a recommended follow-up, deferred from this loop to avoid a write-path behavior change for non-CLF/CLM
-    currencies.
-  - Period math is currently duplicated across get#ExchangeratePeriodDates (canonical), set#ExchangerateValue,
-    fetch#ExchangerateValues (:155-187) and the get#ExchangerateValues range iterator (:331-381). get#ExchangerateValues
-    already routes through the finder (:365); the others still re-derive inline (documented drift).
-  - For CLM the finder get#ExchangeratePeriodDates and the writer set#ExchangerateValue agree on the monthly
-    window only for an input date with day-of-month <= 9: the finder does set(DAY,1) then add(MONTH,1) (:458-460),
-    so a day > 9 CLM date resolves to the FOLLOWING month, whereas the writer always stores the input date's own
-    month. periodFinderMatchesWriterWindow is therefore asserted with a day<=9 CLM date (where they agree); the
-    day>9 finder/writer divergence is part of the same period-math-duplication gap to be resolved when
-    set#ExchangerateValue is routed through the finder.
+  - CORRECTED 2026-06-22 (supersedes an earlier "duplication gap, route the writer through the finder"
+    recommendation, which was based on an incomplete read and would have been HARMFUL). The writer
+    set#ExchangerateValue and the finder get#ExchangeratePeriodDates are INTENTIONALLY distinct, serving
+    different roles — they must NOT be unified:
+      * set#ExchangerateValue (writer) stamps the per-observation validity window of a STORED rate. It is
+        called by fetch#ExchangerateValues once per DataSeriesValue observation (CurrencyServices.xml:206,
+        passing the observation's own date), by the REST re-store (:233), and by the moit-erp manual
+        currency-entry screen. For CLF/UF (a DAILY series) it correctly stores a 1-day window at each
+        observation date; for CLM/UTM it stores the observation month. Anchoring CLF to the 10th or widening
+        it to a month here would CORRUPT the daily-UF model and manual entries — so there is NO writer bug.
+      * get#ExchangeratePeriodDates (finder) computes rate-range ITERATION period boundaries (month-stepped,
+        10th-anchored). It is used ONLY by the get#ExchangerateValues range iterator (:365) and the
+        last-period bound get#LastAvailableExchangeratePeriodDates (:438) — never by the writer or
+        get#ExchangeRate. Its CLM "day>9 -> following month" behavior is iterator-stepping logic, not a
+        validity window.
+    Because the roles differ, periodFinderMatchesWriterWindow is asserted only where the two incidentally
+    coincide (CLM day<=9). This is correct and expected, NOT a gap to close.
+  - The CLA (UTA) = CLM*12 derivation (get#ExchangeRate:52-56) and the CLM monthly stored window remain the
+    enforced behavioral invariants; CLF/USD store daily windows by design.
 
 enforcement:
   spock: CurrencyPeriodContractTests

@@ -75,10 +75,16 @@ findings:
   - The FiscalTaxDocument-referencing writer is mchile.sii.dte.DteReferenceServices.add#NotaDebitoReference
     (sets RefDteTypeFiscalTaxDocument, :86) — the earlier draft's name 'add#FiscalTaxDocReference' does not
     exist. Corrected.
-  - GAP: several NotaCredito screens econdition on referenciaTypeEnumId='RefDteTypeReturn', an enumId that is
-    NOT seeded under ReferenciaDteType (VerReferencias.xml:22, NotaCredito/NotaDebito screens). Those filters
-    match nothing (no writer ever sets RefDteTypeReturn). It is either dead/legacy or a missing seed; documented
-    as drift, out of scope for this contract's persisted-row invariant (which only constrains the defined set).
+  - GAP (deeper than first documented — needs domain input, NOT a quick fix): four MoquiChile NotaCredito/
+    NotaDebito screens query mchile.dte.ReferenciaDte with `econdition field-name="returnId"` AND
+    `referenciaTypeEnumId='RefDteTypeReturn'` — but ReferenciaDte has NO `returnId` field and RefDteTypeReturn
+    is NOT a seeded ReferenciaDteType member. So these "Devolución/Return → NotaCredito" reference views are
+    doubly broken (a non-existent field + a non-existent enum); they error or return nothing. Sites:
+    NotaCredito/VerReferencias.xml:22, NotaCredito/NotaCredito.xml:18, NotaDebito/NotaDebito.xml:20,
+    NotaCredito/DetalleFacturaNotaCredito.xml:35. This looks like a defunct Returns-based NC reference model
+    never migrated to the current (fiscalTaxDocumentId-owned, RefDteTypeInvoice/FiscalTaxDocument) model.
+    Fixing correctly requires knowing whether the Returns→NC reference flow is still live; left as a flagged
+    follow-up rather than guessed. Out of scope for this contract's persisted-row invariant (defined set only).
   - ReferenciaDte.fiscalTaxDocumentId is OVERLOADED: it is both the owning-document key the readers query
     (DteInfoServices.get#DteInfo:86, generaLibroCV.groovy:101, and the new get#ReferencesForDocument) AND the
     target FK selected by the RefDteTypeFiscalTaxDocument discriminator. The fk-matches-discriminator invariant

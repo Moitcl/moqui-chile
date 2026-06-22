@@ -66,9 +66,13 @@ findings:
     (parseDte.groovy -> create#InvoiceFromDte writes the InvoiceItem dteQuantity/dteAmount). The
     enforce#RoundedTotal{Order,Invoice}Item services compute these locals but do NOT persist them on the
     parent item, and mantle OrderItem is NOT extended with dteQuantity/dteAmount at all (only InvoiceItem is,
-    DteEntities.xml:1653-1660). So the "values preserved on collapse" invariant is only true via the full
-    DTE-XML import, not via the enforce services — documented as an integration-level invariant + a known gap
-    (the enforce services and the OrderItem variant don't round-trip the dte* fields), not a unit test here.
+    DteEntities.xml:1653-1660). REVIEWED 2026-06-22 as a follow-up: NO consumer reads these item-level fields
+    outside the import path itself (InvoiceItem.dteQuantity is read only at DteLoadServices.xml:719, where the
+    import just set it; generate#DteFromInvoice round-trips via the ItemDteRoundingAdjust child line, not the
+    dte* fields; the FindDTETerceros/DteComm 'dteAmount' is the document-level FiscalTaxDocumentAndInvoice view
+    field, not the item field). Persisting them in the enforce services (and extending OrderItem) would be
+    dead storage with no reader — deliberately NOT done. The "values preserved on collapse" invariant stays an
+    import-path integration property; revisit only if a real reader of enforce-path item dte* fields appears.
   - canonical_read is the existing view-entity mchile.dte.FiscalTaxDocumentAndInvoice (DteEntities.xml:1604-1621)
     exposing dteAmount (DTEATTR, prefix 'dte') alongside invoiceTotal; payload kind so the gate does not resolve
     it by noun. Consumer screen FindDTETerceros.xml uses the dteAmount != invoiceTotal mismatch filter.

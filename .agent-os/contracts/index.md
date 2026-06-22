@@ -305,11 +305,12 @@ existed); 13 invariants green (4+5+4); `validateContracts` clean. Surfaced two p
 - `chile-special-currency-period-semantics` — canonical read get#ExchangeratePeriodDates (existing). 4
   invariants: CLM monthly window (writer); CLF day-10 anchor (asserted on the FINDER); CLA = CLM*12 (derived,
   never stored — uses a current date since get#ExchangeRate rejects far-future dates); finder==writer window
-  for CLM. **Findings/gaps:** set#ExchangerateValue does NOT apply the CLF day-10 anchor (only the finder +
-  fetch caller do — safe because fetch pre-snaps; a direct set#ExchangerateValue(CLF,day<=9) wouldn't); and the
-  CLM finder advances a day>9 date to the FOLLOWING month while the writer keeps the input month (they agree
-  only for day<=9). Both stem from the period math being duplicated across 4 sites rather than single-sourced
-  through the finder — recommended follow-up: route set#ExchangerateValue through get#ExchangeratePeriodDates.
+  for CLM (day<=9, where they incidentally coincide). **Finding (corrected 2026-06-22):** the writer
+  (set#ExchangerateValue, per-observation validity window: CLF/UF daily, CLM monthly) and the finder
+  (get#ExchangeratePeriodDates, iterator period boundaries: month-stepped, 10th-anchored) are INTENTIONALLY
+  distinct roles — the finder is used only by the rate-range iterator, never the writer/get#ExchangeRate. An
+  earlier "route the writer through the finder" recommendation was withdrawn (it would corrupt the daily-UF
+  and manual-entry windows). No code change — see the contract findings.
 
 **Loop M6 — Geo/holiday cluster (2 contracts) promoted 2026-06-22** — ✅ fixed a 3-defect dead-code finder +
 extracted 1 finder (routed 3 consumers); 8 invariants green (4+4); `validateContracts` clean.
