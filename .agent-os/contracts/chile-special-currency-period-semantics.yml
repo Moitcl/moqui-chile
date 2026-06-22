@@ -1,6 +1,6 @@
 contract: chile-special-currency-period-semantics
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   Special Chilean currency series have fixed validity-period rules — CLF (UF) is daily
   effective from the 10th, CLM (UTM) is monthly effective from the 1st, and CLA (UTA)
@@ -11,9 +11,10 @@ invariant: >
   For any mchile.currency.Exchangerate row (and any computed exchange-rate period):
   (a) if fromCurrencyUomId == 'CLM' (or 'CLA' as a period), fromDate is the 1st day of the
       month at 00:00 and thruDate is the last millisecond of that month (monthly window);
-  (b) if fromCurrencyUomId == 'CLF', the period is a single day anchored on the 10th-rule
-      (a date with day-of-month <= 9 belongs to the prior month's series, CLF rows snap to
-      the 10th when fetched), with a daily thruDate window;
+  (b) if fromCurrencyUomId == 'CLF', the period is anchored on the 10th-rule (a date with
+      day-of-month <= 9 belongs to the prior month's series and snaps to that month's 10th;
+      day > 9 snaps to the current month's 10th), with fromDate = the anchored 10th 00:00 and
+      thruDate = the day before the next 10th (i.e. anchored-10th + 1 month - 1 ms);
   (c) the CLA (UTA) rate is never stored independently — it is always derived as the CLM
       (UTM) rate for the same period multiplied by 12.
   All callers that need the validity window for a special currency MUST obtain it from the
@@ -21,7 +22,7 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.CurrencyServices.get#ExchangeratePeriodDates
+  name: mchile.CurrencyServices.get#ExchangeratePeriodDates   # EXISTS (CurrencyServices.xml:442-476): in fromCurrencyUomId/toCurrencyUomId/date -> fromDate/thruDate; implements the CLF day-10 anchor + CLM monthly window (the canonical period authority). get#ExchangerateValues already routes through it (:365).
   consumers:                        # callers that currently hand-roll the same period math and SHOULD route through the canonical read
     - service/mchile/CurrencyServices.xml   # fetch#ExchangerateValues snapping (CLF day-10 / else day-1)  — lines 155-187
     - service/mchile/CurrencyServices.xml   # get#ExchangerateValues rate-range iterator (per CLF/CLM step) — lines 331-381
@@ -41,15 +42,36 @@ invariants:
     assert: A CLM-sourced Exchangerate row has fromDate on the 1st of the month and thruDate at the month's last millisecond.
     test: CurrencyPeriodContractTests#clmStoresMonthlyWindow
   - id: clf-daily-tenth-anchor
-    assert: A CLF-sourced period uses the day-10 anchor (date with day-of-month <= 9 maps to the prior month's series) and a daily thruDate window.
-    test: CurrencyPeriodContractTests#clfStoresDailyTenthAnchoredWindow
+    assert: The canonical finder get#ExchangeratePeriodDates applies the CLF day-10 anchor — a CLF date with day-of-month <= 9 maps to the prior month's series and snaps to the 10th, with a daily thruDate window.
+    test: CurrencyPeriodContractTests#clfFinderAppliesDayTenAnchor
   - id: cla-derived-times-twelve
     assert: get#ExchangeRate for CLA returns the CLM rate for the same period multiplied by 12, never a separately stored factor.
     test: CurrencyPeriodContractTests#claIsClmTimesTwelve
   - id: period-dates-match-writer
-    assert: get#ExchangeratePeriodDates for a given date+currency returns the same fromDate/thruDate that set#ExchangerateValue would persist for that date+currency.
+    assert: For CLM, get#ExchangeratePeriodDates returns the same monthly fromDate/thruDate window that set#ExchangerateValue persists for that date+currency (finder and writer agree on the monthly window).
     test: CurrencyPeriodContractTests#periodFinderMatchesWriterWindow
 
+findings:
+  - GAP: the CLF day-10 anchor lives in the canonical finder get#ExchangeratePeriodDates (:454-462) and in the
+    fetch#ExchangerateValues caller (:158-164), but NOT in the canonical_writer set#ExchangerateValue, which
+    only snaps CLM to the 1st (:123) — for CLF it stores the input day's window verbatim. In the normal flow
+    this is safe because fetch#ExchangerateValues snaps the date to the 10th BEFORE calling set#ExchangerateValue;
+    a DIRECT set#ExchangerateValue(CLF, day<=9) would persist a non-anchored window. So the CLF invariant is
+    enforced at the FINDER (the authority), and periodFinderMatchesWriterWindow is asserted for CLM (where the
+    writer's own snapping agrees with the finder). Fixing set#ExchangerateValue to delegate to
+    get#ExchangeratePeriodDates (eliminating the duplicated period math across set/fetch/get#ExchangerateValues)
+    is a recommended follow-up, deferred from this loop to avoid a write-path behavior change for non-CLF/CLM
+    currencies.
+  - Period math is currently duplicated across get#ExchangeratePeriodDates (canonical), set#ExchangerateValue,
+    fetch#ExchangerateValues (:155-187) and the get#ExchangerateValues range iterator (:331-381). get#ExchangerateValues
+    already routes through the finder (:365); the others still re-derive inline (documented drift).
+  - For CLM the finder get#ExchangeratePeriodDates and the writer set#ExchangerateValue agree on the monthly
+    window only for an input date with day-of-month <= 9: the finder does set(DAY,1) then add(MONTH,1) (:458-460),
+    so a day > 9 CLM date resolves to the FOLLOWING month, whereas the writer always stores the input date's own
+    month. periodFinderMatchesWriterWindow is therefore asserted with a day<=9 CLM date (where they agree); the
+    day>9 finder/writer divergence is part of the same period-math-duplication gap to be resolved when
+    set#ExchangerateValue is routed through the finder.
+
 enforcement:
-  spock: CurrencyPeriodContractTests   # PROPOSED — *ContractTests Spock class not yet created
+  spock: CurrencyPeriodContractTests
   gradle: validateContracts

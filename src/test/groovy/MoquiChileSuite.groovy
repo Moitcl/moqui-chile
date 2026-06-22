@@ -91,7 +91,10 @@ import org.moqui.Moqui
     contracts.ReferenciaDteTypeContractTests.class, // Data contract: referencia-dte-type-discriminator (referenciaTypeEnumId under ReferenciaDteType, not Factura; add#*Reference set discriminator matching populated FK; get#ReferencesForDocument)
     contracts.ChileVatRateIvaLineContractTests.class, // Data contract: chile-vat-rate-iva-line (get#VatTaxRate==0.19; calculate#SalesTaxForInvoice writes ItemVatTax/CL_SII; recompute yields a single VAT line)
     contracts.PaymentInstrumentChileEnumContractTests.class, // Data contract: payment-instrument-chile-enum (PiLetra/PiPersonalCheckDate/PiCompanyCheckDate seeded; get#PaymentMethodInfoForInstrument maps each Pi* to its SII medioPago/formaPago, OT/3 fallback)
-    contracts.InvoiceItemDteRoundingReconciliationContractTests.class // Data contract: invoice-item-dte-rounding-reconciliation (ItemDteRoundingAdjust seeded; enforce#RoundedTotalInvoiceItem reconciles CLP item lines to the rounded total via the adjust child line)
+    contracts.InvoiceItemDteRoundingReconciliationContractTests.class, // Data contract: invoice-item-dte-rounding-reconciliation (ItemDteRoundingAdjust seeded; enforce#RoundedTotalInvoiceItem reconciles CLP item lines to the rounded total via the adjust child line)
+    contracts.ExchangerateContractTests.class, // Data contract: chile-currency-exchange-rate (factor not-null; get#ExchangerateValues rejects non-CLP; set#ExchangerateValue stores MchXrtDefault; local set->get round-trip)
+    contracts.BcentralDataSeriesMappingContractTests.class, // Data contract: bcentral-dataseries-mapping (get#ExchangerateDataSeriesDetail maps CLF/CLM/USD->F073.* under CHLBCENTRAL; DataSeriesValue keyed by series+date)
+    contracts.CurrencyPeriodContractTests.class // Data contract: chile-special-currency-period-semantics (CLM monthly window; get#ExchangeratePeriodDates CLF day-10 anchor; CLA=CLM*12; finder==writer window for CLM)
 ])
 class MoquiChileSuite {
     @AfterAll

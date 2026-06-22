@@ -3,7 +3,7 @@
 
 contract: chile-currency-exchange-rate
 kind: payload
-status: draft
+status: enforced
 description: >
   The canonical CLP conversion factor — mchile.currency.Exchangerate rows
   (fromCurrencyUomId -> CLP, exchangerateTypeEnumId=MchXrtDefault, fromDate/thruDate
@@ -36,7 +36,7 @@ consumers:
   - mchile.sii.dte.DteGenerationServices                      # service/mchile/sii/dte/DteGenerationServices.xml:1443 (exchangeRate = get#ExchangeRate.value; itemAmount = qty*unit*exchangeRate)
   - mchile.InvoiceServices.create#EntireOrderPartInvoice      # service/mchile/InvoiceServices.xml:53,60-65 (SettlementTerm FtddttomTipoCambio; originAmount*exchangeRate)
   - moit.mercadopublico.CertificadoRecepcionConformeServices  # mercadopublico/service/moit/mercadopublico/CertificadoRecepcionConformeServices.xml (get#ExchangeRate)
-  - mercadopublico/screen/CertificadoRecepcionConforme/CrcDetail.xml  # lines 321-322,793-794,958-959,1021-1022 (OC currency conversion display)
+  - component://mercadopublico/screen/CertificadoRecepcionConforme/CrcDetail.xml  # lines 321-322,793-794,958-959,1021-1022 (OC currency conversion display) — cross-component path (component:// form so the gate resolves it)
   - moit.dte.DteProcessingBusinessLogicServices               # moit-dte/service/moit/dte/DteProcessingBusinessLogicServices.xml (get#ExchangeRate)
   - moit.erp.* (DteCertificationStep3Services, PayrollPeriodServices)  # moit-erp/service/... (get#ExchangeRate)
   - moitutils.RecurringOrderServices                          # moit-utils/service/moitutils/RecurringOrderServices.xml (get#ExchangeRate)
@@ -51,9 +51,14 @@ invariants:
     assert: set#ExchangerateValue stores exchangerateTypeEnumId=MchXrtDefault (PK default), and get#ExchangeRate resolves it via date-filter
     test: ExchangerateContractTests#defaultRateTypeStored   # PROPOSED
   - id: payload-roundtrip
-    assert: a get#ExchangerateValues payload round-trips through fetch#ExchangerateValuesFromMoit -> set#ExchangerateValue without field loss
-    test: ExchangerateContractTests#payloadRoundTrips   # PROPOSED
+    assert: the canonical payload round-trips LOCALLY — set#ExchangerateValue stores a row that get#ExchangeRate reads back with the same factor (the persisted-shape round-trip the remote fetch ultimately feeds).
+    test: ExchangerateContractTests#payloadRoundTrips
 
-enforcement:
-  spock: ExchangerateContractTests   # PROPOSED — not yet on disk
-  gradle: validateContracts
+findings:
+  - The full remote round-trip get#ExchangerateValues -> fetch#ExchangerateValuesFromMoit -> set#ExchangerateValue
+    crosses an external HTTP boundary (fetch#ExchangerateValuesFromMoit GETs https://moqui.moit.cl/.../exchangerateValues,
+    CurrencyServices.xml:263-288) and is NOT unit-testable. The contract instead pins the LOCAL persisted-shape
+    round-trip (set -> get) that the remote feed terminates in; the remote leg is an integration boundary.
+  - Cross-component consumer mercadopublico/.../CrcDetail.xml is referenced via the component:// form so the
+    validateContracts gate (which existence-checks .xml consumers for every enforced kind, payload included)
+    resolves it. The remaining consumers are service refs (skipped by the gate).

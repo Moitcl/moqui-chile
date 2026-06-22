@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-46 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+49 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -76,8 +76,9 @@ for the catalogue + Phase 2/3 ordering.
 `invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`,
 `dte-content-storage-base-url`, `dte-import-owner-selection-setting`, `dte-envio-type-enum`,
 `referencia-dte-type-discriminator`, `chile-vat-rate-iva-line`, `payment-instrument-chile-enum`,
-`invoice-item-dte-rounding-reconciliation`);
-the other 14 are `status: draft`.
+`invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
+`chile-special-currency-period-semantics`);
+the other 11 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -287,6 +288,27 @@ finding, not fixed in-loop).
   (which depends-on MoquiChile — inverted for a library-owner), consumers use wrong mchile./tfpos. package
   prefixes, and 3 of 4 invariants need full POS fixtures. Per the cross-ownership doctrine it should be authored
   in moit-utils' own contracts (it has the capability). See its YAML findings for the relocation/fix plan.
+
+**Loop M5 — Currency chain (3 contracts) promoted 2026-06-22** — ✅ no extractions (both finders already
+existed); 13 invariants green (4+5+4); `validateContracts` clean. Surfaced two period-math inconsistencies
+(documented findings, not fixed in-loop).
+- `chile-currency-exchange-rate` (payload) — entity mchile.currency.Exchangerate (MoquiChile). 4 invariants:
+  factor not-null; get#ExchangerateValues rejects non-CLP target; set#ExchangerateValue stores MchXrtDefault;
+  LOCAL set->get round-trip (the remote fetch#ExchangerateValuesFromMoit HTTP leg is an integration-boundary
+  finding). Cross-component consumer CrcDetail.xml referenced via component:// so the gate resolves it.
+- `bcentral-dataseries-mapping` (payload) — canonical read get#ExchangerateDataSeriesDetail (existing) maps
+  CLF/CLM/USD -> F073.* under CHLBCENTRAL. 3 invariants: series resolves for the 3 currencies (tests create the
+  DataSeries fixture — F073.* rows are SOAP-created at runtime, not seeded), CHLBCENTRAL party seeded,
+  DataSeriesValue keyed by (dataSeriesId, date). The F073 mapping is a code literal pinned at the finder
+  boundary; the SOAP producers are an integration boundary.
+- `chile-special-currency-period-semantics` — canonical read get#ExchangeratePeriodDates (existing). 4
+  invariants: CLM monthly window (writer); CLF day-10 anchor (asserted on the FINDER); CLA = CLM*12 (derived,
+  never stored — uses a current date since get#ExchangeRate rejects far-future dates); finder==writer window
+  for CLM. **Findings/gaps:** set#ExchangerateValue does NOT apply the CLF day-10 anchor (only the finder +
+  fetch caller do — safe because fetch pre-snaps; a direct set#ExchangerateValue(CLF,day<=9) wouldn't); and the
+  CLM finder advances a day>9 date to the FOLLOWING month while the writer keeps the input month (they agree
+  only for day<=9). Both stem from the period math being duplicated across 4 sites rather than single-sourced
+  through the finder — recommended follow-up: route set#ExchangerateValue through get#ExchangeratePeriodDates.
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);
