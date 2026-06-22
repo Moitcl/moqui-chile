@@ -30,8 +30,13 @@ rutReceptor = dteMap.rutReceptor
 montoTotal = dteMap.montoTotal
 formaPago = dteMap.formaPago
 formaPagoEnumId = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#FormaPagoEnumIdFromFmaPago").parameters([fmaPago: formaPago]).call()?.formaPagoEnumId
-if (formaPagoEnumId == null)
+if (formaPagoEnumId == null) {
+    // Absent FmaPago is expected (generate->import round-trip) and defaults silently; a PRESENT but
+    // unmapped code is drift worth surfacing — warn (do NOT raise: rejecting a DTE import over forma-pago
+    // would be disproportionate and would break the frequent absent-FmaPago case).
+    if (formaPago) ec.logger.warn("Unmapped SII FmaPago code '${formaPago}' on DTE import (folio ${folioDte}); defaulting formaPago to Ftdfp-Credito")
     formaPagoEnumId = 'Ftdfp-Credito'
+}
 
 reserved = ec.service.sync().name("mchile.sii.SIIServices.get#RutEspeciales").call()
 
