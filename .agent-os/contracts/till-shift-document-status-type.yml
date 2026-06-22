@@ -1,6 +1,6 @@
 contract: till-shift-document-status-type
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A POS TillShiftDocument is one physical collected instrument identified by the
   composite (statusId x documentTypeEnumId): statusId in
@@ -50,6 +50,20 @@ invariants:
   - id: composite-exhaustive
     assert: the canonical read counts every status-type pair into the matching bucket and errors on an unknown pair
     test: TillShiftDocumentContractTests#compositeSwitchIsExhaustive
+
+findings:
+  - The "errors on an unknown pair" half is DB-enforced and not unit-testable by injection: statusId and
+    documentTypeEnumId are both FK-to-seed (StatusItem / Enumeration), so a row with an unknown pair CANNOT be
+    persisted. compositeSwitchIsExhaustive therefore proves exhaustiveness POSITIVELY — it creates all 8 valid
+    cells and asserts each count + that NO "unknown case" error fires. The default-error branch is
+    defense-in-depth against a future seed addition that isn't wired into the switch.
+  - tillReadyToClose is a fuller conjunction than the draft's one-liner: get#TillClosingInfo
+    (TillServices.xml:238-241) sets tillReadyToClose = (no TsdCollectedAtTill doc present) AND
+    statusId=='TillShiftClosing' AND closeBalanceCounted != null. Any TsdCollectedAtTill doc forces it false.
+  - DRIFT (documented, not fixed — future remediation): the composite switch is TRIPLICATED — the canonical
+    get#TillClosingInfo (TillServices.xml:204-236) plus get#AllTillClosingInfo and get#AllPayments
+    (FinancialTasksServices.xml). Routing the two FinancialTasksServices readers through the canonical read
+    would make this the single switch; left as drift to keep enforcement scoped to the invariant.
 
 enforcement:
   spock: TillShiftDocumentContractTests

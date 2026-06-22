@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-55 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+57 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -79,8 +79,9 @@ for the catalogue + Phase 2/3 ordering.
 `invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
 `chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
 `chile-holiday-workeffort`, `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
-`postal-tax-contact-purpose`, `product-barcode-identification`);
-the other 4 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
+`postal-tax-contact-purpose`, `product-barcode-identification`, `till-shift-lifecycle-status`,
+`till-shift-document-status-type`);
+the other 2 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 59). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -350,10 +351,13 @@ on a product/domain decision and cannot proceed until answered.
   transitions + the broken `codRef` lookup in DetalleFacturaNotaCredito.xml. NC/ND generation + the live
   fiscalTaxDocumentId-keyed reference views are intact; `RefDteTypeReturn` now has zero references.
 
-### Part 1 — 4 draft contracts remain to enforce
+### Part 1 — 2 draft contracts remain to enforce
 - **SII heavy singletons:** `sii-sentinel-rut` (~15 hard-coded `60803000-K` + reserved-RUT sites — large),
   `sii-token-session-credential` (low testability — token minting needs live SII).
-- **Till cluster:** `till-shift-lifecycle-status`, `till-shift-document-status-type`.
+- **DONE — Till cluster (enforced 2026-06-22):** ~~`till-shift-lifecycle-status`~~ (check#TillOpen gate +
+  open/stop/close#Till guards; es-localized guard messages; close#Till deep-ledger positive path asserted at the
+  guard level), ~~`till-shift-document-status-type`~~ (get#TillClosingInfo 8-cell composite; unknown pair is
+  FK-blocked so exhaustiveness tested positively; FinancialTasksServices switch triplication is a drift finding).
 - **DONE (enforced 2026-06-22):** ~~`boleta-net-gross-xml-indicator`~~ (test-only; emit/parse IndMntNeto path
   mismatch flagged as latent finding), ~~`fiscal-tax-document-term-extension`~~ (new FiscalTaxDocumentTermDetail
   view-entity as canonical read; grouping loop left inline by design), ~~`postal-tax-contact-purpose`~~

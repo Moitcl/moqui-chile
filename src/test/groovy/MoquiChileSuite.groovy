@@ -100,7 +100,9 @@ import org.moqui.Moqui
     contracts.BoletaNetGrossXmlIndicatorContractTests.class, // Data contract: boleta-net-gross-xml-indicator (IndMntNeto=2 net boleta / MntBruto=1 gross factura wire indicator; omitted never 0; parse#Dte round-trips to montosBrutos)
     contracts.FiscalTaxDocumentTermContractTests.class, // Data contract: fiscal-tax-document-term-extension (FiscalTaxDocumentTerm resolves both parents; TermType leaf under FiscalTaxDocumentTermTypeGroup; enumCode == SII map key)
     contracts.PostalTaxContactPurposeContractTests.class, // Data contract: postal-tax-contact-purpose (requireTaxAddress true except Ftdt-39/41/56/61; get#ReceiverInfo reads PostalTax only; create#UnknownOrganization writes PostalTax)
-    contracts.ProductBarcodeContractTests.class // Data contract: product-barcode-identification (translate#ZxingBarcodeType EAN_13/UPC_A/CODE_39->Pidt*; add#Barcode writes Pidt type; get#ProductIdByBarcode resolves)
+    contracts.ProductBarcodeContractTests.class, // Data contract: product-barcode-identification (translate#ZxingBarcodeType EAN_13/UPC_A/CODE_39->Pidt*; add#Barcode writes Pidt type; get#ProductIdByBarcode resolves)
+    contracts.TillShiftLifecycleContractTests.class, // Data contract: till-shift-lifecycle-status (TillShift Planned->Open->Closing->Closed; check#TillOpen gate; open/stop/close#Till guards)
+    contracts.TillShiftDocumentContractTests.class // Data contract: till-shift-document-status-type (TillShiftDocument statusId x documentTypeEnumId 8-cell composite; get#TillClosingInfo; TsdCollectedAtTill blocks close)
 ])
 class MoquiChileSuite {
     @AfterAll

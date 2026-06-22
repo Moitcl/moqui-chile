@@ -3,7 +3,7 @@
 
 contract: till-shift-lifecycle-status
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   TillShift cash-drawer lifecycle status (TillShiftPlanned -> TillShiftOpen ->
   TillShiftClosing -> TillShiftClosed) gates POS sale/payment operations and
@@ -54,6 +54,20 @@ invariants:
   - id: check-open-gates-sales
     assert: check#TillOpen succeeds only for TillShiftOpen and errors for Closing/Closed
     test: TillShiftLifecycleContractTests#checkTillOpenGatesOnlyOpenStatus
+
+findings:
+  - check#TillOpen is a validation GATE (no out-params): it errors when the shift is missing or not Open, and
+    succeeds silently otherwise — semantically a "canonical gate", not a state-reader. (It still resolves as a
+    service for the validateContracts gate.)
+  - The guard messages are localized (es): open#Till "…ya está abierta…", stop#Shift "No se puede deterner
+    turno…" (sic — 'deterner' is a source typo for 'detener'), check#TillOpen "Turno … está cerrado!"; close#Till
+    is English "Cannot close TillShift". The Spock test matches the runtime (es) substrings.
+  - stop#Shift's in-param is tillShiftId (productStoreId/tillSeqId are out-params); close#Till's positive
+    Closing→Closed path runs deep ledger (post#TillTransaction: FinancialAccount withdraw + AcctgTrans). The
+    contract test asserts the STATUS-GUARD teeth (negative deterministic, positive asserts guard-absent +
+    status when the ledger completes), not full ledger arithmetic.
+  - DRIFT (documented, not fixed): get#AllTillClosingInfo (FinancialTasksServices.xml) re-implements the same
+    closing-flag switch as get#TillClosingInfo — a future routing remediation (see till-shift-document-status-type).
 
 enforcement:
   spock: TillShiftLifecycleContractTests
