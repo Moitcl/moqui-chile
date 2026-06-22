@@ -102,7 +102,8 @@ import org.moqui.Moqui
     contracts.PostalTaxContactPurposeContractTests.class, // Data contract: postal-tax-contact-purpose (requireTaxAddress true except Ftdt-39/41/56/61; get#ReceiverInfo reads PostalTax only; create#UnknownOrganization writes PostalTax)
     contracts.ProductBarcodeContractTests.class, // Data contract: product-barcode-identification (translate#ZxingBarcodeType EAN_13/UPC_A/CODE_39->Pidt*; add#Barcode writes Pidt type; get#ProductIdByBarcode resolves)
     contracts.TillShiftLifecycleContractTests.class, // Data contract: till-shift-lifecycle-status (TillShift Planned->Open->Closing->Closed; check#TillOpen gate; open/stop/close#Till guards)
-    contracts.TillShiftDocumentContractTests.class // Data contract: till-shift-document-status-type (TillShiftDocument statusId x documentTypeEnumId 8-cell composite; get#TillClosingInfo; TsdCollectedAtTill blocks close)
+    contracts.TillShiftDocumentContractTests.class, // Data contract: till-shift-document-status-type (TillShiftDocument statusId x documentTypeEnumId 8-cell composite; get#TillClosingInfo; TsdCollectedAtTill blocks close)
+    contracts.SiiSentinelRutContractTests.class // Data contract: sii-sentinel-rut (60803000-K==CL_SII via get#SiiSentinel; case-insensitive; reserved-receiver RUT predicate; routing/issuer/import via predicate)
 ])
 class MoquiChileSuite {
     @AfterAll

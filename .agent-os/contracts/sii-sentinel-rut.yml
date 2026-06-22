@@ -1,6 +1,6 @@
 contract: sii-sentinel-rut
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The SII is identified by the sentinel RUT '60803000-K' (party CL_SII); boletas and unknown/foreign
   receivers use the generic SII reserved RUTs '55555555-5' (extranjero sin Rut) and '66666666-6'
@@ -19,11 +19,12 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  # PROPOSED — no single finder exists today; the sentinel '60803000-K' is hard-coded as a literal in
-  # ~15 call sites and CL_SII is resolved by literal partyId. This service should return the SII party
-  # id (CL_SII), its sentinel RUT (from PartyIdentification, not a literal), and predicates
-  # isSiiRut(rut) / isReservedReceiverRut(rut) that subsume the generic-RUT routing logic.
-  name: mchile.sii.dte.DteEnvioServices.get#SiiSentinel   # PROPOSED
+  # EXISTS (created 2026-06-22, DteEnvioServices.xml): in checkRut(optional) → out siiPartyId='CL_SII',
+  # sentinelRut (from PartyIdentification CL_SII PtidNationalTaxId, NOT a literal), reservedRutList (from
+  # get#RutEspeciales), isSiiRut (checkRut.equalsIgnoreCase(sentinelRut)), isReservedReceiverRut
+  # (reservedRutList.contains(checkRut)). Anchors the sentinel to seed + subsumes the generic-RUT routing
+  # predicate. The ~22 hard-coded literal sites are NOT yet routed through it — see findings (drift).
+  name: mchile.sii.dte.DteEnvioServices.get#SiiSentinel
   consumers:
     - service/mchile/sii/dte/DteCommServices.xml          # rutReceptor=='60803000-K' send routing (l.63,70,93,538,1607)
     - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # rutEmisor=='60803000-K' -> issuerPartyId=CL_SII (l.453,554)
@@ -66,9 +67,27 @@ invariants:
     test: SiiSentinelRutContractTests#genericReceiverRutGate          # PROPOSED
   - id: sentinel-comparison-case-insensitive
     assert: sentinel comparison accepts both '60803000-K' and '60803000-k' (check-digit casing)
-    test: SiiSentinelRutContractTests#sentinelCaseInsensitive         # PROPOSED
+    test: SiiSentinelRutContractTests#sentinelCaseInsensitive
+
+findings:
+  - CONSUMER-ROUTING DRIFT (documented, not fixed — the remediation): the sentinel '60803000-K' (and its
+    lowercase variant) is still HARD-CODED as a literal at ~22 sites across 9 files (DteCommServices.xml,
+    DteEnvioServices.xml, DteEnvioProcessingServices.xml, processEnvioDte/generaEnvioDte/generaEnvioBoleta/
+    enviaSiiEnvioDte/enviaSiiEnvioBoleta groovy, + a deprecated cert groovy), and CL_SII is resolved by
+    literal partyId. None call the new get#SiiSentinel yet. forbidden_writes bars new literals; routing the
+    existing sites through the finder is the follow-up.
+  - The three routing/issuer/import invariants (sii-bound-envio-routes-to-sii, sii-issued-envio-sets-issuer,
+    generic-rut-import-gate) are enforced at the DECISION level via get#SiiSentinel's predicates
+    (isSiiRut / isReservedReceiverRut), NOT by driving the heavy consumers end-to-end. Rationale:
+    genera#EnvioDte/EnvioBoleta require full envio generation (CAF/cert/DTEs); process#ResultadoEnvio /
+    process#ResultadoConsumoFolios entity-find a persisted DteEnvio for-update and parse a stored resultado
+    XML before reaching the rutEmisor→CL_SII branch (DteEnvioProcessingServices.xml:~448/~549); loadDteFromDom's
+    reserved-RUT import gate needs a full DTE-XML import. Those service-level behaviors are the consumers that
+    SHOULD route through the finder (see drift above); the predicate is their single source of truth.
+  - get#RutEspeciales is a hard-coded service list (SIIServices.xml:17-35), not entity-backed — reservedRutList
+    membership is anchored to it, not to seed rows.
 
 enforcement:
-  spock: SiiSentinelRutContractTests   # PROPOSED
+  spock: SiiSentinelRutContractTests
   gradle: validateContracts
 

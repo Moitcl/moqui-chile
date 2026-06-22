@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-57 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+58 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -80,8 +80,9 @@ for the catalogue + Phase 2/3 ordering.
 `chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
 `chile-holiday-workeffort`, `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
 `postal-tax-contact-purpose`, `product-barcode-identification`, `till-shift-lifecycle-status`,
-`till-shift-document-status-type`);
-the other 2 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
+`till-shift-document-status-type`, `sii-sentinel-rut`);
+the other 1 is `status: draft` — `sii-token-session-credential`, intentionally kept draft (not unit-enforceable;
+needs live SII SOAP + cert — see its header). (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22.)
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 59). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -351,9 +352,12 @@ on a product/domain decision and cannot proceed until answered.
   transitions + the broken `codRef` lookup in DetalleFacturaNotaCredito.xml. NC/ND generation + the live
   fiscalTaxDocumentId-keyed reference views are intact; `RefDteTypeReturn` now has zero references.
 
-### Part 1 — 2 draft contracts remain to enforce
-- **SII heavy singletons:** `sii-sentinel-rut` (~15 hard-coded `60803000-K` + reserved-RUT sites — large),
-  `sii-token-session-credential` (low testability — token minting needs live SII).
+### Part 1 — COMPLETE (the 1 remaining draft is a deliberate defer)
+- **DEFERRED (kept draft):** `sii-token-session-credential` — NOT unit-enforceable (token minting needs live SII
+  SOAP + cert; cookie format inline-duplicated; no test seam). Cover via integration/e2e if needed. See its header.
+- **DONE — SII sentinel (enforced 2026-06-22):** ~~`sii-sentinel-rut`~~ (new `get#SiiSentinel` finder anchors
+  `60803000-K`→CL_SII to seed + reserved-RUT predicate; case-insensitive K; routing/issuer/import invariants
+  asserted via the finder's predicates — the ~22 hard-coded literal sites are an un-routed-consumer drift finding).
 - **DONE — Till cluster (enforced 2026-06-22):** ~~`till-shift-lifecycle-status`~~ (check#TillOpen gate +
   open/stop/close#Till guards; es-localized guard messages; close#Till deep-ledger positive path asserted at the
   guard level), ~~`till-shift-document-status-type`~~ (get#TillClosingInfo 8-cell composite; unknown pair is

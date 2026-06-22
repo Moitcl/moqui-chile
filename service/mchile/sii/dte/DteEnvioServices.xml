@@ -696,6 +696,38 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="SiiSentinel">
+        <description>Canonical read for the sii-sentinel-rut contract: the SII is the sentinel RUT '60803000-K' = party CL_SII, sourced from seed (PartyIdentification.idValue) rather than the literal hard-coded across ~22 sites. Also exposes the generic reserved RUTs that route unknown/foreign receivers (get#RutEspeciales). When checkRut is supplied, classifies it as the SII sentinel (case-insensitive on the 'K' check-digit) and/or a reserved-receiver RUT.</description>
+        <in-parameters>
+            <parameter name="checkRut"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="siiPartyId"/>
+            <parameter name="sentinelRut"/>
+            <parameter name="reservedRutList" type="List"/>
+            <parameter name="isSiiRut" type="Boolean"/>
+            <parameter name="isReservedReceiverRut" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="siiPartyId" value="CL_SII"/>
+            <entity-find-one entity-name="mantle.party.PartyIdentification" value-field="siiIdent">
+                <field-map field-name="partyId" value="CL_SII"/>
+                <field-map field-name="partyIdTypeEnumId" value="PtidNationalTaxId"/>
+            </entity-find-one>
+            <set field="sentinelRut" from="siiIdent?.idValue"/>
+            <service-call name="mchile.sii.SIIServices.get#RutEspeciales" out-map="reserved"/>
+            <set field="reservedRutList" from="reserved.rutList"/>
+            <set field="isSiiRut" from="false"/>
+            <set field="isReservedReceiverRut" from="false"/>
+            <if condition="checkRut != null">
+                <script><![CDATA[
+                    isSiiRut = (sentinelRut != null && checkRut.equalsIgnoreCase(sentinelRut))
+                    isReservedReceiverRut = (reservedRutList?.contains(checkRut)) ?: false
+                ]]></script>
+            </if>
+        </actions>
+    </service>
+
     <service verb="check" noun="FailedDteEnvios">
         <description>
             Checks for failed DTE Envios (both outgoing and incoming) for specified parties or all DTE-configured parties.
