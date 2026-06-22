@@ -3,7 +3,7 @@
 
 contract: chile-holiday-workeffort
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A Chilean holiday is persisted as a WorkEffort row keyed by workEffortId='CHL_<year>_<enumId>',
   purposeEnumId='WepHoliday', workEffortTypeEnumId='WetEvent', allDayStart=the holiday date, and
@@ -19,14 +19,13 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.HolidayServices.find#HolidaysOnDate   # PROPOSED — not-yet-existing; today each
-                                                      # business-hours service hand-rolls
-                                                      # ec.entity.find('...WorkEffortAndCategoryAppl')
-                                                      # on purposeEnumId='WepHoliday'+allDayStart inline
-  consumers:                                          # callers that MUST use the canonical read instead of inline econditions
-    - service/mchile/BusinessHoursServices.xml   # is#BusinessTime (lines 61-74, 96-109)
-    - service/mchile/BusinessHoursServices.xml   # add#BusinessHours
-    - service/mchile/BusinessHoursServices.xml   # get#BusinessMinutesBetween (lines 252-267)
+  name: mchile.HolidayServices.find#HolidaysOnDate   # EXISTS (extracted 2026-06-22, HolidayServices.xml):
+                                                      # in holidayDate (+optional workEffortCategoryId, ownerPartyId)
+                                                      # -> holidayList, isHoliday. Encapsulates the
+                                                      # WorkEffortAndCategoryAppl purposeEnumId='WepHoliday'+allDayStart
+                                                      # lookup the business-hours services used to hand-roll.
+  consumers:                                          # routed through the canonical read (2026-06-22)
+    - service/mchile/BusinessHoursServices.xml   # is#BusinessTime (2 sites) + get#BusinessMinutesBetween now call find#HolidaysOnDate
 
 canonical_writers:                                    # the only services allowed to create the WorkEffort holiday rows
     - mchile.HolidayServices.calculate#Holidays       # stores WorkEffort + WorkEffortCategoryAppl per HolidaysChile enum
@@ -51,6 +50,18 @@ invariants:
   - id: canonical-read-matches-allday
     assert: find#HolidaysOnDate returns the holiday for its allDayStart date and nothing for a non-holiday business day
     test: ChileHolidayWorkEffortContractTests#canonicalReadResolvesHolidayByDate
+
+findings:
+  - find#HolidaysOnDate was EXTRACTED 2026-06-22 from the inline holiday lookups in BusinessHoursServices.xml.
+    Previously is#BusinessTime (2 sites) and get#BusinessMinutesBetween hand-rolled the
+    WorkEffortAndCategoryAppl (purposeEnumId='WepHoliday' + allDayStart) lookup with TWO divergent OR-condition
+    builders (makeCondition vs .disjunction()); both were confirmed functionally equivalent (OR of ownerPartyId /
+    workEffortCategoryId) and routed through the new finder, eliminating the drift. Boolean isHoliday
+    (list non-empty) semantics preserved.
+  - calculate#Holidays / create#YearHolidays create a full year (~23 HolidaysChile members) of WorkEffort rows;
+    tests run per-test-transaction and roll back, so the year-sized fixture is created and discarded per test.
+    Concrete test data: year 2026; 2026-09-18 = CHL_2026_HChlINDE (Independencia); a non-holiday weekday for the
+    negative case.
 
 enforcement:
   spock: ChileHolidayWorkEffortContractTests

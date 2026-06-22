@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-49 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+51 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -77,8 +77,9 @@ for the catalogue + Phase 2/3 ordering.
 `dte-content-storage-base-url`, `dte-import-owner-selection-setting`, `dte-envio-type-enum`,
 `referencia-dte-type-discriminator`, `chile-vat-rate-iva-line`, `payment-instrument-chile-enum`,
 `invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
-`chile-special-currency-period-semantics`);
-the other 11 are `status: draft`.
+`chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
+`chile-holiday-workeffort`);
+the other 9 are `status: draft`.
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
@@ -309,6 +310,23 @@ existed); 13 invariants green (4+5+4); `validateContracts` clean. Surfaced two p
   CLM finder advances a day>9 date to the FOLLOWING month while the writer keeps the input month (they agree
   only for day<=9). Both stem from the period math being duplicated across 4 sites rather than single-sourced
   through the finder — recommended follow-up: route set#ExchangerateValue through get#ExchangeratePeriodDates.
+
+**Loop M6 — Geo/holiday cluster (2 contracts) promoted 2026-06-22** — ✅ fixed a 3-defect dead-code finder +
+extracted 1 finder (routed 3 consumers); 8 invariants green (4+4); `validateContracts` clean.
+- `chile-comuna-region-geo-resolution` — canonical read find#Comuna (existing). 4 invariants: comuna resolves
+  via the GEOT_MUNICIPALITY/GAT_REGIONS/CHL triplet; region resolves (find#Region); alt-name 'coyhaique'->
+  'Coihaique' normalizes to the same geoId; comuna geoId forward/reverse round-trip. **Fixed find#Region's
+  THREE defects** (it was dead code, 0 callers): undefined-var NPE (nombresAlternativosComunas ->
+  nombresAlternativosRegiones), missing geoId out-parameter, and wrong assoc type (GAT_REGIONS -> the
+  region-level GAT_ADMIN_REGIONS — regions associate to CHL via GAT_ADMIN_REGIONS, comunas via GAT_REGIONS).
+  Findings: the alt-name map is not yet a single shared source (find#Comuna + find#Region hold separate maps);
+  pre-existing bareword bugs in two find#Comuna map entries ('santiago oeste'/'valparaiso') — tests avoid them.
+- `chile-holiday-workeffort` — EXTRACTED find#HolidaysOnDate (the canonical read) from the inline holiday
+  lookups in BusinessHoursServices.xml (is#BusinessTime x2 + get#BusinessMinutesBetween had TWO divergent
+  OR-builders, makeCondition vs .disjunction(), confirmed equivalent and routed through the finder). 4
+  invariants: holiday WorkEffort canonical shape (CHL_<year>_<enumId>, WepHoliday/WetEvent, allDayStart);
+  enumId is a HolidaysChile member; create#YearHolidays idempotent; find#HolidaysOnDate resolves by date.
+  (2026 yields ~17 holiday rows — some HolidaysChile members are conditional/year-specific.)
 
 > Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
 > generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);

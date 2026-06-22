@@ -94,7 +94,9 @@ import org.moqui.Moqui
     contracts.InvoiceItemDteRoundingReconciliationContractTests.class, // Data contract: invoice-item-dte-rounding-reconciliation (ItemDteRoundingAdjust seeded; enforce#RoundedTotalInvoiceItem reconciles CLP item lines to the rounded total via the adjust child line)
     contracts.ExchangerateContractTests.class, // Data contract: chile-currency-exchange-rate (factor not-null; get#ExchangerateValues rejects non-CLP; set#ExchangerateValue stores MchXrtDefault; local set->get round-trip)
     contracts.BcentralDataSeriesMappingContractTests.class, // Data contract: bcentral-dataseries-mapping (get#ExchangerateDataSeriesDetail maps CLF/CLM/USD->F073.* under CHLBCENTRAL; DataSeriesValue keyed by series+date)
-    contracts.CurrencyPeriodContractTests.class // Data contract: chile-special-currency-period-semantics (CLM monthly window; get#ExchangeratePeriodDates CLF day-10 anchor; CLA=CLM*12; finder==writer window for CLM)
+    contracts.CurrencyPeriodContractTests.class, // Data contract: chile-special-currency-period-semantics (CLM monthly window; get#ExchangeratePeriodDates CLF day-10 anchor; CLA=CLM*12; finder==writer window for CLM)
+    contracts.ChileComunaRegionGeoResolutionContractTests.class, // Data contract: chile-comuna-region-geo-resolution (find#Comuna/find#Region resolve name->Geo.geoId via GeoAssocAndToDetail triplet; alt-name normalization; comuna geoId round-trip)
+    contracts.ChileHolidayWorkEffortContractTests.class // Data contract: chile-holiday-workeffort (calculate#Holidays canonical WorkEffort shape; HolidaysChile enum membership; create#YearHolidays idempotent; find#HolidaysOnDate by date)
 ])
 class MoquiChileSuite {
     @AfterAll

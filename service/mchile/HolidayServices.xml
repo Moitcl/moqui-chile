@@ -574,4 +574,38 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="find" noun="HolidaysOnDate">
+        <description>Find holiday WorkEffort rows whose allDayStart matches holidayDate, optionally
+            restricted by holiday category and/or owning organization. When both workEffortCategoryId
+            and ownerPartyId are supplied, a row matching EITHER is treated as a holiday (OR semantics).
+            holidayList may contain multiple rows per date (one per matching category appl), so callers
+            should rely on the isHoliday boolean rather than the list size.</description>
+        <in-parameters>
+            <parameter name="holidayDate" type="Date" required="true"/>
+            <parameter name="workEffortCategoryId"/>
+            <parameter name="ownerPartyId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="holidayList" type="List"/>
+            <parameter name="isHoliday" type="Boolean"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
+                    .condition('purposeEnumId', 'WepHoliday')
+                    .condition('allDayStart', holidayDate)
+            if (workEffortCategoryId && ownerPartyId) {
+                hFind = hFind.condition(ec.entity.conditionFactory.makeCondition(
+                        [ownerPartyId: ownerPartyId, workEffortCategoryId: workEffortCategoryId],
+                        org.moqui.entity.EntityCondition.ComparisonOperator.EQUALS,
+                        org.moqui.entity.EntityCondition.JoinOperator.OR))
+            } else if (workEffortCategoryId) {
+                hFind = hFind.condition('workEffortCategoryId', workEffortCategoryId)
+            } else if (ownerPartyId) {
+                hFind = hFind.condition('ownerPartyId', ownerPartyId)
+            }
+            holidayList = hFind.list()
+            isHoliday = !holidayList.isEmpty()
+        ]]></script></actions>
+    </service>
+
 </services>
