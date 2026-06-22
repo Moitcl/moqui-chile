@@ -244,6 +244,72 @@ class InvoiceStatusDteLifecycleContractTests extends Specification {
         status.statusTypeId == "Invoice"
     }
 
+    def "billableStatusListCanonical"() {
+        // F1: get#BillableInvoiceStatusList is the single source of truth for the issuable status
+        // list; the issuance gate get#InvoiceIssuingInfo now routes its validStatusIdList through it.
+        // Pin the finder's output so the gate and the list cannot drift.
+        String FINDER = "mchile.sii.dte.DteGenerationServices.get#BillableInvoiceStatusList"
+        Set salesList = ["InvoiceInProcess", "InvoiceFinalized", "InvoiceSent", "InvoiceAcked", "InvoicePmtRecvd", "InvoiceWriteOff"] as Set
+        Set purchaseList = ["InvoiceIncoming", "InvoiceReceived", "InvoiceApproved", "InvoicePmtSent", "InvoiceBilledThrough"] as Set
+
+        when: "the sales list is requested both by direction and by a sales DTE type"
+        Map byDir = ec.service.sync().name(FINDER).parameters([direction: "sales"]).call()
+        Map byType = ec.service.sync().name(FINDER).parameters([fiscalTaxDocumentTypeEnumId: "Ftdt-33"]).call()
+
+        then: "both return exactly the canonical sales list"
+        !ec.message.hasError()
+        (byDir.statusIdList as Set) == salesList
+        (byType.statusIdList as Set) == salesList
+
+        and: "the sales list never contains InvoiceCancelled (the value LoadDte's filter excludes)"
+        !(byDir.statusIdList.contains("InvoiceCancelled"))
+
+        when: "the purchase list is requested both by direction and by a purchase DTE type"
+        Map pByDir = ec.service.sync().name(FINDER).parameters([direction: "purchase"]).call()
+        Map pByType = ec.service.sync().name(FINDER).parameters([fiscalTaxDocumentTypeEnumId: "Ftdt-46"]).call()
+
+        then: "both return exactly the canonical purchase list, disjoint from the sales list"
+        !ec.message.hasError()
+        (pByDir.statusIdList as Set) == purchaseList
+        (pByType.statusIdList as Set) == purchaseList
+        salesList.intersect(purchaseList).isEmpty()
+
+        when: "an unmapped DTE type is requested"
+        Map unmapped = ec.service.sync().name(FINDER).parameters([fiscalTaxDocumentTypeEnumId: "Ftdt-XYZ"]).call()
+
+        then: "the finder returns an empty list rather than erroring"
+        !ec.message.hasError()
+        !unmapped.statusIdList
+    }
+
+    def "salesBillableListMatchesGateAndExcludesCancelled"() {
+        // F1: the finder list the gate now routes through is exactly the gate's accepted set for a
+        // sales DTE, and InvoiceCancelled is excluded. This is the equivalence that makes LoadDte's
+        // `statusId in statusIdList` filter behavior-identical to the prior `not-equals InvoiceCancelled`
+        // (LoadDte is already InvoiceSales-only, and a sales invoice's only non-cancelled statuses are
+        // exactly this list).
+        String FINDER = "mchile.sii.dte.DteGenerationServices.get#BillableInvoiceStatusList"
+        List salesList = (List) ec.service.sync().name(FINDER).parameters([direction: "sales"]).call().statusIdList
+
+        expect: "the gate ACCEPTS every status in the finder's sales list for a Ftdt-33"
+        salesList.every { String st ->
+            ec.message.clearAll()
+            String invId = createInvoice("InvoiceSales", st)
+            ec.service.sync().name(READ)
+                .parameters([invoiceId: invId, fiscalTaxDocumentTypeEnumId: "Ftdt-33"]).call()
+            boolean accepted = !ec.message.hasError()
+            if (!accepted) logger.error("gate rejected billable status ${st}: ${ec.message.getErrorsString()}")
+            accepted
+        }
+
+        and: "the gate REJECTS InvoiceCancelled (not in the list — the value LoadDte excludes)"
+        ec.message.clearAll()
+        String cancelledInv = createInvoice("InvoiceSales", "InvoiceCancelled")
+        ec.service.sync().name(READ)
+            .parameters([invoiceId: cancelledInv, fiscalTaxDocumentTypeEnumId: "Ftdt-33"]).call()
+        ec.message.hasError()
+    }
+
     // ==================== Helper methods ====================
 
     /** Create a bare invoice (no items, no tax) in a given type/status. Returns invoiceId.

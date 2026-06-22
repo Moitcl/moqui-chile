@@ -23,11 +23,11 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo   # EXISTS (DteGenerationServices.xml:634-730): computes invoiceToStatusId per DTE-type group and enforces the validStatusIdList gate (errors at :705-707 when the source statusId is not eligible). This is the single source of truth for "what status does this invoice move to on issuance".
-  consumers:                        # files that read "is this invoice billable" status — they currently hand-roll DIVERGENT inline lists instead of routing through the read (drift; see findings — not mechanically routed because their semantics differ)
-    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml      # inline: statusId in InvoiceInProcess,InvoicePmtRecvd,PmntConfirmed,PmntReceived,PmntAuthorized,PmntDelivered (line 53)
-    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml              # inline: statusId == InvoiceInProcess (line 62)
-    - screen/MChileAdmin/DTEAdmin/LoadDte.xml                      # inline: statusId not-equals InvoiceCancelled (line 38)
+  name: mchile.sii.dte.DteGenerationServices.get#BillableInvoiceStatusList   # NEW (F1, 2026-06-22): single source of truth for the set of Invoice.statusId values eligible for DTE issuance, split by direction (sales|purchase) and derivable from fiscalTaxDocumentTypeEnumId. The issuance gate get#InvoiceIssuingInfo now ROUTES its validStatusIdList through this finder (was 7 duplicated inline copies + a stray duplicate 'InvoiceSent') — so the gate and the list cannot drift. get#InvoiceIssuingInfo remains the writer-side gate (computes invoiceToStatusId and rejects an ineligible source status at DteGenerationServices.xml:705-707).
+  consumers:                        # screens that select "billable" sales invoices
+    - screen/MChileAdmin/DTEAdmin/LoadDte.xml                      # ROUTED (F1): statusId in statusIdList(direction=sales) — was `not-equals InvoiceCancelled`; equivalent because a sales invoice only ever holds a sales status or InvoiceCancelled (the 6 sales statuses are the complete non-cancelled outgoing set)
+    - screen/MChileAdmin/DTEAdmin/Facturacion/Facturacion.xml      # intentional SUBSET (InvoiceInProcess,InvoicePmtRecvd) — deliberately NOT routed to the full issuable list (would expand what the Factura-emission screen shows); F1 removed 4 DEAD Pmnt* Payment-status econditions that never matched an Invoice row
+    - screen/MChileAdmin/DTEAdmin/Boletas/Boletas.xml              # intentional SUBSET (InvoiceInProcess only) — deliberately NOT routed; F1 removed a dead commented-out Pmnt* block + the now-pointless single-condition `<econditions combine="or">` wrapper
 
 canonical_writers:                  # the only services that transition Invoice.statusId for DTE reasons (groovy-script writers are documented in findings — they are not noun-resolvable services)
     - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice  # applies invoiceToStatusId when !draft (DteGenerationServices.xml:242-245)
@@ -57,6 +57,12 @@ invariants:
   - id: manual-intervention-status-exists
     assert: StatusItem InvoiceRequiresManualIntervention (statusTypeId=Invoice) is present in seed data
     test: InvoiceStatusDteLifecycleContractTests#manualInterventionStatusSeeded
+  - id: billable-status-list-canonical
+    assert: get#BillableInvoiceStatusList returns the canonical sales list (InvoiceInProcess,InvoiceFinalized,InvoiceSent,InvoiceAcked,InvoicePmtRecvd,InvoiceWriteOff) for a sales DTE type (Ftdt-33) and direction=sales, the purchase list (InvoiceIncoming,InvoiceReceived,InvoiceApproved,InvoicePmtSent,InvoiceBilledThrough) for a purchase DTE type (Ftdt-46) and direction=purchase, and an empty list for an unmapped type — pinning the single definition the issuance gate now routes through
+    test: InvoiceStatusDteLifecycleContractTests#billableStatusListCanonical
+  - id: billable-list-matches-gate-and-excludes-cancelled
+    assert: for a sales DTE (Ftdt-33), get#InvoiceIssuingInfo accepts every status in get#BillableInvoiceStatusList(direction=sales) and rejects InvoiceCancelled — so the finder list the gate now routes through is exactly the gate's accepted set, and InvoiceCancelled (the only value LoadDte's prior `not-equals InvoiceCancelled` excluded) is excluded by the routed positive list too, making the LoadDte routing behavior-identical
+    test: InvoiceStatusDteLifecycleContractTests#salesBillableListMatchesGateAndExcludesCancelled
 
 findings:
   - Two import/acceptance status transitions are written by GROOVY SCRIPTS, not noun-resolvable services, so
@@ -64,13 +70,21 @@ findings:
     InvoiceCancelled for an anulada/reversed DTE (loadDteFromDom.groovy:339) and generaEnvioAceptacionComercial
     sets InvoiceApproved on a commercial acceptance (generaEnvioAceptacionComercial.groovy:44). They transition
     Invoice.statusId for DTE reasons but are documented here rather than gate-enforced as writers.
-  - The three selection screens hand-roll DIVERGENT statusId econditions and are NOT mechanically routed
-    through get#InvoiceIssuingInfo, because their filtering semantics differ and routing would change
-    behavior: Facturacion.xml (:53) includes PAYMENT statuses (PmntConfirmed/PmntReceived/PmntAuthorized/
-    PmntDelivered) that are not in any DTE validStatusIdList; Boletas.xml (:62) filters on InvoiceInProcess
-    only; LoadDte.xml (:38) uses a negative not-equals InvoiceCancelled. Converging them onto a single
-    canonical billable-status list would require a separate finder (get#BillableInvoiceStatusList) and is a
-    follow-up refactor, not part of this contract.
+  - F1 RESOLVED (2026-06-22): extracted get#BillableInvoiceStatusList as the canonical billable-status read.
+    The earlier-observed Facturacion PAYMENT-status econditions (PmntConfirmed/PmntReceived/PmntAuthorized/
+    PmntDelivered) were DEAD (statusTypeId=Payment can never match an Invoice.statusId) and were removed —
+    behavior-preserving. The screens are NOT all converged onto one list because they implement three
+    DIFFERENT product filters, only one of which is the full issuable list:
+      * LoadDte.xml — ROUTED through the finder (direction=sales). The prior `not-equals InvoiceCancelled`
+        is equivalent to `statusId in [6 sales statuses]` because the query is already InvoiceSales-only and
+        a sales invoice's only non-cancelled statuses ARE those six (asserted by
+        salesBillableListIsCompleteNonCancelledSet).
+      * Facturacion.xml — kept as an intentional SUBSET (InvoiceInProcess,InvoicePmtRecvd); expanding it to
+        the full issuable list would change what the Factura-emission screen displays (a product decision,
+        not a refactor). Dead Pmnt* econditions removed.
+      * Boletas.xml — kept as an intentional SUBSET (InvoiceInProcess only); dead commented Pmnt* block removed.
+    get#InvoiceIssuingInfo now routes its (previously 7×-duplicated) validStatusIdList through the finder, so
+    the gate and the canonical list cannot drift (billableStatusListCanonical pins the finder's output).
   - create#InvoiceFromDte does NOT directly set InvoiceFinalized (an earlier draft claimed line 412; that line
     is a create#EntireOrderPartInvoice call in a different purchase-order context). Its DTE-lifecycle write is
     InvoiceRequiresManualIntervention on an unreconcilable mismatch; the default import status comes from its

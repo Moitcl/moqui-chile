@@ -372,8 +372,16 @@ on a product/domain decision and cannot proceed until answered.
 ### Part 2 — follow-up remediations on enforced contracts
 Consumer-routing / drift cleanup (route hand-rolled reads through the canonical read — each carries some
 critical-path behavior risk, hence deferred):
-- **F1 · invoice-status-dte-lifecycle** — extract `get#BillableInvoiceStatusList`, route the 3 divergent
-  selection screens (Facturacion includes payment statuses → behavior risk). Medium.
+- **F1 · invoice-status-dte-lifecycle — ✅ DONE 2026-06-22.** Extracted `get#BillableInvoiceStatusList`
+  (canonical sales/purchase issuable-status lists, single definition). Routed the issuance gate
+  `get#InvoiceIssuingInfo` through it (killed 7 duplicated inline `validStatusIdList` copies + a stray
+  duplicate `InvoiceSent`). Routed `LoadDte.xml` through it (`statusId in list`, was `not-equals
+  InvoiceCancelled` — equivalent: the query is InvoiceSales-only and the 6 sales statuses are the complete
+  non-cancelled outgoing set). Found + removed a REAL defect: Facturacion's 4 `Pmnt*` econditions were DEAD
+  (statusTypeId=Payment never matches an Invoice row); cleaned Boletas' dead commented block too. Facturacion
+  (InProcess,PmtRecvd) and Boletas (InProcess) kept as intentional product SUBSETS — not expanded to the full
+  issuable list (a product decision, not a refactor). New invariants `billable-status-list-canonical` +
+  `billable-list-matches-gate-and-excludes-cancelled`.
 - **F2 · fiscal-tax-document-content-type** — route ~13 direct `create#FiscalTaxDocumentContent` writers +
   ~9 hand-rolled reads through `store#`/`get#DteContent`. Large; blob-storage risk.
 - **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
@@ -409,8 +417,8 @@ Low-priority polish:
   carry the role). New invariant `unknown-org-stamps-role` + test `unknownOrgStampsSuppliedRole`; contract finding
   flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
 
-> **Remaining Part 2:** F1, F2, F3, F4 (consumer-routing, Large/Medium critical-path), F7 (cross-component
-> national-tax), F8/F9/F10 (test-infra). See above.
+> **Remaining Part 2:** F2, F3, F4 (consumer-routing, Large/Medium critical-path), F7 (cross-component
+> national-tax), F8/F9/F10 (test-infra). See above. (F1, F5, F6-A/C, F11-a, F12 done.)
 > **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
 > classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
 > FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"

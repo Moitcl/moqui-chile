@@ -631,6 +631,37 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="BillableInvoiceStatusList">
+        <description>Canonical set of Invoice.statusId values eligible for DTE issuance, by direction.
+            Single source of truth shared by the issuance gate (get#InvoiceIssuingInfo) and the
+            invoice-selection screens (LoadDte). 'sales' = outgoing/receivable statuses, 'purchase'
+            = incoming/payable statuses. When direction is not given it is derived from the DTE type
+            using the same grouping as the gate. Returns an empty list for an unmapped type.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+            <parameter name="direction"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <if condition="!direction &amp;&amp; fiscalTaxDocumentTypeEnumId">
+                <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']">
+                    <set field="direction" value="sales"/>
+                <else-if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-46', 'Ftdt-61', 'Ftdt-112', 'Ftdt-43']">
+                    <set field="direction" value="purchase"/>
+                </else-if></if>
+            </if>
+            <if condition="direction == 'sales'">
+                <set field="statusIdList" from="['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"/>
+            <else-if condition="direction == 'purchase'">
+                <set field="statusIdList" from="['InvoiceIncoming', 'InvoiceReceived', 'InvoiceApproved', 'InvoicePmtSent', 'InvoiceBilledThrough']"/>
+            </else-if><else>
+                <set field="statusIdList" from="[]"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="get" noun="InvoiceIssuingInfo">
         <in-parameters>
             <parameter name="invoiceId" required="true"/>
@@ -649,50 +680,45 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
             <if condition="!invoice"><return error="true" message="Could not find invoice ${invoiceId]"/></if>
+            <service-call name="mchile.sii.dte.DteGenerationServices.get#BillableInvoiceStatusList" in-map="[fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="context"/>
+            <set field="validStatusIdList" from="statusIdList"/>
             <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']"><then>
                 <!-- DTEs de venta -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </then><else-if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-56', 'Ftdt-111']">
                 <set field="validInvoiceTypeList" from="['InvoiceSales', 'InvoiceDebitMemo']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-111'">
                 <set field="validInvoiceTypeList" from="['InvoiceSales', 'InvoiceDebitMemoExport']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-46'">
                 <!-- Factura de Compra Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-61'">
                 <!-- Nota de Crédito Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceReturn', 'InvoiceCreditMemo']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-112'">
                 <!-- Nota de Crédito Exportación Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceReturn', 'InvoiceCreditMemoExport']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-43'">
                 <!-- Liquidación Factura Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
