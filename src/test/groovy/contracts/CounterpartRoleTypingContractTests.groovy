@@ -52,6 +52,12 @@ class CounterpartRoleTypingContractTests extends Specification {
     static final String RUT_SUPPLIER = '62345678-1'  // mod-11 DV of 62345678 is 1
     static final String RUT_LIST_CUST = '63456789-5' // mod-11 DV of 63456789 is 5
     static final String RUT_LIST_SUPP = '64567890-7' // mod-11 DV of 64567890 is 7
+    // FRESH valid mod-11 RUTs unique to this class, used only by unknownOrgStampsSuppliedRole.
+    // DVs verified against the actual calculate#DigitoVerificador algorithm (GeneralServices.xml:161-174):
+    //   79123456 -> s ends 6 -> char(6+47)='5'   (Supplier org)
+    //   79234567 -> s ends 1 -> char(1+47)='0'   (Customer org)
+    static final String RUT_UNKNOWN_SUPP = '79123456-5'
+    static final String RUT_UNKNOWN_CUST = '79234567-0'
 
     def setupSpec() {
         // init the framework, get the ec
@@ -162,5 +168,51 @@ class CounterpartRoleTypingContractTests extends Specification {
         then: "the Customer filter returns the Customer counterpart and NOT the Supplier one"
         customerRolePartyIds.contains(custPartyId)
         !customerRolePartyIds.contains(suppPartyId)
+    }
+
+    def "unknownOrgStampsSuppliedRole"() {
+        // counterpart-has-matching-role applies to the SECONDARY writer too:
+        // mchile.GeneralServices.create#UnknownOrganization (GeneralServices.xml:405-452) accepts an
+        // optional roleTypeId and, when supplied, must stamp a mantle.party.PartyRole[partyId, roleTypeId]
+        // on the created org (mirroring create#Counterpart's role typing). This locks that invariant.
+        // Owner/semaphore use the seeded '_NA_' party, matching PartyBusinessActivityGiroContractTests.
+        // The check#Rut EECA validates the mod-11 DV, so the fresh valid RUTs above are used; the call
+        // joins the caller tx (no force-new), so the per-test rollback in cleanup() undoes both creates.
+
+        when: "create#UnknownOrganization is called with roleTypeId 'Supplier'"
+        ec.message.clearAll()
+        Map suppResult = ec.service.sync().name("mchile.GeneralServices.create#UnknownOrganization")
+                .parameters([ownerPartyId       : '_NA_',
+                             organizationName   : 'Unknown Org Supplier Role Test',
+                             taxOrganizationName: 'Unknown Org Supplier Role Test',
+                             idValue            : RUT_UNKNOWN_SUPP,
+                             roleTypeId         : 'Supplier',
+                             semaphorePartyId   : '_NA_',
+                             semaphoreParameter : "_NA_-${RUT_UNKNOWN_SUPP}"]).call()
+        assert !ec.message.hasError(): "create#UnknownOrganization(Supplier) raised: ${ec.message.errorsString}"
+        String suppPartyId = suppResult.partyId as String
+
+        then: "the created Party carries exactly the Supplier PartyRole"
+        suppPartyId != null
+        ec.entity.find("mantle.party.PartyRole")
+                .condition([partyId: suppPartyId, roleTypeId: 'Supplier']).one() != null
+
+        when: "create#UnknownOrganization is called with roleTypeId 'Customer'"
+        ec.message.clearAll()
+        Map custResult = ec.service.sync().name("mchile.GeneralServices.create#UnknownOrganization")
+                .parameters([ownerPartyId       : '_NA_',
+                             organizationName   : 'Unknown Org Customer Role Test',
+                             taxOrganizationName: 'Unknown Org Customer Role Test',
+                             idValue            : RUT_UNKNOWN_CUST,
+                             roleTypeId         : 'Customer',
+                             semaphorePartyId   : '_NA_',
+                             semaphoreParameter : "_NA_-${RUT_UNKNOWN_CUST}"]).call()
+        assert !ec.message.hasError(): "create#UnknownOrganization(Customer) raised: ${ec.message.errorsString}"
+        String custPartyId = custResult.partyId as String
+
+        then: "the created Party carries exactly the Customer PartyRole"
+        custPartyId != null
+        ec.entity.find("mantle.party.PartyRole")
+                .condition([partyId: custPartyId, roleTypeId: 'Customer']).one() != null
     }
 }

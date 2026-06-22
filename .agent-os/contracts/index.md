@@ -379,9 +379,14 @@ critical-path behavior risk, hence deferred):
 - **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
   the classification finder. Large.
 - **F4 · dte-item-type-extensions** — route DTE-generation consumers through the marker-set finder. Medium.
-- **F5 · org-internal-role** — route the DTE-detail screens + envio list-builder through `get#IsPartyOrgInternal`. Low.
-- **F6 · dte-generation-user-preferences / caf-available-folio-read / sii-reception-estado-codes** — one inline
-  consumer each → route through the accessor / view / mapping. Low each.
+- **F5 · org-internal-role — ✅ DONE 2026-06-22.** Routed the 3 DTE-detail screens (DetalleBoleta/DetalleFactura/
+  DetalleFacturaNotaDebito) through `get#IsPartyOrgInternal` (consolidated duplicate checks) + removed dead
+  `DteCommServices.xml:154-155` lookups. DEFERRED: the `DteEnvioServices.xml:26` LIST-builder (per-party finder
+  can't serve a bulk query — needs a new `get#OrgInternalPartyList`).
+- **F6 — ✅ A & C DONE 2026-06-22; B deferred.** A) routed 4 `getPreference('mchile.dte.*')` reads in
+  get#InvoiceItemsForDte/get#OrderItemsForDte → `get#DteGenerationPreferences`. C) routed `verifica#EnvioEnSii`
+  RSC/RFR/RCT status map → `get#SiiEstadoMapping`. DEFERRED B (caf-available-folio-read): the CafDetail screen
+  only *displays* folios; no real hand-rolled compute to route — needs a UI refactor, not a routing change.
 
 Cross-component (other repos):
 - **F7 · national-tax-identifier-lookup** — moit-dte (AssociateCrc.xml, Setup.xml, DteProcessingServices.xml)
@@ -395,9 +400,23 @@ Test-coverage / infrastructure:
   fixture / extracted builder to unit-test.
 
 Low-priority polish:
-- **F11 · party-business-activity-giro** — clean legacy `'Y'`/`'true'` giro tokens in test fixtures + the demo
-  writer; route a writer through the smart constructor.
-- **F12 · counterpart-role-typing** — `create#UnknownOrganization` could stamp a counterpart PartyRole.
+- **F11 · party-business-activity-giro — ✅ DONE (part a) 2026-06-22.** Cleaned 7 legacy `isPrimary='Y'`→`'Primario'`
+  in 4 test fixtures (get#GiroPrimario tolerates legacy via fallback, so behavior-preserving). DEFERRED: part (b)
+  smart-constructor (`upsert#PrimaryPartyGiro`, PROPOSED) + 9 more `'Y'` giro tokens in other DTE test files
+  (DteGenerationTests, DteEnvioSignatureTests, BoletaNetGross, InvoiceStatusDteLifecycle) — a follow-up sweep.
+- **F12 · counterpart-role-typing — ✅ DONE 2026-06-22.** REAL gap fixed: `create#UnknownOrganization` now stamps
+  PartyRole[roleTypeId] when supplied (idempotent guard — it is find-or-create, so a re-imported party may already
+  carry the role). New invariant `unknown-org-stamps-role` + test `unknownOrgStampsSuppliedRole`; contract finding
+  flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
+
+> **Remaining Part 2:** F1, F2, F3, F4 (consumer-routing, Large/Medium critical-path), F7 (cross-component
+> national-tax), F8/F9/F10 (test-infra). See above.
+> **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
+> classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
+> FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
+> collision surfaces in whichever contract test runs next (seen intermittently in DteGenerationTests /
+> InvoiceGrossNetMode; passes on re-run). Fix separately: give each class unique valid RUTs or reserve per-class
+> sequence ranges + ensure integration tests roll back/clean up.
 
 > Cross-component note: the currency `period-semantics` writer/finder distinction and the
 > `productstore-payment-glaccount-mapping` relocation are DONE (2026-06-22); the latter now lives in
