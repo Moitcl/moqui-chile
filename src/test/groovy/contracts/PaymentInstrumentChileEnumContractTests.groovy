@@ -32,7 +32,7 @@ import spock.lang.Unroll
      PiCompanyCheckDate -> CF / 2
      PiLetra            -> LT / 2
      PiBillingAccount   -> PE / 1
-     PiDebitCard        -> OT / 3   (documented unmapped fallback; debit card has no dedicated branch)
+     PiDebitCard        -> TD / 1   (tarjeta de débito; contado)
 
    Covers the contract invariants:
    - dte-extension-enums-seeded         -> dteExtensionEnumsAreSeeded
@@ -112,6 +112,6 @@ class PaymentInstrumentChileEnumContractTests extends Specification {
         "PiCompanyCheckDate"  | "CF"      | "2"
         "PiLetra"             | "LT"      | "2"
         "PiBillingAccount"    | "PE"      | "1"
-        "PiDebitCard"         | "OT"      | "3"
+        "PiDebitCard"         | "TD"      | "1"
     }
 }

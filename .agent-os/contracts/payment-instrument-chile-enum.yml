@@ -41,14 +41,14 @@ invariants:
     assert: PiLetra, PiPersonalCheckDate and PiCompanyCheckDate exist as Enumeration rows with enumTypeId=PaymentInstrument
     test: PaymentInstrumentChileEnumContractTests#dteExtensionEnumsAreSeeded
   - id: every-instrument-maps-to-sii-forma-pago
-    assert: get#PaymentMethodInfoForInstrument returns the expected deterministic (medioPago, formaPago) for each seeded POS instrument (PiCash->EF/1, PiCreditCard->TC/2, PiPersonalCheck/PiCompanyCheck->CH/1, PiPersonalCheckDate/PiCompanyCheckDate->CF/2, PiLetra->LT/2, PiBillingAccount->PE/1) and a non-null OT/3 fallback for an unmapped instrument
+    assert: get#PaymentMethodInfoForInstrument returns the expected deterministic (medioPago, formaPago) for each seeded POS instrument (PiCash->EF/1, PiCreditCard->TC/2, PiDebitCard->TD/1, PiPersonalCheck/PiCompanyCheck->CH/1, PiPersonalCheckDate/PiCompanyCheckDate->CF/2, PiLetra->LT/2, PiBillingAccount->PE/1) and a non-null OT/3 fallback for an unmapped instrument
     test: PaymentInstrumentChileEnumContractTests#everyInstrumentMapsToFormaPago
 
 findings:
-  - PiDebitCard is created by TransbankServices.getTransactionResult#Webpay but has NO branch in the
-    instrument->SII mapping, so it falls through to the generic OT/3 fallback (the correct SII medioPago for a
-    debit card — likely TD — is a domain decision; left as a documented gap, not guessed). The extraction
-    (get#PaymentMethodInfoForInstrument) preserves this OT/3 behavior exactly.
+  - RESOLVED (2026-06-22, domain decision): PiDebitCard (created by TransbankServices.getTransactionResult#Webpay)
+    now maps to SII (medioPago=TD, formaPago=1) — tarjeta de débito is contado, hence formaPago "1" (vs.
+    PiCreditCard crédito → "2"). The branch was added to get#PaymentMethodInfoForInstrument and is asserted in
+    everyInstrumentMapsToFormaPago. The generic OT/3 fallback now applies only to a genuinely unmapped/null instrument.
   - The POS check-instruments behavior (PiPersonalCheck/PiCompanyCheck drive BankAccountCheck +
     TillShiftDocument(TsdtCheck) in add#Payment/add#PrePayment) is NOT unit-enforced here — it needs a full POS
     fixture (Order/OrderPart/Till/ProductStore/ProductStorePaymentGlAccount). Documented as an integration

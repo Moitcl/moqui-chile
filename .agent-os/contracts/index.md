@@ -262,9 +262,10 @@ finding, not fixed in-loop).
 - `referencia-dte-type-discriminator` — NEW get#ReferencesForDocument finder (DteReferenceServices.xml:176-191).
   3 invariants: persisted referenciaTypeEnumId ∈ ReferenciaDteType (not the in-memory-only RefDteTypeFactura),
   populated FK matches the discriminator, and each add#*Reference writer sets the matching discriminator.
-  Corrected the draft's writer name (add#NotaDebitoReference, not add#FiscalTaxDocReference). Findings: screens
-  reference an UNDEFINED enum RefDteTypeReturn (dead filter); ReferenciaDte.fiscalTaxDocumentId is overloaded
-  (owner key + FiscalTaxDocument target FK); loadDteFromDom groovy writer documented (not noun-resolvable).
+  Corrected the draft's writer name (add#NotaDebitoReference, not add#FiscalTaxDocReference). Findings: the dead
+  RefDteTypeReturn / `returnId` screen filters were deleted 2026-06-22 (Returns→NC flow confirmed defunct — see
+  resolved B2); ReferenciaDte.fiscalTaxDocumentId is overloaded (owner key + FiscalTaxDocument target FK);
+  loadDteFromDom groovy writer documented (not noun-resolvable).
 
 **Loop M4 — Payment/GL/tax cluster (3 of 4 promoted; 1 deferred) 2026-06-21** — ✅ 1 finder extracted;
 15 invariants green (3+10+2); `validateContracts` clean.
@@ -331,7 +332,61 @@ extracted 1 finder (routed 3 consumers); 8 invariants green (4+4); `validateCont
   enumId is a HolidaysChile member; create#YearHolidays idempotent; find#HolidaysOnDate resolves by date.
   (2026 yields ~17 holiday rows — some HolidaysChile members are conditional/year-specific.)
 
-> Next promotions: remaining SII cluster — `sii-sentinel-rut` (large: ~15 hard-coded `60803000-K` sites +
-> generic reserved RUTs) and `sii-token-session-credential` (low testability: token minting needs live SII);
-> plus a non-admin MANTLE_USER_ORG test user to enforce the `entity-filter-dte-tenant-scope` behavioral
-> visibility half.
+## OPEN BACKLOG — resolve before moving to the next workstream (as of 2026-06-22)
+
+This is the authoritative remaining-work list for MoquiChile data contracts. It has two parts: (1) the 8
+contracts still at `status: draft` to drive to `enforced`, and (2) the deferred follow-up remediations on
+already-`enforced` contracts (each is also recorded in its own contract's `findings:`). Two items are BLOCKED
+on a product/domain decision and cannot proceed until answered.
+
+### RESOLVED — both unblocked by a domain decision on 2026-06-22
+- **B1 · PiDebitCard → SII medioPago = TD/1** (`payment-instrument-chile-enum`): DONE. PiDebitCard now maps to
+  (medioPago=TD, formaPago=1 — débito is contado) in `get#PaymentMethodInfoForInstrument`; asserted in
+  `everyInstrumentMapsToFormaPago`. OT/3 fallback now applies only to a genuinely unmapped instrument.
+- **B2 · RefDteTypeReturn Returns→NotaCredito flow = DEAD, deleted** (`referencia-dte-type-discriminator`): DONE.
+  The Returns→NC reference flow was confirmed defunct and the dead branches were deleted (not restored):
+  removed NotaCredito/VerReferencias.xml (whole screen) + the orphaned `verReferencias`/`verRefNotaDebito`
+  transitions + the broken `codRef` lookup in DetalleFacturaNotaCredito.xml. NC/ND generation + the live
+  fiscalTaxDocumentId-keyed reference views are intact; `RefDteTypeReturn` now has zero references.
+
+### Part 1 — 8 draft contracts to enforce
+- **SII heavy singletons:** `sii-sentinel-rut` (~15 hard-coded `60803000-K` + reserved-RUT sites — large),
+  `sii-token-session-credential` (low testability — token minting needs live SII).
+- **Till cluster:** `till-shift-lifecycle-status`, `till-shift-document-status-type`.
+- **Other:** `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
+  `postal-tax-contact-purpose`, `product-barcode-identification`.
+
+### Part 2 — follow-up remediations on enforced contracts
+Consumer-routing / drift cleanup (route hand-rolled reads through the canonical read — each carries some
+critical-path behavior risk, hence deferred):
+- **F1 · invoice-status-dte-lifecycle** — extract `get#BillableInvoiceStatusList`, route the 3 divergent
+  selection screens (Facturacion includes payment statuses → behavior risk). Medium.
+- **F2 · fiscal-tax-document-content-type** — route ~13 direct `create#FiscalTaxDocumentContent` writers +
+  ~9 hand-rolled reads through `store#`/`get#DteContent`. Large; blob-storage risk.
+- **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
+  the classification finder. Large.
+- **F4 · dte-item-type-extensions** — route DTE-generation consumers through the marker-set finder. Medium.
+- **F5 · org-internal-role** — route the DTE-detail screens + envio list-builder through `get#IsPartyOrgInternal`. Low.
+- **F6 · dte-generation-user-preferences / caf-available-folio-read / sii-reception-estado-codes** — one inline
+  consumer each → route through the accessor / view / mapping. Low each.
+
+Cross-component (other repos):
+- **F7 · national-tax-identifier-lookup** — moit-dte (AssociateCrc.xml, Setup.xml, DteProcessingServices.xml)
+  + moit-erp readers hand-roll the PartyIdentification type-id econdition → route through the canonical view.
+
+Test-coverage / infrastructure:
+- **F8 · entity-filter-dte-tenant-scope** — enforce the HIDDEN behavioral half (needs a non-admin
+  MANTLE_USER_ORG test user; test-data addition). Medium.
+- **F9 · guia-despacho** — extract the sale-guía guard into a service to make it unit-testable.
+- **F10 · dte-schema-validation-failure-notification** — the schema-failure branch needs a triggering
+  fixture / extracted builder to unit-test.
+
+Low-priority polish:
+- **F11 · party-business-activity-giro** — clean legacy `'Y'`/`'true'` giro tokens in test fixtures + the demo
+  writer; route a writer through the smart constructor.
+- **F12 · counterpart-role-typing** — `create#UnknownOrganization` could stamp a counterpart PartyRole.
+
+> Cross-component note: the currency `period-semantics` writer/finder distinction and the
+> `productstore-payment-glaccount-mapping` relocation are DONE (2026-06-22); the latter now lives in
+> moit-utils (one enforced invariant there; its own voucher/cash-change behavioral follow-ups tracked in the
+> moit-utils contract). The moit-utils suite's new `open#Till` test must be confirmed green in CI.
