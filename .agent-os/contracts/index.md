@@ -60,7 +60,7 @@ for the catalogue + Phase 2/3 ordering.
 
 ## Status
 
-51 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+55 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -78,10 +78,11 @@ for the catalogue + Phase 2/3 ordering.
 `referencia-dte-type-discriminator`, `chile-vat-rate-iva-line`, `payment-instrument-chile-enum`,
 `invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
 `chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
-`chile-holiday-workeffort`);
-the other 8 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
+`chile-holiday-workeffort`, `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
+`postal-tax-contact-purpose`, `product-barcode-identification`);
+the other 4 are `status: draft` (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22).
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
-(verified clean across all 60). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
+(verified clean across all 59). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
 
 Three envío contracts promoted 2026-06-19 (canonical reads added in `DteEnvioServices.xml`; 7 Spock
@@ -349,12 +350,16 @@ on a product/domain decision and cannot proceed until answered.
   transitions + the broken `codRef` lookup in DetalleFacturaNotaCredito.xml. NC/ND generation + the live
   fiscalTaxDocumentId-keyed reference views are intact; `RefDteTypeReturn` now has zero references.
 
-### Part 1 — 8 draft contracts to enforce
+### Part 1 — 4 draft contracts remain to enforce
 - **SII heavy singletons:** `sii-sentinel-rut` (~15 hard-coded `60803000-K` + reserved-RUT sites — large),
   `sii-token-session-credential` (low testability — token minting needs live SII).
 - **Till cluster:** `till-shift-lifecycle-status`, `till-shift-document-status-type`.
-- **Other:** `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
-  `postal-tax-contact-purpose`, `product-barcode-identification`.
+- **DONE (enforced 2026-06-22):** ~~`boleta-net-gross-xml-indicator`~~ (test-only; emit/parse IndMntNeto path
+  mismatch flagged as latent finding), ~~`fiscal-tax-document-term-extension`~~ (new FiscalTaxDocumentTermDetail
+  view-entity as canonical read; grouping loop left inline by design), ~~`postal-tax-contact-purpose`~~
+  (get#ReceiverInfo canonical read; create#Counterpart non-PostalTax gap is a finding),
+  ~~`product-barcode-identification`~~ (fixed dead `tfpos.`→`mchile.` prefix bug in ProductServices.xml +
+  seeded PidtCode39; add#OrderItemByBarcode hand-roll is a finding).
 
 ### Part 2 — follow-up remediations on enforced contracts
 Consumer-routing / drift cleanup (route hand-rolled reads through the canonical read — each carries some

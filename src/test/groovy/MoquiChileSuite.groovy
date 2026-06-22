@@ -96,7 +96,11 @@ import org.moqui.Moqui
     contracts.BcentralDataSeriesMappingContractTests.class, // Data contract: bcentral-dataseries-mapping (get#ExchangerateDataSeriesDetail maps CLF/CLM/USD->F073.* under CHLBCENTRAL; DataSeriesValue keyed by series+date)
     contracts.CurrencyPeriodContractTests.class, // Data contract: chile-special-currency-period-semantics (CLM monthly window; get#ExchangeratePeriodDates CLF day-10 anchor; CLA=CLM*12; finder==writer window for CLM)
     contracts.ChileComunaRegionGeoResolutionContractTests.class, // Data contract: chile-comuna-region-geo-resolution (find#Comuna/find#Region resolve name->Geo.geoId via GeoAssocAndToDetail triplet; alt-name normalization; comuna geoId round-trip)
-    contracts.ChileHolidayWorkEffortContractTests.class // Data contract: chile-holiday-workeffort (calculate#Holidays canonical WorkEffort shape; HolidaysChile enum membership; create#YearHolidays idempotent; find#HolidaysOnDate by date)
+    contracts.ChileHolidayWorkEffortContractTests.class, // Data contract: chile-holiday-workeffort (calculate#Holidays canonical WorkEffort shape; HolidaysChile enum membership; create#YearHolidays idempotent; find#HolidaysOnDate by date)
+    contracts.BoletaNetGrossXmlIndicatorContractTests.class, // Data contract: boleta-net-gross-xml-indicator (IndMntNeto=2 net boleta / MntBruto=1 gross factura wire indicator; omitted never 0; parse#Dte round-trips to montosBrutos)
+    contracts.FiscalTaxDocumentTermContractTests.class, // Data contract: fiscal-tax-document-term-extension (FiscalTaxDocumentTerm resolves both parents; TermType leaf under FiscalTaxDocumentTermTypeGroup; enumCode == SII map key)
+    contracts.PostalTaxContactPurposeContractTests.class, // Data contract: postal-tax-contact-purpose (requireTaxAddress true except Ftdt-39/41/56/61; get#ReceiverInfo reads PostalTax only; create#UnknownOrganization writes PostalTax)
+    contracts.ProductBarcodeContractTests.class // Data contract: product-barcode-identification (translate#ZxingBarcodeType EAN_13/UPC_A/CODE_39->Pidt*; add#Barcode writes Pidt type; get#ProductIdByBarcode resolves)
 ])
 class MoquiChileSuite {
     @AfterAll

@@ -6,7 +6,7 @@
 
 contract: boleta-net-gross-xml-indicator
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   The SII DTE XML net/gross indicator (Encabezado/IndMntNeto='2' for net boletas type 39;
   Encabezado/IdDoc/MntBruto='1' for gross facturas/others) is the wire-level encoding of
@@ -20,9 +20,9 @@ invariant: >
   with invoice-gross-net-mode).
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteLoadServices.parse#Dte    # PROPOSED — the net/gross indicator is currently parsed inline in groovy/parseDte.groovy:88-94; no dedicated accessor yet
+  name: mchile.sii.dte.DteLoadServices.parse#Dte    # EXISTS (DteLoadServices.xml:483-534, script groovy/parseDte.groovy) — returns out-param montosBrutos, derived from the indicator at parseDte.groovy:87-95
   consumers:
-    - service/mchile/sii/dte/groovy/parseDte.groovy
+    - service/mchile/sii/dte/groovy/parseDte.groovy   # :87-95 derive montosBrutos from IndMntNeto (boleta-39) / MntBruto (others), type fallback when absent
 canonical_writers:
   - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice   # via groovy/generaBoleta.groovy (IndMntNeto) and groovy/generaFactura.groovy (MntBruto)
 forbidden_writes: >
@@ -40,6 +40,18 @@ invariants:
   - id: import-parses-indicator-to-montosbrutos
     assert: Importing a DTE sets montosBrutos from the indicator (boleta-39 IndMntNeto=='2' => net; else MntBruto=='1' => gross), round-tripping with Invoice.montosBrutos.
     test: BoletaNetGrossXmlIndicatorContractTests#importParsesIndicatorToMontosBrutos
+
+findings:
+  - LATENT PATH MISMATCH (found 2026-06-22, NOT fixed — flagged for SII-schema verification): the EMITTER
+    writes IndMntNeto under Encabezado/IdDoc (generaBoleta.groovy:333-334, inside the IdDoc{} block) but the
+    PARSER reads it as a DIRECT child of Encabezado (parseDte.groovy:88, `encabezado.IndMntNeto`, NOT
+    `encabezado.IdDoc.IndMntNeto`). So a NET boleta emitted by this code would NOT round-trip on re-import:
+    parse#Dte would miss IndMntNeto and fall back to gross. This is currently DORMANT — boletas always run in
+    gross mode in the normal flow (generate#DteFromInvoice forces useGrossMode=true for boletas, so
+    generarXmlMontosNetos is false and IndMntNeto is never emitted). MntBruto is read under IdDoc on both
+    sides, so facturas are consistent. Fixing requires confirming the SII boleta schema's correct location for
+    IndMntNeto before touching emitted XML — out of scope for enforcement. The contract test asserts each side
+    against the path that side actually uses (so it documents, not masks, the mismatch).
 enforcement:
   spock: BoletaNetGrossXmlIndicatorContractTests
   gradle: validateContracts
