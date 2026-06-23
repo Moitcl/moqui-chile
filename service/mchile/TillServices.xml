@@ -19,7 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="Till">
         <in-parameters>
             <parameter name="productStoreId" required="true"/>
-            <parameter name="sourceGlAccountId" default-value="110101001"/>
+            <!-- Fallback only; callers usually pass an explicit value. Mirrors get#TillGlAccountId('cashSource'). -->
+            <parameter name="sourceGlAccountId" default-value="CL-110104000"/>
         </in-parameters>
         <out-parameters>
             <parameter name="productStoreId"/>
@@ -29,6 +30,22 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-make-value entity-name="moitutils.Till" value-field="till" map="context"/>
             <entity-sequenced-id-secondary value-field="till"/>
             <entity-create value-field="till"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="TillGlAccountId">
+        <description>Canonical map from a Till ledger-posting role to the seeded CL- GlAccount primary key
+            (data contract till-ledger-gl-account-id-shape). Single-sources the chart-of-accounts ids the
+            Till posts to so a chart change is one place. Pure: no DB, no write.</description>
+        <in-parameters><parameter name="role" required="true"/></in-parameters>
+        <out-parameters><parameter name="glAccountId"/></out-parameters>
+        <actions>
+            <if condition="role == 'cashSource'"><then><set field="glAccountId" value="CL-110104000"/></then>
+                <else-if condition="role == 'difference'"><set field="glAccountId" value="CL-730300000"/></else-if>
+                <else-if condition="role == 'income'"><set field="glAccountId" value="CL-130101000"/></else-if>
+                <else-if condition="role == 'other'"><set field="glAccountId" value="CL-130304000"/></else-if>
+                <else><return error="true" message="Unknown Till GL account role: ${role}"/></else>
+            </if>
         </actions>
     </service>
 
@@ -137,8 +154,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="difference != 0">
                 <service-call name="mantle.ledger.LedgerServices.create#AcctgTrans" in-map="[acctgTransTypeEnumId:(difference > 0? 'AttFinancialWithdrawal': 'AttFinancialDeposit'), organizationPartyId:ps.organizationPartyId]" out-map="context"/>
                 <set field="diffAcctBM" from="[acctgTransId:acctgTransId, amount:difference.abs(), comment:ec.l10n.localize('Difference upon closing')]"/>
+                <service-call name="mchile.TillServices.get#TillGlAccountId" in-map="[role:'difference']" out-map="diffAcctResult"/>
                 <service-call name="mantle.ledger.LedgerServices.create#AcctgTransEntry"
-                              in-map="diffAcctBM+[debitCreditFlag:(difference > 0?'D':'C'), glAccountId:'730300000']"/>
+                              in-map="diffAcctBM+[debitCreditFlag:(difference > 0?'D':'C'), glAccountId:diffAcctResult.glAccountId]"/>
                 <service-call name="mantle.ledger.LedgerServices.create#AcctgTransEntry"
                               in-map="diffAcctBM+[debitCreditFlag:(difference > 0?'C':'D'), glAccountId:till.sourceGlAccountId]"/>
                 <service-call name="mantle.ledger.LedgerServices.post#AcctgTrans" in-map="context"/>
@@ -147,8 +165,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="mchile.TillServices.post#TillTransaction"
                               in-map="context+[amount:tillShift.openBalance, direction:'W', description:ec.l10n.localize('Return of opening balance')]"/>
             </if>
+            <service-call name="mchile.TillServices.get#TillGlAccountId" in-map="[role:'income']" out-map="incomeAcctResult"/>
             <service-call name="mchile.TillServices.post#TillTransaction"
-                          in-map="context+[amount:tillShift.closeBalanceExpected-tillShift.openBalance, direction:'W', description:ec.l10n.localize('Income during shift'), otherGlAccountId:'130101000']"/>
+                          in-map="context+[amount:tillShift.closeBalanceExpected-tillShift.openBalance, direction:'W', description:ec.l10n.localize('Income during shift'), otherGlAccountId:incomeAcctResult.glAccountId]"/>
             <!--
             <entity-find entity-name="mantle.account.payment.Payment" list="payments">
                 <econdition field-name="finAccountId" from="till.finAccountId"/>
@@ -251,7 +270,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="amount" type="BigDecimal"/>
             <parameter name="direction" required="true"/>
             <parameter name="description"/>
-            <parameter name="otherGlAccountId" default-value="130304000"/>
+            <!-- Mirrors get#TillGlAccountId('other'). -->
+            <parameter name="otherGlAccountId" default-value="CL-130304000"/>
         </in-parameters>
         <out-parameters></out-parameters>
         <actions>
