@@ -1625,7 +1625,7 @@ class DteGenerationTests extends Specification {
             .parameters([
                 fiscalTaxDocumentTypeEnumId: "Ftdt-39",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "88888888-8",
+                rutReceptor: "81000001-5",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test Receiver SPA",
                 contactoReceptor: "Test Contact",
@@ -1700,7 +1700,7 @@ class DteGenerationTests extends Specification {
             .parameters([
                 fiscalTaxDocumentTypeEnumId: "Ftdt-39",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "88888888-8",
+                rutReceptor: "81000001-5",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test Receiver SPA",
                 contactoReceptor: "Test Contact",

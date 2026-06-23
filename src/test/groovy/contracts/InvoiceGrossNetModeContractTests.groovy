@@ -50,7 +50,7 @@ import mchile.test.DteCertificateGenerator
    mchile.TaxServices.calculate#SalesTaxForInvoice and generate#DteFromInvoice, and create ReferenciaDte.
 
    UNIQUE party/RUT ids are used for THIS class (valid mod-11 DVs; distinct from
-   DteNetBrutoEquivalenceTests' 55555555-5 / 88888888-8) to avoid cross-class FK-leftover collisions:
+   DteNetBrutoEquivalenceTests' 55555555-5 / 81000006-6) to avoid cross-class FK-leftover collisions:
      issuer RUT  77667788-4 (mod-11 DV 4)
      receiver RUT 76543210-3 (mod-11 DV 3)
      firmante RUT 99887766-0 (mod-11 DV 0; raw remainder 11 -> DV 0)

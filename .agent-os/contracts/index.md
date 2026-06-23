@@ -474,12 +474,16 @@ Low-priority polish:
 
 > **Remaining Part 2:** F2 (PARTIAL — screen reads routed; blob writers + envio reads deferred),
 > F8 (test-infra — non-admin MANTLE_USER_ORG hidden-half). See above. (F1, F3, F4, F5, F6-A/C, F7-audited+hardened, F9, F10, F11-a, F12 done.)
-> **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
-> classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
-> FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
-> collision surfaces in whichever contract test runs next (seen intermittently in DteGenerationTests /
-> InvoiceGrossNetMode; passes on re-run). Fix separately: give each class unique valid RUTs or reserve per-class
-> sequence ranges + ensure integration tests roll back/clean up.
+> **TEST-HYGIENE FINDING — RESOLVED 2026-06-23.** ~7 DTE test classes shared the reserved RUT `88888888-8`
+> and committed their fixtures, so suite runs were FLAKY under reordering (a check#Rut "Duplicated Rut
+> 88888888-8" collision left a transaction rollback-only and cascaded into the next class — seen
+> intermittently in DteGenerationRoundingTests / InvoiceGrossNetMode). FIX: assigned each class a distinct
+> valid RUT (DVs computed via the mod-11 algorithm, K-free): only `DteGenerationRoundingTests` keeps
+> `88888888-8`; `DteGenerationTests`→`81000001-5`, `DteNetBrutoEquivalenceTests`→`81000002-3`,
+> `DteHalfPesoIntegrationTests`→`81000003-1`, `DteFolioTestServicesTests`→`81000005-8`,
+> `InvoiceGrossNetModeContractTests`→`81000006-6`, `PostalTaxContactPurposeContractTests`→`81000007-4`.
+> No two classes now commit the same RUT; verified by two consecutive clean full-suite runs (525 tests,
+> 0 failures, stable ~1m20s, no rollback-only hang).
 
 > Cross-component note: the currency `period-semantics` writer/finder distinction and the
 > `productstore-payment-glaccount-mapping` relocation are DONE (2026-06-22); the latter now lives in

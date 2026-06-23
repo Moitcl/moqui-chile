@@ -31,7 +31,7 @@ class DteFolioTestServicesTests extends Specification {
     @Shared ExecutionContext ec
 
     // Unique valid RUT (DV computed by mod-11 algorithm), chosen to avoid
-    // collisions with other test classes' 66666666-6 / 77777777-7 / 88888888-8.
+    // collisions with other test classes' 66666666-6 / 77777777-7 / 81000005-8.
     // 60606060: weighted sum = 6*(3+5+7+3) = 108; 108 mod 11 = 9; DV = 11-9 = 2.
     @Shared String testIssuerPartyId = "TEST_CAFGEN_ISSUER_${System.currentTimeMillis()}"
     @Shared String testRut = "60606060-2"

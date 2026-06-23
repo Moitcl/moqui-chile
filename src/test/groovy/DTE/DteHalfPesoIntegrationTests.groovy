@@ -126,7 +126,7 @@ class DteHalfPesoIntegrationTests extends Specification {
         Map parameters = [
                 fiscalTaxDocumentTypeEnumId: "Ftdt-33",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "88888888-8",
+                rutReceptor: "81000003-1",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test Receiver SPA",
                 giroReceptor: "Actividades de prueba",
@@ -323,7 +323,7 @@ MntNeto: ${xmlData.mntNeto}, IVA: ${xmlData.iva}, MntNeto+IVA: ${calculatedTotal
         Map parameters = [
                 fiscalTaxDocumentTypeEnumId: "Ftdt-33",
                 issuerPartyId: testIssuerPartyId,
-                rutReceptor: "88888888-8",
+                rutReceptor: "81000003-1",
                 receiverPartyId: testReceiverPartyId,
                 razonSocialReceptor: "Test Receiver SPA",
                 giroReceptor: "Actividades de prueba",
@@ -444,7 +444,7 @@ MntNeto: ${xmlData.mntNeto}, IVA: ${xmlData.iva}, MntNeto+IVA: ${calculatedTotal
             this.testReceiverPartyId = testRecvId
 
             ec.service.sync().name("create#mantle.party.PartyIdentification")
-                    .parameters([partyId: testReceiverPartyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "88888888-8"]).call()
+                    .parameters([partyId: testReceiverPartyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "81000003-1"]).call()
 
             if (ec.message.hasError()) {
                 ec.message.clearErrors()

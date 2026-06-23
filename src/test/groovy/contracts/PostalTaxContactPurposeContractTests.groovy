@@ -47,7 +47,7 @@ import java.sql.Timestamp
    capture the created partyId and delete it defensively in cleanupSpec.
 
    UNIQUE RUTs for THIS class (valid mod-11 DVs; distinct from the sibling contract classes
-   55555555-5 / 88888888-8 / 77667788-4 / 76543210-3 / 99887766-0):
+   55555555-5 / 81000007-4 / 77667788-4 / 76543210-3 / 99887766-0):
      receiver (no tax address)  78901234-2  (mod-11 DV 2)
      receiver (two addresses)   73456789-2  (mod-11 DV 2)
      owner-party for method 3   70123456-1  (mod-11 DV 1)
