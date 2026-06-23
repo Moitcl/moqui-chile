@@ -1,6 +1,6 @@
 contract: shipment-traslado-despacho-sii-indicator
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   A Shipment's Guía de Despacho transport classification is carried by indTrasladoEnumId (enumType
   IndTraslado) and tipoDespachoEnumId (enumType TipoDespacho), whose enumId↔enumCode mapping is seeded in
@@ -32,13 +32,15 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  name: mchile.sii.dte.DteGenerationServices.get#ShipmentTrasladoCode   # PROPOSED —
-        # get#ShipmentTrasladoCode(indTrasladoEnumId|tipoDespachoEnumId) → enumCode, single-sourcing the
-        # enumId→SII-number lookup that generate#GuiaDespacho performs. (A view/finder over the seeded
-        # Enumeration rows; the screens' enumDropDown already reads the seed.)
+  # The EXISTING generic enumId→enumCode finder (resolves Enumeration.enumCode for any enumTypeId). This is
+  # the IndTraslado/TipoDespacho SLICE of it — the same finder is the canonical read of the enforced
+  # fiscal-tax-document-type-sii-code (FiscalTaxDocumentType slice). No new finder was needed.
+  name: mchile.sii.dte.DteInternalServices.get#SiiCode   # get#SiiCode(fiscalTaxDocumentTypeEnumId=<enumId>, enumTypeId=IndTraslado|TipoDespacho) → siiCode
   consumers:
-    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml                  # :186-194,:243 dropdowns + genGuiaDespacho
-    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/DetalleShipmentGuiaDespacho.xml   # :13-14,:52-60 generate#GuiaDespacho in-map
+    - service/mchile/sii/dte/groovy/generaFactura.groovy        # :340,:343 — already routed: IndTraslado/TipoDespacho via get#SiiCode for the tipoDte-52 Encabezado
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy      # :66 — ROUTED (2026-06-23): was a hand-rolled Enumeration lookup; now get#SiiCode for the LibroGuia TpoOper/totals
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml                  # enumDropDown reads the seed; passes enumId to genGuiaDespacho (no enumId→code re-derivation)
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/DetalleShipmentGuiaDespacho.xml   # enumDropDown + generate#GuiaDespacho in-map (enumId only)
 
 # canonical_writers: cross-component (moit-erp) — NOT resolvable from MoquiChile. Recorded as prose:
 #   moit-erp/service/moit/erp/WMSServices.xml:179-180,183,374-375 (set indTrasladoEnumId/tipoDespachoEnumId)
@@ -53,21 +55,26 @@ invariants:
     assert: >
       Every indTrasladoEnumId / tipoDespachoEnumId present on a Shipment is a seeded moqui.basic.Enumeration
       of enumTypeId IndTraslado / TipoDespacho (the moit-erp writers' hand-typed enumIds all resolve).
-    test: ShipmentTrasladoDespachoSiiIndicatorContractTests#writtenIndicatorsAreSeededEnums   # PROPOSED
+    test: ShipmentTrasladoDespachoSiiIndicatorContractTests#writtenIndicatorsAreSeededEnums
   - id: guia-emits-seeded-enumcode
     assert: >
       generate#GuiaDespacho's emitted SII IndTraslado / TipoDespacho number equals the seeded enumCode for
       the document's indTrasladoEnumId / tipoDespachoEnumId (the number is sourced from the seed, not re-derived).
-    test: ShipmentTrasladoDespachoSiiIndicatorContractTests#guiaEmitsSeededEnumCode   # PROPOSED
+    test: ShipmentTrasladoDespachoSiiIndicatorContractTests#guiaEmitsSeededEnumCode
 
 findings:
-  - DISCOVERY HYPOTHESIS — VERIFIED seed + writers/readers (2026-06-22). The screen path is low-risk
-    (enumDropDown validates against the seed); the real exposure is the moit-erp programmatic writers
-    (WMSServices/CRMServices) that hand-type enumIds. Consider a moit-erp writer-discipline contract
-    (complies_with this one for the vocabulary, with its own "every written enumId is seeded" invariant) —
-    MoquiChile cannot enumerate a cross-component writer in canonical_writers (resolved component-locally).
-  - At author time confirm the Shipment entity-extension field names (indTrasladoEnumId / tipoDespachoEnumId)
-    and that the seeded enumCodes match the SII Guía-de-Despacho spec values (1..9 / 1..3).
+  - >
+    RESOLVED (2026-06-23). Canonical read is the EXISTING generic get#SiiCode (no new finder needed). The one
+    hand-rolled bypass — generaLibroGuia.groovy:65 (`ec.entity.find("Enumeration").condition("enumId", ...).one().enumCode`)
+    — was routed through get#SiiCode; generaFactura.groovy already routed. Shipment field names confirmed
+    (indTrasladoEnumId / tipoDespachoEnumId, EntityExtensions.xml:23-24) and the seeded enumCodes are the SII
+    Guía-de-Despacho values (IndTraslado 1..9 / TipoDespacho 1..3).
+  - >
+    The real residual exposure is the CROSS-COMPONENT moit-erp programmatic writers (WMSServices/CRMServices)
+    that hand-type enumIds — covered here only by the writtenIndicatorsAreSeededEnums seed-membership assertion
+    (the moit-erp values are enumerated as a literal Set). A moit-erp writer-discipline contract (complies_with
+    this one, asserting every written enumId is seeded at the write site) is the optional follow-up; MoquiChile
+    cannot enumerate a cross-component writer in canonical_writers (the gate resolves it component-locally).
 
 enforcement:
   spock: ShipmentTrasladoDespachoSiiIndicatorContractTests
