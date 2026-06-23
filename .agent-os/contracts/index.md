@@ -382,8 +382,13 @@ critical-path behavior risk, hence deferred):
   (InProcess,PmtRecvd) and Boletas (InProcess) kept as intentional product SUBSETS — not expanded to the full
   issuable list (a product decision, not a refactor). New invariants `billable-status-list-canonical` +
   `billable-list-matches-gate-and-excludes-cancelled`.
-- **F2 · fiscal-tax-document-content-type** — route ~13 direct `create#FiscalTaxDocumentContent` writers +
-  ~9 hand-rolled reads through `store#`/`get#DteContent`. Large; blob-storage risk.
+- **F2 · fiscal-tax-document-content-type — 🟡 PARTIAL 2026-06-22.** Routed the 6 low-risk SCREEN download
+  transitions (EmittedDTE / EmittedBOLETAS / FindBoletas, pdf+xml) through `get#DteContent` (behavior-preserving;
+  eliminates the screen read-drift). STILL DEFERRED (the Large/risky core): the ~13 direct
+  `create#FiscalTaxDocumentContent` writers (they pass a pre-built `contentLocation`; `store#DteContent` *builds*
+  the location enum→extension, so routing them is genuine blob-storage-relocation risk — needs per-site location
+  equivalence proof + integration tests) and the 6 envio-assembly / import groovy+XML reads
+  (generaEnvioDte/Boleta/AceptacionComercial, loadDteFromDom, DteEnvioServices, DteInfoServices — critical-path risk).
 - **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
   the classification finder. Large.
 - **F4 · dte-item-type-extensions — ✅ DONE 2026-06-22.** Verified the contract core is ALREADY complete:
