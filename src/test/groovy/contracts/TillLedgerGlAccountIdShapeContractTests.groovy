@@ -18,11 +18,11 @@ import spock.lang.Specification
    numeric accountCode. The four posting accounts the Till uses are single-sourced through one PURE
    finder, mchile.TillServices.get#TillGlAccountId:
      in : role (required)  -> out: glAccountId
-     cashSource -> CL-110104000   difference -> CL-730300000
+     cashSource -> CL-110104000   difference -> CL-570306000 (Diferencias en Caja)
      income     -> CL-130101000   other      -> CL-130304000
      (an unknown role returns error="true" — the role set is closed)
    All four are seeded mantle.ledger.account.GlAccount rows in data/GlAccountsAndSettings.xml
-   (CL-730300000 was just added there). The two Till service-param default-values that single-sourcing
+   (difference uses the pre-existing CL-570306000 Diferencias en Caja). The two Till service-param default-values that single-sourcing
    cannot route through the finder (create#Till sourceGlAccountId, post#TillTransaction otherGlAccountId)
    were set to CL-110104000 / CL-130304000 to mirror the finder.
 
@@ -97,7 +97,7 @@ class TillLedgerGlAccountIdShapeContractTests extends Specification {
         // The closed role set the Till posts to, with the seeded CL- PK each must map to.
         Map<String, String> expected = [
                 cashSource: 'CL-110104000',
-                difference: 'CL-730300000',
+                difference: 'CL-570306000',
                 income    : 'CL-130101000',
                 other     : 'CL-130304000'
         ]
