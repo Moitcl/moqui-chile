@@ -1,6 +1,6 @@
 contract: holiday-category-taxonomy-id
 kind: domain-invariant
-status: draft
+status: enforced
 description: >
   Every Chilean holiday WorkEffort is classified with WorkEffortCategory ids drawn from a fixed
   `HolidayChl*` taxonomy; the category ids the Holiday generator stamps into WorkEffortCategoryAppl must
@@ -36,10 +36,10 @@ canonical_read:
     - service/mchile/HolidayServices.xml          # :601 — find#HolidaysOnDate condition on workEffortCategoryId
 
 canonical_writers:
-  - mchile.HolidayServices.generate#HolidaysForYear   # PROPOSED noun — the service(s) that build categoryList
-                                                       # and call create#WorkEffortCategoryAppl (HolidayServices.xml
-                                                       # :83 + the 12 category-literal sites). Confirm the actual
-                                                       # enclosing <service verb noun> at author time.
+  - mchile.HolidayServices.calculate#Holidays      # builds categoryList per holiday + create#WorkEffortCategoryAppl
+                                                   # (HolidayServices.xml:83). The 12 calculate#HChl* helpers feed it.
+  - mchile.HolidayServices.create#YearHolidays     # idempotent backfill that delegates to calculate#Holidays
+                                                   # (shared writer set with the chile-holiday-workeffort contract)
 forbidden_writes: >
   Do NOT stamp a WorkEffortCategoryAppl with a workEffortCategoryId literal that is not a seeded
   WorkEffortCategory id. Do NOT hand-list the HolidayChl* set inline; the holiday category id taxonomy is
@@ -51,26 +51,32 @@ invariants:
       Every HolidayChl* workEffortCategoryId HolidayServices stamps via create#WorkEffortCategoryAppl is a
       seeded mantle.work.effort.WorkEffortCategory id (catches the HolidayChlReligious vs HolidayChlReligioso
       mismatch). Equivalent: no generated religious-holiday categoryList contains an unseeded id.
-    test: HolidayCategoryTaxonomyIdContractTests#writtenCategoriesAreSeeded   # PROPOSED
+    test: HolidayCategoryTaxonomyIdContractTests#writtenCategoriesAreSeeded
   - id: religious-holidays-classified-and-findable
     assert: >
       A generated religious holiday is found by find#HolidaysOnDate filtered on the seeded religious category
       id — i.e. the producer's category id and the finder's filter id are the same value end-to-end.
-    test: HolidayCategoryTaxonomyIdContractTests#religiousHolidaysClassifiedAndFindable   # PROPOSED
+    test: HolidayCategoryTaxonomyIdContractTests#religiousHolidaysClassifiedAndFindable
 
 findings:
   - >
-    DISCOVERY HYPOTHESIS — VERIFIED (2026-06-22). Seed has only "HolidayChlReligioso"; HolidayServices
-    writes "HolidayChlReligious" in 12 places. This is a REAL BUG (religious-holiday classification is
-    silently broken for any reader filtering on the seeded id), not just hand-rolling. At /contract-author
-    time decide the fix direction — rename the 12 service literals to "HolidayChlReligioso" (align to seed)
-    OR re-seed the category as the English id (and migrate existing WorkEffortCategoryAppl rows). Check
-    whether WorkEffortCategoryAppl.workEffortCategoryId has a DB FK to WorkEffortCategory (gotcha #8) — if
-    so, the stamping currently either fails or the category row is being created elsewhere; confirm.
+    RESOLVED (2026-06-23). The typo was real: the 12 "HolidayChlReligious" (English) literals in
+    HolidayServices.xml were renamed to the seeded "HolidayChlReligioso" (Spanish) — fix direction = align
+    code to seed (the established Spanish convention shared by all other HolidayChl* ids).
   - >
-    The whole HolidayChl* id set is duplicated across dozens of inline literals in HolidayServices. The
-    contract should single-source it (a finder returning the seeded set, or a query of the seeded rows) so
-    a new regional/category id is a seed-only change and a typo is caught by written-categories-are-seeded.
+    FK CONFIRMED ABSENT (gotcha #8) — mantle.work.effort.WorkEffortCategoryAppl declares NO <relationship>
+    to WorkEffortCategory, so the wrong id did NOT fail at create time; it created SILENT ORPHAN rows. The
+    written-categories-are-seeded invariant (no DB FK to lean on) is therefore the real backstop.
+  - >
+    MIGRATION for existing deployments: migrate#HolidayReligiousCategoryId
+    (service/migrate/MoquiChile/V1_3_0-HolidayReligiousCategory-MigrationServices.xml, registered
+    MoquiChile-20260623-HolidayRelCat-001) re-keys orphan WorkEffortCategoryAppl rows
+    HolidayChlReligious → HolidayChlReligioso (delete+recreate, since workEffortCategoryId is a PK component
+    that create-or-update cannot rewrite in place). Idempotent / no-op on a clean DB.
+  - >
+    DEFERRED: single-sourcing the whole HolidayChl* set via a finder (the set is still hand-listed across
+    the calculate#HChl* helpers). Lower value now that written-categories-are-seeded catches any unseeded
+    id at test time; revisit if the taxonomy grows.
 
 enforcement:
   spock: HolidayCategoryTaxonomyIdContractTests

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="migrate" noun="HolidayReligiousCategoryId">
+        <description>Migration: Repair orphan WorkEffortCategoryAppl rows left by a now-fixed typo.
+            HolidayServices.xml previously stamped religious holidays with the English category id
+            'HolidayChlReligious', but the seeded mantle.work.effort.WorkEffortCategory id is the
+            Spanish 'HolidayChlReligioso' (data/AABAdministrative.xml). The 12 service literals were
+            corrected, but already-deployed databases retain WorkEffortCategoryAppl rows pointing at
+            the bad id. WorkEffortCategoryAppl has NO FK, so these orphans persist silently and are
+            invisible to category-filtered holiday reads.
+            For each orphan this re-keys the row to the correct category id via create-or-update then
+            deletes the orphan. Idempotent and a no-op on databases that have zero such rows.</description>
+        <actions>
+            <script><![CDATA[
+                // Migration runs inside a disableAuthz frame, but entity-auto sub-calls do not
+                // reliably inherit it; operate directly on the entity facade with explicit
+                // disableAuthz() on every operation so the repair is robust regardless of context.
+                def orphanList = ec.entity.find("mantle.work.effort.WorkEffortCategoryAppl")
+                        .condition("workEffortCategoryId", "HolidayChlReligious")
+                        .disableAuthz().list()
+
+                int migratedCount = 0
+                for (orphan in orphanList) {
+                    // create-or-update the corrected row (re-running is safe: same PK is a no-op store)
+                    ec.entity.makeValue("mantle.work.effort.WorkEffortCategoryAppl")
+                            .set("workEffortId", orphan.workEffortId)
+                            .set("workEffortCategoryId", "HolidayChlReligioso")
+                            .createOrUpdate()
+                    // delete the orphan English-typo row
+                    orphan.delete()
+                    migratedCount++
+                }
+
+                if (migratedCount > 0) {
+                    ec.logger.info("Migration HolidayReligiousCategoryId: re-keyed ${migratedCount} WorkEffortCategoryAppl row(s) from 'HolidayChlReligious' to 'HolidayChlReligioso'")
+                } else {
+                    ec.logger.info("Migration HolidayReligiousCategoryId: no orphan 'HolidayChlReligious' WorkEffortCategoryAppl rows found (no-op)")
+                }
+            ]]></script>
+        </actions>
+    </service>
+
+</services>
