@@ -23,7 +23,7 @@ canonical_read:
     - screen/MChileAdmin/DTEAdmin/FindDTE.xml               # :73 emittable set; :165 cedible-exclusion
     - screen/MChileAdmin/DTEAdmin/EmittedDTE.xml            # :81 emittable set (omits Ftdt-112 — see findings)
     - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml       # :115 third-party set (incl. non-enum PvtBoleta/PvtFactEl — see findings)
-    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml        # :97 boleta ['Ftdt-39','Ftdt-41']
+    - screen/MChileAdmin/DTEAdmin/EmittedBOLETAS.xml        # ROUTED (F3 2026-06-22): boleta search filter now from="classification.boleta" (was literal ['Ftdt-39','Ftdt-41'])
     - service/mchile/sii/dte/DteEnvioServices.xml           # :350/:428 isBoleta
     - service/mchile/sii/dte/DteGenerationServices.xml      # :252/:357 boleta; :855 compra; :1402/:1673 export; :372/:417 NC/ND reference-validity maps
     - service/mchile/sii/dte/groovy/generaLibroCV.groovy    # :48-52 venta/compra/notas/detalle libro lists
@@ -36,6 +36,13 @@ forbidden_writes: >
   "is this a boleta?" — derive them from the seed parentEnumId grouping via the canonical read. New
   types are added to the seed grouping, not pasted into screens/groovy. (The wider business sub-lists
   are documented drift, not yet enforced — see findings.)
+  DOCUMENTED EXCEPTION (F3 2026-06-22): the four HOT-PATH boleta checks in DteGenerationServices.xml
+  (:252 useGrossMode, :359 generate-branch) and DteEnvioServices.xml (:350/:428 isBoleta routing) keep
+  the inline ['Ftdt-39','Ftdt-41'] literal BY DESIGN — the boleta set is SII-complete (39/41 is the entire
+  boleta universe; no type will ever be added) and already pinned by the boleta-sublist-canonical invariant,
+  so routing them through get#DteTypeClassification (a full-Enumeration query) would add per-DTE cost on the
+  generation/envio critical path for ZERO single-sourcing benefit. Consumer-side reads with no hot-path
+  cost (the EmittedBOLETAS screen filter) DO route.
 invariants:
   - id: every-type-has-grouping-parent
     assert: Every Enumeration of enumTypeId='FiscalTaxDocumentType' that is itself a leaf type (not one of the parents Ftdt-DTE/Ftdt-DT/Ftdt-Ref) has parentEnumId in {Ftdt-DTE, Ftdt-DT, Ftdt-Ref}.
@@ -47,7 +54,18 @@ invariants:
     assert: classification.boleta == ['Ftdt-39','Ftdt-41'], both are defined FiscalTaxDocumentType enums, and both are children of parentEnumId='Ftdt-DTE'.
     test: DteDocTypeClassificationContractTests#boletaSublistIsCanonical
 findings:
-  - "24 hand-rolled literal Ftdt-NN lists exist across screens/groovy/services (venta, compra, guia, nota, export, cedible, modification, reference-validity, libro tipos). Only parent classification + boleta are enforced here; converging the rest is a scoped follow-up."
+  - "F3 CLOSED 2026-06-22 — the enforced scope (parent classification electronic/paper/referenced + boleta) is the
+    CORRECT boundary; converging the remaining ~19 hand-rolled lists is a deliberate NON-GOAL, not deferred work.
+    A full consumer sweep showed every other list is IRREDUCIBLY OVERLAPPING, so no single membership key is
+    well-defined and extending get#DteTypeClassification would create ambiguity. Concrete overlaps: Ftdt-56 is in
+    both `nota` and `referenced`; Ftdt-39/Ftdt-41 are in both `boleta` and `detail-only`; Ftdt-110/111/112 span
+    `export`, `nota`, and the NC/ND reference-validity maps; Ftdt-45/46 are in both `compra` and the broad `venta`
+    libro union; Ftdt-50/52 are in both `guia` and the cedible-exclusion rule. Several `lists` are not membership
+    sets at all but (a) per-note-type reference-validity MAPS (DteGenerationServices.xml:374/419 — note-type ->
+    valid-reference-types) or (b) regulatory rules (cedible-exclusion) or (c) report aggregations (the libro
+    venta/compra unions in generaLibroCV.groovy). The one clean, non-overlapping, hot-path-free win — the
+    EmittedBOLETAS screen boleta filter — was routed; the 4 hot-path boleta checks stay inline (see
+    forbidden_writes DOCUMENTED EXCEPTION)."
   - "RESOLVED 2026-06-19: EmittedDTE.xml:81 emittable set was missing Ftdt-112 (export credit note) vs FindDTE.xml:73 — added Ftdt-112 so both views agree (bug fix)."
   - "RESOLVED 2026-06-19: removed unused non-Enumeration values PvtBoleta/PvtFactEl from FindDTETerceros.xml:115 (not referenced anywhere in this or any system)."
   - "NotaDebito.xml:36 filters fiscalTaxDocumentTypeEnumId IN ['Ftdt-61'] BY DESIGN, not a bug: the screen lists the Notas de Crédito to correct by issuing a Nota de Débito (header 'Notas de Crédito a corregir con emisión de Nota de Débito')."

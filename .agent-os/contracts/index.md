@@ -389,8 +389,14 @@ critical-path behavior risk, hence deferred):
   the location enum→extension, so routing them is genuine blob-storage-relocation risk — needs per-site location
   equivalence proof + integration tests) and the 6 envio-assembly / import groovy+XML reads
   (generaEnvioDte/Boleta/AceptacionComercial, loadDteFromDom, DteEnvioServices, DteInfoServices — critical-path risk).
-- **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
-  the classification finder. Large.
+- **F3 · dte-doc-type-business-classification-lists — ✅ DONE (closed as bounded) 2026-06-22.** A full consumer
+  sweep showed the "converge ~24 lists" goal is mostly a NON-GOAL: every list except boleta is irreducibly
+  OVERLAPPING (Ftdt-56 ∈ nota∩referenced, Ftdt-39/41 ∈ boleta∩detail-only, Ftdt-110/111/112 ∈ export∩nota∩ref-validity,
+  Ftdt-45/46 ∈ compra∩venta, Ftdt-50/52 ∈ guia∩cedible-excl), and several are not membership sets at all
+  (reference-validity MAPS, the cedible regulatory rule, libro report unions) — extending the finder would create
+  ambiguity. Enforced scope (parent classification + boleta) is the correct boundary. Routed the one clean win
+  (EmittedBOLETAS screen boleta filter → classification.boleta); the 4 hot-path boleta checks stay inline by
+  design (SII-complete + invariant-pinned + finder-query cost — documented exception in the contract).
 - **F4 · dte-item-type-extensions — ✅ DONE 2026-06-22.** Verified the contract core is ALREADY complete:
   the canonical inbound resolver `get#DteItemTypeByCode` (DteInternalServices.xml:394) single-sources the
   SII enumCode→enumId mapping and `DteLoadServices.xml:667` routes through it; 3 invariants green. Fixed the
@@ -429,8 +435,8 @@ Low-priority polish:
   carry the role). New invariant `unknown-org-stamps-role` + test `unknownOrgStampsSuppliedRole`; contract finding
   flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
 
-> **Remaining Part 2:** F2, F3 (consumer-routing, Large critical-path), F7 (cross-component
-> national-tax), F8/F9/F10 (test-infra). See above. (F1, F4, F5, F6-A/C, F11-a, F12 done.)
+> **Remaining Part 2:** F2 (PARTIAL — screen reads routed; blob writers + envio reads deferred), F7
+> (cross-component national-tax), F8/F9/F10 (test-infra). See above. (F1, F3, F4, F5, F6-A/C, F11-a, F12 done.)
 > **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
 > classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
 > FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
