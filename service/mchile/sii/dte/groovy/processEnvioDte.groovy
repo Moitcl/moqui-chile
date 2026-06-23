@@ -178,8 +178,10 @@ dteNodeList.each { org.w3c.dom.Node domNode ->
     if (!recepcion.isDuplicated)
         allDuplicated = false
     recepcionList.add(recepcion)
-    if (recepcion.estadoRecepDte == 2) rejectionCount++
-    if (recepcion.estadoRecepDte == 1) discrepancyCount++
+    def reclCls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
+            .parameters([estadoRecepDte: recepcion.estadoRecepDte]).call()
+    if (reclCls.isRejected) rejectionCount++
+    if (reclCls.isDiscrepancy) discrepancyCount++
     if (recepcion.internalErrors == null || recepcion.internalErrors.size() == 0)
         processedItems++
 }

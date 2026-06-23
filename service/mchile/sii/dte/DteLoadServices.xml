@@ -54,6 +54,38 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="classify" noun="EstadoRecepDte">
+        <description>Canonical classification of the per-DTE reception verdict estadoRecepDte (0/1/2).
+            Pure: no entity read, no service call, no write. 0=ACEPTADO OK, 1=ACEPTADO CON DISCREPANCIAS,
+            2=RECHAZADO/A Reclamar. Any other value (incl. null) -> isUnknown=true so the caller routes it
+            to its error branch. Single-sources the 0/1/2 partition for load#DteFromXmlFile + processEnvioDte.</description>
+        <in-parameters>
+            <parameter name="estadoRecepDte" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="bucket"/>
+            <parameter name="isAccepted" type="Boolean"/>
+            <parameter name="isDiscrepancy" type="Boolean"/>
+            <parameter name="isRejected" type="Boolean"/>
+            <parameter name="isUnknown" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="isAccepted" from="estadoRecepDte == 0"/>
+            <set field="isDiscrepancy" from="estadoRecepDte == 1"/>
+            <set field="isRejected" from="estadoRecepDte == 2"/>
+            <set field="isUnknown" from="!(estadoRecepDte in [0, 1, 2])"/>
+            <if condition="isAccepted"><then>
+                <set field="bucket" value="ACCEPTED_OK"/>
+            </then><else-if condition="isDiscrepancy">
+                <set field="bucket" value="ACCEPTED_DISCREPANCIES"/>
+            </else-if><else-if condition="isRejected">
+                <set field="bucket" value="REJECTED"/>
+            </else-if><else>
+                <set field="bucket" value="UNKNOWN"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="load" noun="DteFromFile">
         <description>Load DTE from XML file (XML, EnvioDTE or ZIP file including several of them)</description>
         <in-parameters>
@@ -239,14 +271,16 @@ along with this software (see the LICENSE.md file). If not, see
                     org.w3c.dom.Element docElem = doc.getDocumentElement()
                     if (docElem.getNodeName() == "DTE") {
                             outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters(context + [domNode: docElem]).call()
-                        if (outMap.estadoRecepDte == 0)
+                        def cls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
+                                .parameters([estadoRecepDte: outMap.estadoRecepDte]).call()
+                        if (cls.isAccepted)
                             amountImportedOk++
-                        else if (outMap.estadoRecepDte == 2)
+                        else if (cls.isRejected)
                             amountRejected++
-                        else if (outMap.estadoRecepDte == 1)
+                        else if (cls.isDiscrepancy)
                             amountImportedWithDiscrepancies++
                         else
-                            ec.message.addError("estadoRecepDte no reconocido: ${estadoRecepDte}")
+                            ec.message.addError("estadoRecepDte no reconocido: ${outMap.estadoRecepDte}")
                     } else if (docElem.getNodeName() == "SetDTE") {
                         XPath xpath = XPathFactory.newInstance().newXPath()
                         xpath.setNamespaceContext(new MoquiDTEUtils.DefaultNamespaceContext().addNamespace("sii", "http://www.sii.cl/SiiDte"))
@@ -258,14 +292,16 @@ along with this software (see the LICENSE.md file). If not, see
                         }
                         dteNodeList.each { org.w3c.dom.Node domNode ->
                             outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters(context + [domNode: domNode]).requireNewTransaction(true).call()
-                            if (outMap.estadoRecepDte == 0)
+                            def cls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
+                                    .parameters([estadoRecepDte: outMap.estadoRecepDte]).call()
+                            if (cls.isAccepted)
                                 amountImportedOk++
-                            else if (outMap.estadoRecepDte == 2)
+                            else if (cls.isRejected)
                                 amountRejected++
-                            else if (outMap.estadoRecepDte == 1)
+                            else if (cls.isDiscrepancy)
                                 amountImportedWithDiscrepancies++
                             else
-                                ec.message.addError("estadoRecepDte no reconocido: ${estadoRecepDte}")
+                                ec.message.addError("estadoRecepDte no reconocido: ${outMap.estadoRecepDte}")
                         }
                         ec.message.addMessage("Procesados ${dteNodeList.length} DTEs")
                     } else if (docElem.getNodeName() in ['EnvioDTE', 'RESULTADO_ENVIO', 'RespuestaDTE', 'EnvioRecibos']) {
