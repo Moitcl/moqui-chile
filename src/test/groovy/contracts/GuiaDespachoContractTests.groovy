@@ -133,6 +133,32 @@ class GuiaDespachoContractTests extends Specification {
         violations.isEmpty()
     }
 
+    def "saleGuiaTrasladoGuardRejectsAndAccepts"() {
+        // F9: the extracted validate#GuiaDespachoTraslado makes the sale-requires-invoice rule
+        // independently unit-testable (no CAF/cert DTE-generation fixtures needed). A guía with no
+        // indTraslado, or a SALE traslado (IndTraslado-1 / IndTraslado-9) without an invoiceId, is
+        // rejected; a sale traslado WITH an invoice and a non-sale traslado are accepted.
+        // (Data-driven so each combination runs isolated — a rejected case's rollback can't poison the
+        // next; the validator has no out-params, so the .call() lives in a when: block, not an assertion.)
+        when: "the guard validates a traslado/invoice combination"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
+            .parameters([indTrasladoEnumId: ind, invoiceId: inv]).call()
+        boolean errored = ec.message.hasError()
+        ec.message.clearAll()
+
+        then: "it errors iff the combination is invalid"
+        errored == expectError
+
+        where:
+        ind             | inv          || expectError
+        null            | null         || true
+        'IndTraslado-1' | null         || true
+        'IndTraslado-9' | null         || true
+        'IndTraslado-1' | 'INV_TEST_1' || false
+        'IndTraslado-2' | null         || false
+    }
+
     def "guiaDespachoExtendsFiscalTaxDocument"() {
         when: "the canonical GuiaDespachoDetails read view is queried for present-guia rows"
         // GuiaDespachoDetails LEFT-joins GuiaDespacho onto FiscalTaxDocument; filter to rows where

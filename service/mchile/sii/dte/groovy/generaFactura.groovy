@@ -335,10 +335,8 @@ if (tipoDte in ['33', '46', '43']) {
     totalDescuentos = detMap.totalDescuentos
 } else if (tipoDte == '52') {
     // Guía de Despacho Electrónica
-    if (indTrasladoEnumId == null)
-        ec.message.addError("No indTrasladoEnumId for tipoDte 52 (Guía de Despacho)")
-    if (indTrasladoEnumId in ['IndTraslado-1', 'IndTraslado-9'] && !invoiceId)
-        ec.message.addError("No se puede generar una Guía de Despacho que constituye venta sin un invoiceId")
+    ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
+        .parameters([indTrasladoEnumId: indTrasladoEnumId, invoiceId: invoiceId]).call()
     indicadorTraslado = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
     if (tipoDespachoEnumId == null)
         ec.message.addError("No tipoDespachoEnumId for tipoDte 52 (Guía de Despacho)")

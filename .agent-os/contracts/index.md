@@ -452,7 +452,10 @@ Cross-component (other repos):
 Test-coverage / infrastructure:
 - **F8 · entity-filter-dte-tenant-scope** — enforce the HIDDEN behavioral half (needs a non-admin
   MANTLE_USER_ORG test user; test-data addition). Medium.
-- **F9 · guia-despacho** — extract the sale-guía guard into a service to make it unit-testable.
+- **F9 · guia-despacho — ✅ DONE 2026-06-22.** Extracted the inline `tipoDte=='52'` traslado guard from
+  generaFactura.groovy into `validate#GuiaDespachoTraslado` (DteInternalServices.xml: indTraslado required +
+  sale traslado IndTraslado-1/-9 requires invoiceId); routed the script through it (behavior-preserving);
+  new data-driven invariant `sale-guia-guard-service-enforced` (5 cases, suite green incl. guía generation).
 - **F10 · dte-schema-validation-failure-notification — ✅ DONE 2026-06-22.** Extracted the canonical builder
   `get#SchemaValidationFailureNotificationMessage` (REQUIRES invalidDteCount+issuerCount → a producer omitting a
   title key now fails at the service boundary, not as a blank `${}` title); routed the inline producer through it;
@@ -470,7 +473,7 @@ Low-priority polish:
   flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
 
 > **Remaining Part 2:** F2 (PARTIAL — screen reads routed; blob writers + envio reads deferred),
-> F8/F9 (test-infra). See above. (F1, F3, F4, F5, F6-A/C, F7-audited+hardened, F10, F11-a, F12 done.)
+> F8 (test-infra — non-admin MANTLE_USER_ORG hidden-half). See above. (F1, F3, F4, F5, F6-A/C, F7-audited+hardened, F9, F10, F11-a, F12 done.)
 > **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
 > classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
 > FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
