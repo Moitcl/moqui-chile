@@ -1,0 +1,75 @@
+contract: dte-cedible-document-type-set
+kind: domain-invariant
+status: draft
+description: >
+  The set of FiscalTaxDocumentType enumIds that are "cedible" (transferable / factoring-eligible — they
+  carry the Ftdct-PdfCedible content variant and a commercial-acceptance flow). Writers create the
+  Ftdct-PdfCedible content only for these types; readers gate cedible-PDF regeneration, the commercial
+  acceptance flow, and the third-party acuse buttons on the same set.
+
+invariant: >
+  There is one canonical "cedible DTE type" set. A FiscalTaxDocument's cedible-PDF generation
+  (Ftdct-PdfCedible FiscalTaxDocumentContent), its commercial-acceptance eligibility, and its acuse-de-recibo
+  UI affordances MUST all be decided by membership in that single set — no layer may hand-list its own copy.
+
+# --- VERIFIED DISAGREEMENT (2026-06-22) ---
+#  generateCedible (DteContentServices.xml:109): ['Ftdt-33','Ftdt-34','Ftdt-46','Ftdt-52']         ← NO Ftdt-43
+#  aceptación comercial (generaEnvioAceptacionComercial.groovy:17): ['Ftdt-33','Ftdt-34','Ftdt-43','Ftdt-46','Ftdt-52'] ← Ftdt-43
+#  FindDTETerceros.xml:301,311: ['Ftdt-33','Ftdt-34','Ftdt-43','Ftdt-46','Ftdt-52']                ← Ftdt-43
+#  FindDTE.xml:165 expresses the same notion as a NEGATIVE exclusion list (different encoding).
+#  Writers of the Ftdct-PdfCedible content row: generaFactura.groovy:1413, DteGenerationServices.xml:1145.
+#
+# ⚠ INTENTIONAL-SUBSET vs DRIFT (data-contracts.md "A narrower consumer filter is an intentional subset"):
+#  the three lists govern RELATED-BUT-DISTINCT rules — (a) which types get a cedible PDF generated,
+#  (b) which types support commercial acceptance, (c) which types show acuse buttons. Ftdt-43
+#  (Liquidación-Factura) being absent from (a) may be a DELIBERATE product rule (it is not cedible) rather
+#  than a bug. This is a DRAFT HYPOTHESIS: do NOT mechanically converge the lists — resolve at
+#  /contract-author time whether Ftdt-43 is cedible. If it is, generateCedible is drift to fix; if not,
+#  record (a) as an intentional subset with its reason. Either way the value is single-sourcing the base
+#  "cedible type" set and naming any deliberate per-consumer narrowing.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.is#CedibleDteType   # PROPOSED — is#CedibleDteType(enumId)→Boolean,
+                                                               # or get#CedibleDteTypes→List, single-sourcing the set.
+  consumers:
+    - service/mchile/sii/dte/DteContentServices.xml                              # :109 generateCedible (subset? — confirm Ftdt-43)
+    - service/mchile/sii/dte/groovy/generaEnvioAceptacionComercial.groovy        # :17 acceptance-supported gate
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml                            # :301,:311 acuse buttons
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml                                    # :165 (negative exclusion encoding)
+
+canonical_writers:
+  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice   # PROPOSED noun — the enclosing service of the
+                                                                   # Ftdct-PdfCedible content write (generaFactura.groovy
+                                                                   # :1413 + DteGenerationServices.xml:1145). Confirm at author time.
+forbidden_writes: >
+  Do NOT hand-list the cedible type set inline in a new service/screen. Do NOT write a Ftdct-PdfCedible
+  FiscalTaxDocumentContent for a type outside the canonical cedible set, nor gate acceptance/acuse on a
+  divergent copy of the list.
+
+invariants:
+  - id: cedible-set-single-sourced
+    assert: >
+      The cedible-PDF generation gate, the commercial-acceptance gate, and the third-party acuse gate all
+      agree with is#CedibleDteType for every FiscalTaxDocumentType (after the Ftdt-43 disposition is decided);
+      a documented intentional subset is asserted as exactly that subset, not silently divergent.
+    test: DteCedibleDocumentTypeSetContractTests#cedibleSetSingleSourced   # PROPOSED
+  - id: pdfcedible-content-only-for-cedible-types
+    assert: >
+      No FiscalTaxDocument carries a Ftdct-PdfCedible FiscalTaxDocumentContent unless its type is in the
+      canonical cedible set (the write side conforms to the read side).
+    test: DteCedibleDocumentTypeSetContractTests#pdfCedibleContentOnlyForCedibleTypes   # PROPOSED
+
+findings:
+  - >
+    DISCOVERY HYPOTHESIS — VERIFIED disagreement on Ftdt-43 (2026-06-22). BLOCKING QUESTION for author —
+    is Ftdt-43 (Liquidación-Factura) cedible? Resolve with the product owner before enforcing; the answer
+    determines whether generateCedible (DteContentServices.xml:109) is a bug or an intentional subset.
+  - >
+    FindDTE.xml:165 encodes the set as a NEGATIVE exclusion list; verify it is equivalent to `in
+    (canonical-set)` against the full FiscalTaxDocumentType universe (gotcha — a not-equals is only
+    equivalent to in-set when the universe is exactly set ∪ {excluded}). Route to the finder once confirmed.
+
+enforcement:
+  spock: DteCedibleDocumentTypeSetContractTests
+  gradle: validateContracts

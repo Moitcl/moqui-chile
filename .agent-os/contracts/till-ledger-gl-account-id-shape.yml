@@ -1,0 +1,85 @@
+contract: till-ledger-gl-account-id-shape
+kind: domain-invariant
+status: draft
+description: >
+  A GlAccount in this component's Chilean chart of accounts is identified by a `CL-`-prefixed primary
+  key (glAccountId="CL-110101000", accountCode="110101000"); every ledger posting the Till makes
+  (AcctgTransEntry.glAccountId, FinancialAccount.postToGlAccountId, Till.sourceGlAccountId) must use
+  that prefixed PK so the posted account resolves to a real seeded GlAccount row.
+
+invariant: >
+  Every glAccountId that TillServices writes into a ledger structure (create#AcctgTransEntry glAccountId /
+  otherGlAccountId, Till.sourceGlAccountId, FinancialAccount.postToGlAccountId) MUST equal the PRIMARY KEY
+  of a seeded mantle.ledger.account.GlAccount — i.e. the `CL-`-prefixed form, NOT the bare accountCode.
+  The chart of accounts (data/GlAccountsAndSettings.xml) is the single writer of the GlAccount PK shape;
+  no Till posting may reference a bare numeric code that exists only as an `accountCode`.
+
+# --- VERIFIED DRIFT (2026-06-22) ---
+# Seed: GlAccount PKs are CL-prefixed (glAccountId="CL-110101000", accountCode="110101000").
+#   bare 110101001 → NOT seeded as glAccountId OR accountCode (anywhere)
+#   bare 730300000 → NOT seeded at all
+#   bare 130101000 / 130304000 / 110101000 → exist ONLY as accountCode (glAccountId is CL-<code>)
+# AcctgTransEntry has <relationship type="one" related="mantle.ledger.account.GlAccount"> →
+#   a generated FK (mantle-udm/entity/AccountingLedgerEntities.xml:840). So a non-resolving glAccountId
+#   does NOT silently corrupt — it raises an FK violation at runtime on the till-close posting path.
+#   The bug class is a LATENT FK FAILURE (close#TillTransaction with a cash difference posts
+#   glAccountId:'730300000' / till.sourceGlAccountId default '110101001'), not silent mis-posting.
+#   Per data-contracts.md gotcha #8: the FK IS the integrity enforcement — the contract's teeth become
+#   (a) a canonical bare-code→CL-PK read and (b) a Spock check that every GL id Till references resolves.
+
+canonical_read:
+  type: finder-service
+  name: mchile.TillServices.get#TillGlAccountId   # PROPOSED — does not exist yet; maps a Till ledger
+                                                   # role (sourceGlAccount / difference / income) to the
+                                                   # seeded CL- GlAccount PK for the organization's chart.
+  consumers:
+    - service/mchile/TillServices.xml   # create#Till:22 (sourceGlAccountId default 110101001 — bare, unseeded);
+                                        # close#TillTransaction:141 (glAccountId:'730300000' — bare, unseeded);
+                                        # :143,:296 (glAccountId:till.sourceGlAccountId — propagates the bare default);
+                                        # :151 (otherGlAccountId:'130101000' — seeded only as CL-130101000);
+                                        # :254 (otherGlAccountId default 130304000 — seeded only as CL-130304000);
+                                        # open#Till:66 (postToGlAccountId from ProductStorePaymentGlAccount — the
+                                        #   one posting that DOES resolve, via moitutils.ProductStorePaymentGlAccount)
+
+# canonical_writers: OMITTED — the GlAccount PK shape is authored by SEED (data/GlAccountsAndSettings.xml),
+# not by a component-local service. Recording the seed as the writer-that-complies:
+#   data/GlAccountsAndSettings.xml — every GlAccount glAccountId="CL-<accountCode>" (the canonical PK shape)
+forbidden_writes: >
+  Do NOT hardcode a bare-numeric glAccountId in a Till ledger posting. Do NOT post an AcctgTransEntry
+  (or set Till.sourceGlAccountId / FinancialAccount.postToGlAccountId) with a value that is an
+  `accountCode` rather than a seeded GlAccount primary key. New posting accounts must resolve through the
+  canonical read (or ProductStorePaymentGlAccount), never an inline literal.
+
+invariants:
+  - id: till-gl-ids-resolve-to-seeded-accounts
+    assert: >
+      Every glAccountId TillServices can post (the create#Till sourceGlAccountId default, the difference
+      account 730300000, the income account 130101000, the otherGlAccountId default 130304000) resolves to
+      an existing mantle.ledger.account.GlAccount row for the seeded chart of accounts.
+    test: TillLedgerGlAccountIdShapeContractTests#tillGlIdsResolveToSeededAccounts   # PROPOSED
+  - id: posting-orphan-rejected-by-fk
+    assert: >
+      Creating an AcctgTransEntry with a glAccountId that is not a seeded GlAccount PK is rejected by the
+      DB foreign key (proves the FK is the integrity backstop, not a silent insert).
+    test: TillLedgerGlAccountIdShapeContractTests#postingOrphanRejectedByFk   # PROPOSED
+
+findings:
+  - >
+    DISCOVERY HYPOTHESIS — VERIFIED against seed + Till source (2026-06-22). The bare GL ids
+    110101001 and 730300000 resolve to NO seeded GlAccount (neither glAccountId nor accountCode);
+    130101000 / 130304000 / 110101000 exist only as accountCode (PK is CL-prefixed). Confirm at
+    /contract-author time whether the Till close path is exercised in any test/POS flow — if those
+    branches are reachable, the bare-numeric posting is a live FK-failure bug, not just doc drift.
+  - >
+    INTERNAL SEED INCONSISTENCY — PaymentInstrumentGlAccount rows in data/GlAccountsAndSettings.xml mix
+    shapes; CL-110101000 (PiCash) vs bare 111100000 / 251000000. Because there is no single canonical
+    GL-id shape even within the seed, the contract must pick the CL- PK as canonical and reconcile the
+    bare PaymentInstrumentGlAccount rows (or confirm they intentionally point at a different chart).
+  - >
+    RELATED — productstore-payment-glaccount-mapping is owned + enforced in moit-utils (open#Till's one
+    resolving posting goes through ProductStorePaymentGlAccount). This contract covers the OTHER Till
+    postings (difference / income / source default) that bypass that mapping with inline literals.
+
+enforcement:
+  spock: TillLedgerGlAccountIdShapeContractTests
+  gradle: validateContracts

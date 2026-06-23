@@ -1359,3 +1359,134 @@ to the DTE flow; author opportunistically when each subsystem is next touched.
 consumer regresses.
 
 Hand each draft to `/contract-author` to promote `draft → enforced`.
+
+---
+
+# Third-pass incremental discovery (2026-06-22)
+
+A third `/contract-discover` run (workflow: 7 domain-sliced inventory readers + a synthesizer) swept the
+whole component **against the 62 already-covered slugs**, with a deliberately HIGH bar for "new". 14 raw
+candidates → **6 confirmed new drafts**, 6 facet-of-covered, 1 rejected. Every confirmed concept was
+verified against real code (seed rows, service literals, view-entities, FK relationships) before drafting —
+not left as an unverified discovery hypothesis. New draft files are in this directory.
+
+## till-ledger-gl-account-id-shape (domain-invariant) — NEW, severity HIGH
+
+**Confirmed drift.** The seeded chart of accounts (`data/GlAccountsAndSettings.xml`) gives every GlAccount a
+`CL-`-prefixed PK (`glAccountId="CL-110101000"`, `accountCode="110101000"`). `TillServices` posts ledger
+entries with **bare-numeric** GL ids:
+- `create#Till` `sourceGlAccountId` default `110101001` → **not seeded** as glAccountId *or* accountCode.
+- `close#TillTransaction` `glAccountId:'730300000'` (TillServices.xml:141) → **not seeded at all**.
+- `otherGlAccountId:'130101000'` (:151) / default `130304000` (:254) → seeded **only** as `CL-130101000` /
+  `CL-130304000` (bare form is just an `accountCode`).
+
+`AcctgTransEntry` has `<relationship type="one" related="mantle.ledger.account.GlAccount">` (mantle-udm
+AccountingLedgerEntities.xml:840) → a generated FK. Per gotcha #8 the FK is the integrity backstop, so these
+are **latent FK-failure bugs on the till-close path**, not silent mis-posting. The contract's teeth become a
+canonical bare-code→`CL-`PK read + a Spock check that every GL id Till references resolves. Also flagged: the
+seed's own `PaymentInstrumentGlAccount` rows mix shapes (`CL-110101000` vs bare `111100000`/`251000000`).
+The one Till posting that DOES resolve is `open#Till`'s `postToGlAccountId` via
+`moitutils.ProductStorePaymentGlAccount` (covered by the enforced moit-utils
+`productstore-payment-glaccount-mapping`). → `till-ledger-gl-account-id-shape.yml`.
+
+## holiday-category-taxonomy-id (domain-invariant) — NEW, severity HIGH (real bug)
+
+**Confirmed typo.** Seed (`data/AABAdministrative.xml:87`) defines `HolidayChlReligioso` (Spanish);
+`HolidayServices.xml` writes `HolidayChlReligious` (English) at 12 sites (174,185,197,320,327,345,356,471,
+482,493,506,508) and stamps it via `create#WorkEffortCategoryAppl` (:83). Readers (`find#HolidaysOnDate`:601;
+`BusinessHoursServices` :62,:87,:235 via the `workEffortCategoryId` param) filtering on the seeded
+`HolidayChlReligioso` silently match nothing → religious-holiday business-hours classification is broken. The
+whole `HolidayChl*` set is hand-listed across dozens of literals with no canonical id set. Fix direction
+(align literals to seed vs re-seed the English id + migrate) is a `/contract-author` decision. →
+`holiday-category-taxonomy-id.yml`.
+
+## dte-acuse-recep-estado-code (payload) — NEW, severity MED-HIGH
+
+**Confirmed.** The per-DTE reception verdict `estadoRecepDte` (0=ACEPTADO OK, 1=CON DISCREPANCIAS,
+2=RECHAZADO) is produced by `loadDteFromDom.groovy` (~9 sites), declared a required out-param of
+`load#DteFromDom` (DteLoadServices.xml:44), then the 0/1/2→branch partition is **re-coded** in
+DteLoadServices.xml:242-249 (DTE) and :261-268 (SetDTE) plus processEnvioDte.groovy:181-182 (counts) and
+:240 (serialized into the `EstadoRecepDTE` response element) — each with an open `no reconocido` else and no
+canonical read. This is the explicit follow-up the enforced `sii-reception-estado-codes` deferred ("a
+separate verdict-producer contract if needed"): a different axis (per-DTE acuse) and vocabulary (integer) from
+the SII wire ESTADO strings. Proposed: a thin `classify#EstadoRecepDte` finder; leave the context-sensitive
+producer logic inline. Latent log bug noted (else-branch interpolates the unbound input var, not the output).
+→ `dte-acuse-recep-estado-code.yml`.
+
+## dte-cedible-document-type-set (domain-invariant) — NEW, severity MED ⚠ needs product sign-off
+
+**Confirmed disagreement on Ftdt-43.** `generateCedible` (DteContentServices.xml:109) =
+`['Ftdt-33','Ftdt-34','Ftdt-46','Ftdt-52']` (NO Ftdt-43); `generaEnvioAceptacionComercial.groovy:17` and
+`FindDTETerceros.xml:301,311` = `[...,'Ftdt-43',...]`; `FindDTE.xml:165` encodes it as a negative exclusion
+list. Writers of the `Ftdct-PdfCedible` content row: generaFactura.groovy:1413, DteGenerationServices.xml:1145.
+⚠ The three lists govern **related-but-distinct** rules (cedible-PDF generation / commercial-acceptance /
+acuse buttons); Ftdt-43 (Liquidación-Factura) absent from generateCedible may be a **deliberate product
+rule**, not drift (data-contracts.md "intentional subset vs drift"). DRAFT hypothesis — do NOT mechanically
+converge; resolve "is Ftdt-43 cedible?" with the product owner at author time. →
+`dte-cedible-document-type-set.yml`.
+
+## party-mercadopublico-ocds-identifier (domain-invariant) — NEW, severity MED, **ownership → moit-dte**
+
+**Confirmed duplication.** Two parallel view-entities alias `PtidOcds` PartyIdentification idValue as
+`mercadoPublicoId`: MoquiChile `PartyAndIdentification` (MoquiChileEntities.xml:31,36, entity-alias MPIDENT)
+and moit-dte (MoitDteEntities.xml:366,379, entity-alias MPID) — able to drift on join optionality/alias.
+Bare `PtidOcds` econditions are hand-rolled in moit-dte services (PurchaseOrderServices:17,
+DteProcessingServices:2368). **Inverted dependency** (data-contracts.md): the writers
+(DteTenantServices.create#PartyIdentification PtidOcds, ChileCompraDiscovery, MigrationServices) + most
+readers live in moit-dte, which depends-on MoquiChile → MoquiChile cannot own/enforce it. **Deferred** to
+moit-dte for authoring; this draft records the concept + the MoquiChile-side duplicate view to retire. →
+`party-mercadopublico-ocds-identifier.yml`.
+
+## shipment-traslado-despacho-sii-indicator (domain-invariant) — NEW, severity MED-LOW
+
+**Confirmed.** `IndTraslado`/`TipoDespacho` enumId↔enumCode map seeded in MoquiChile EntityExtensions.xml:28-46
+(IndTraslado-1..9, TpoDespacho-1..3, with SII enumCodes). Cross-component **moit-erp** writers hand-type the
+enumIds (WMSServices.xml:179-180,183,374-375; CRMServices.xml:798-799) with no shared constant/finder; the SII
+number lives only in the seed enumCode. MoquiChile owns the seed + `generate#GuiaDespacho` + the screens; the
+screen path is guarded by `enumDropDown`, so the exposure is the programmatic moit-erp writers. Owner-side
+contract with cross-component writers as prose; a moit-erp writer-discipline contract may complement it.
+Distinct from `guia-despacho-fiscal-document-extension` (entity membership, not transport codes). →
+`shipment-traslado-despacho-sii-indicator.yml`.
+
+## Facet-of-covered (no new file)
+
+Real but subsumed by an existing contract's axis — note in that contract rather than author a new one:
+
+- **finaccount-trans-reason-change-vs-payment** → till-shift totals: `FatrCustomerChange` vs payment reason in
+  `get#TillDetail` (SaleServices.xml:195,212,288,304 writers; :731 reader). Co-located, single reader; part of
+  the till-shift totals already governed by `till-shift-lifecycle-status`.
+- **till-shift-document-status-doctype-dispatch-key** → the `${statusId}-${documentTypeEnumId}` 8-case switch
+  is hand-rolled in 3 readers (FinancialTasksServices:57,139; TillServices:206) but both axes are already
+  pinned by `till-shift-document-status-type`; the dispatch matrix is implementation duplication, not a new
+  written+read fact.
+- **caf-active-flag-text-encoding** → `Caf.activo` `'true'` vs empty-string; the "is this CAF usable" read is
+  `caf-available-folio-read`.
+- **dte-modifier-type-relationship-map** → NC/ND modifier-type set + sign multiplier; the modifying-type axis
+  is `referencia-dte-type-discriminator`, the status is `ftd-modification-status`; residual (sign) is
+  calculation-local.
+- **bcentral-origin-party-sentinel** → `DataSeries.originPartyId='CHLBCENTRAL'`; subsumed by
+  `bcentral-dataseries-mapping` + `chile-currency-exchange-rate`.
+- **chile-social-security-institution-party-role** → IPS/social-security role-typing + CL_IPS payee; the
+  discriminator axis is `counterpart-role-typing`, the payee identity is `national-tax-identifier-lookup`;
+  payroll routing is a moit-erp concern.
+
+## Rejected (1)
+
+- **orderpart-active-editable-status-partition** — `get#CurrentSale` (SaleServices.xml:54) and `get#TillDetail`
+  (:745) hand-roll two divergent OrderHeader status lists (overlap only `OrderOpen`), but these are standard
+  mantle statuses and both readers live in one file: a code-consistency bug, not a cross-boundary shared
+  written+read data concept. Record as a code-quality note, not a contract.
+
+## Third-pass remediation ordering
+
+1. **`holiday-category-taxonomy-id`** — real silent bug (religious-holiday classification); cheapest, highest
+   certainty. Fix the 12 literals (or re-seed) + single-source the `HolidayChl*` set.
+2. **`till-ledger-gl-account-id-shape`** — confirm the till-close branches are reachable; if so it is a live
+   FK-failure bug. Author the canonical GL-id read + reconcile the bare seed `PaymentInstrumentGlAccount` rows.
+3. **`dte-acuse-recep-estado-code`** — extract `classify#EstadoRecepDte`; route the 3 consumer sites.
+4. **`dte-cedible-document-type-set`** — get the Ftdt-43 product decision FIRST, then converge or document the
+   intentional subset.
+5. **`shipment-traslado-despacho-sii-indicator`** — owner-side read + a moit-erp writer-discipline complement.
+6. **`party-mercadopublico-ocds-identifier`** — hand to moit-dte (inverted dependency); retire the duplicate view.
+
+Hand each draft to `/contract-author` to promote `draft → enforced`.
