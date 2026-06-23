@@ -1,0 +1,83 @@
+contract: dte-cedible-eligibility
+kind: domain-invariant
+status: enforced
+description: >
+  Cedible-PDF (cesión / factoring) eligibility for a DTE is NOT a flat document-type set — it is a
+  type + forma-pago + reference rule. Distinct from commercial-acceptance (aceptación comercial)
+  eligibility, which IS a closed type set. (Reframed from the discovery draft `dte-cedible-document-type-set`
+  per a product decision, Jens 2026-06-23.)
+
+invariant: >
+  A DTE is CEDIBLE (gets a Ftdct-PdfCedible content variant; the cedible link/flow is offered) iff
+  EITHER (a) its type is one of {Ftdt-33, Ftdt-34, Ftdt-43, Ftdt-46} AND its forma-pago is CRÉDITO
+  (FiscalTaxDocument.formaPagoEnumId == 'Ftdfp-Credito') — a cesión document must be a credit sale, never
+  contado/gratuita — OR (b) it is a Guía de Despacho (Ftdt-52) that has a corresponding Factura (a
+  mchile.dte.ReferenciaDte of referenciaTypeEnumId='RefDteTypeShipment' targets the guía's shipmentId).
+  COMMERCIAL-ACCEPTANCE eligibility is the SEPARATE closed type set {Ftdt-33,34,43,46,52} (no terms).
+  Every cedible-PDF gate routes through is#CedibleDte; every acceptance gate through is#AcceptanceEligibleDteType;
+  no layer hand-lists its own copy.
+
+# --- PRODUCT DECISIONS (Jens, 2026-06-23) ---
+#  • Two separate concepts: cedible-PDF eligibility ≠ commercial-acceptance eligibility.
+#  • Cedible is only for facturas a CRÉDITO, not contado.
+#  • Ftdt-43 (Liquidación-Factura) IS cedible (when crédito).
+#  • Ftdt-52 (Guía de Despacho) is cedible ONLY together with its corresponding Factura (a RefDteTypeShipment
+#    reference to its shipment exists) — a standalone guía is not cedible.
+#  This RESOLVES the discovered Ftdt-43 disagreement (generateCedible was missing it AND missing the crédito
+#  gate) and the FindDTE Ftdt-52 exclusion (now governed by the reference, not a static type exclusion).
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteContentServices.is#CedibleDte   # in fiscalTaxDocumentId -> out isCedible (Boolean):
+                                                           # type+crédito for 33/34/43/46, RefDteTypeShipment for 52.
+  # Sibling canonical read (separate concept): mchile.sii.dte.DteContentServices.is#AcceptanceEligibleDteType
+  #   (in fiscalTaxDocumentTypeEnumId -> out isEligible) — the closed acceptance set {Ftdt-33,34,43,46,52}.
+  consumers:
+    - service/mchile/sii/dte/DteContentServices.xml                         # regenerate#Pdf: generateCedible ROUTED through is#CedibleDte (2026-06-23)
+    - service/mchile/sii/dte/groovy/generaEnvioAceptacionComercial.groovy   # acceptance gate ROUTED through is#AcceptanceEligibleDteType
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml                               # "PDF Cedible" link ROUTED via row-actions is#CedibleDte (was a negative type-exclusion)
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml                       # acuse/acceptance buttons ROUTED via row-actions is#AcceptanceEligibleDteType
+
+# canonical_writers: OMITTED (gotcha #11). The Ftdct-PdfCedible content is written during PDF generation
+#   (generaFactura.groovy / regenerate#Pdf), which now derives the cedible flag from is#CedibleDte — there is
+#   no separate smart-constructor to enumerate. The write↔read conformance is pinned by
+#   pdfCedibleContentOnlyForCedibleTypes instead.
+forbidden_writes: >
+  Do NOT hand-list the cedible OR the acceptance set inline in any new service/screen — route cedible
+  through is#CedibleDte and acceptance through is#AcceptanceEligibleDteType. Do NOT write a Ftdct-PdfCedible
+  FiscalTaxDocumentContent for a document that is not is#CedibleDte.
+
+invariants:
+  - id: cedible-eligibility-follows-type-and-terms
+    assert: >
+      is#CedibleDte returns true for a credit (Ftdfp-Credito) Ftdt-33/34/43/46, false for the same type
+      contado, false for a Ftdt-52 with no RefDteTypeShipment reference and true for one that has it, and
+      false for a non-cedible type — encoding the type + forma-pago + reference rule.
+    test: DteCedibleEligibilityContractTests#cedibleEligibilityFollowsTypeAndTerms
+  - id: acceptance-set-single-sourced
+    assert: >
+      is#AcceptanceEligibleDteType is the single source of the commercial-acceptance set
+      {Ftdt-33,34,43,46,52} — true for each member, false for non-members.
+    test: DteCedibleEligibilityContractTests#acceptanceSetSingleSourced
+  - id: pdfcedible-content-only-for-cedible-types
+    assert: >
+      Every FiscalTaxDocument that carries a Ftdct-PdfCedible FiscalTaxDocumentContent satisfies
+      is#CedibleDte (the write side conforms to the canonical read).
+    test: DteCedibleEligibilityContractTests#pdfCedibleContentOnlyForCedibleTypes
+
+findings:
+  - >
+    RESOLVED (2026-06-23) — reframed from the draft `dte-cedible-document-type-set` (a flat type set) to a
+    type + forma-pago + reference eligibility rule per product. BEHAVIOR CHANGE: contado facturas no longer
+    get a cedible PDF / link; Ftdt-43 now does (when crédito); a standalone Ftdt-52 no longer does (only with
+    a referencing Factura). Coordinate with QA — this alters which PDFs are produced and which links appear.
+  - >
+    Links to the enforced contracts ftd-forma-pago-enum (Ftdfp-Credito vs Contado/Gratuita) and
+    referencia-dte-type-discriminator (RefDteTypeShipment) — is#CedibleDte composes both vocabularies.
+  - >
+    is#CedibleDte runs per row on the FindDTE list screen (loads the FTD + a ReferenciaDte check for 52);
+    acceptable for a paginated admin screen, same per-row pattern as the existing get#DteContent calls.
+
+enforcement:
+  spock: DteCedibleEligibilityContractTests
+  gradle: validateContracts
