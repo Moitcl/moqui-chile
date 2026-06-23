@@ -82,4 +82,34 @@ class DteSchemaValidationFailureNotificationContractTests extends Specification 
         tokens.contains('invalidDteCount')
         tokens.contains('issuerCount')
     }
+
+    def "builderRequiresTitleKeys"() {
+        // F10: the canonical builder requires the two title-template variables (invalidDteCount,
+        // issuerCount) and returns them in messageMap — so a producer that omits a required title key
+        // fails at the service boundary instead of rendering a blank ${} title.
+        String BUILDER = "mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage"
+
+        when: "the builder is called with both required title keys (+ optionals)"
+        Map ok = ec.service.sync().name(BUILDER)
+            .parameters([invalidDteCount: 3, issuerCount: 2, invalidDteDetails: [[a: 1]], tipo: 'dte']).call()
+
+        then: "no error and messageMap carries the required keys plus the optional round-trip + a stamped timestamp"
+        !ec.message.hasError()
+        ok.messageMap != null
+        ok.messageMap.invalidDteCount == 3
+        ok.messageMap.issuerCount == 2
+        ok.messageMap.invalidDteDetails == [[a: 1]]
+        ok.messageMap.tipo == 'dte'
+        ok.messageMap.timestamp != null
+
+        when: "the builder is called missing a required title key (invalidDteCount)"
+        ec.message.clearAll()
+        ec.service.sync().name(BUILDER).parameters([issuerCount: 2]).call()
+
+        then: "service input validation rejects it (the required key is enforced at the boundary)"
+        ec.message.hasError()
+
+        cleanup:
+        ec.message.clearAll()
+    }
 }

@@ -85,6 +85,26 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="SchemaValidationFailureNotificationMessage">
+        <description>Canonical builder for the DTE_SCHEMA_VALIDATION_FAILURE notification message map
+            (data contract dte-schema-validation-failure-notification). The two required keys
+            (invalidDteCount, issuerCount) are exactly the variables the seeded titleTemplate interpolates,
+            so requiring them here guarantees the title can never render a blank ${} placeholder. Single
+            source of the notification payload shape — producers MUST route through this, not build inline.</description>
+        <in-parameters>
+            <parameter name="invalidDteCount" type="Integer" required="true"/>
+            <parameter name="issuerCount" type="Integer" required="true"/>
+            <parameter name="invalidDteDetails" type="List"/>
+            <parameter name="tipo"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="messageMap" type="Map"/>
+        </out-parameters>
+        <actions>
+            <set field="messageMap" from="[invalidDteCount:invalidDteCount, issuerCount:issuerCount, invalidDteDetails:invalidDteDetails, tipo:tipo, timestamp:ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm:ss')]"/>
+        </actions>
+    </service>
+
     <service verb="create" noun="PendingEnvioDteForSii" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="triggerSend" type="Boolean" default="true"/>
@@ -241,14 +261,9 @@ along with this software (see the LICENSE.md file). If not, see
                                         }
                                     }
 
-                                    // Build notification message map
-                                    messageMap = [
-                                        invalidDteCount: invalidDteCount,
-                                        issuerCount: issuerSet.size(),
-                                        invalidDteDetails: invalidDteDetailsList,
-                                        tipo: tipo,
-                                        timestamp: ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd HH:mm:ss")
-                                    ]
+                                    // Build notification message map (canonical builder — data contract dte-schema-validation-failure-notification)
+                                    messageMap = ec.service.sync().name("mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage")
+                                        .parameters([invalidDteCount: invalidDteCount, issuerCount: issuerSet.size(), invalidDteDetails: invalidDteDetailsList, tipo: tipo]).call().messageMap
 
                                     // Send notification
                                     try {
