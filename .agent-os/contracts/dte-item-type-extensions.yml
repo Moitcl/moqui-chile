@@ -16,9 +16,10 @@ invariant: >
 
 canonical_read:
   type: finder-service
-  # PROPOSED — no finder exists yet; readers hand-roll the parentEnumId='ItemTCChlDte' + enumCode lookup
-  # inline (DteLoadServices.xml:667-670) and hard-code the marker enumIds in branch conditions.
-  name: mchile.sii.dte.DteInternalServices.get#DteItemTypeByCode  # PROPOSED
+  # EXISTS (DteInternalServices.xml:394-415): single-sources the inbound SII "Otros Impuestos"
+  # enumCode -> ItemType enumId resolution (parentEnumId='ItemTCChlDte'); returns null enumId on a
+  # miss (caller keeps its fallback). DteLoadServices.xml:667 routes its inbound resolver through it.
+  name: mchile.sii.dte.DteInternalServices.get#DteItemTypeByCode
   consumers:
     - service/mchile/sii/dte/DteLoadServices.xml         # create lines by these item types
     - service/mchile/sii/dte/DteGenerationServices.xml   # branch/exclude by these item types
@@ -47,13 +48,23 @@ invariants:
     test: DteItemTypeExtensionsContractTests#inboundCodeResolvesUnique
 
 findings:
-  - The marker enumIds (ItemDteRoundingAdjust / ItemDetailedDescription / ItemLiquidacionDocumentDetail /
-    ItemVatRetention) are compared as inline string literals in ~8 branch conditions across
-    DteGenerationServices.xml and DteInternalServices.xml. These are stable enumId comparisons on the
-    critical DTE-generation path; routing them through a marker-set finder is deferred as a follow-up to
-    keep this promotion behavior-preserving. The canonical finder get#DteItemTypeByCode single-sources the
-    inbound enumCode->enumId resolution (the one place that maps an SII numeric code), which is the
-    contract's core; the DteLoadServices inbound resolver is routed through it.
+  - CORE DONE: get#DteItemTypeByCode (DteInternalServices.xml:394) single-sources the inbound SII
+    enumCode->enumId resolution — the one place that maps an SII "Otros Impuestos" numeric code — and
+    DteLoadServices.xml:667 routes its inbound resolver through it. The 3 invariants pin the seeded
+    vocabulary (markerItemTypesSeeded / taxCodeFamilyHasSiiCode / inboundCodeResolvesUnique, 3/3 green).
+  - MARKER-SET ROUTING — deliberate NON-GOAL (verified 2026-06-22, F4): the marker enumIds
+    (ItemDteRoundingAdjust / ItemDetailedDescription / ItemLiquidacionDocumentDetail / ItemVatRetention)
+    appear in DteGenerationServices.xml / DteInternalServices.xml ONLY as (a) specific-enumId branch
+    conditions that route EACH marker to a DIFFERENT DTE field (e.g. the if/else-if chains at
+    DteGenerationServices.xml:1440-1465 and 1592-1614), (b) writers creating one specific marker
+    (DteInternalServices.xml:643,694), and (c) members of HETEROGENEOUS exclusion lists (e.g.
+    DteInternalServices.xml:684 not-in ItemSalesTax,ItemDteRoundingAdjust,ItemDiscount,ItemPromoDiscount,
+    ItemSurcharge,ItemExpCommissionFee — a "real billable lines" filter, NOT the marker set). There is NO
+    uniform "is X a DTE marker" membership test to consolidate, so a marker-set finder has no clean call
+    site: routing (a)/(b) is impossible (each needs its specific literal) and routing (c) would CHANGE
+    behavior (the lists are not the marker set). Hard-coding these stable enumId constants in branches is
+    allowed by forbidden_writes (which forbids only inline SII enumCode->enumId mapping — now centralized).
+    Closed as not-worth-doing; the contract is fully enforced.
 
 enforcement:
   spock: DteItemTypeExtensionsContractTests

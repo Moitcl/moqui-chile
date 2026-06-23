@@ -386,7 +386,14 @@ critical-path behavior risk, hence deferred):
   ~9 hand-rolled reads through `store#`/`get#DteContent`. Large; blob-storage risk.
 - **F3 · dte-doc-type-business-classification-lists** — converge ~24 hand-rolled `Ftdt-NN` literal lists onto
   the classification finder. Large.
-- **F4 · dte-item-type-extensions** — route DTE-generation consumers through the marker-set finder. Medium.
+- **F4 · dte-item-type-extensions — ✅ DONE 2026-06-22.** Verified the contract core is ALREADY complete:
+  the canonical inbound resolver `get#DteItemTypeByCode` (DteInternalServices.xml:394) single-sources the
+  SII enumCode→enumId mapping and `DteLoadServices.xml:667` routes through it; 3 invariants green. Fixed the
+  contract's stale `PROPOSED` canonical_read marker (the finder exists). The "route DTE-generation consumers
+  through a marker-set finder" follow-up is a documented **NON-GOAL**: the marker enumIds appear only as
+  specific-enumId branches (each routes to a different DTE field), specific-marker writers, and heterogeneous
+  exclusion lists — there is no uniform membership test to consolidate, so a set finder has no clean call site
+  and would change behavior or add pointless indirection. Closed as not-worth-doing.
 - **F5 · org-internal-role — ✅ DONE 2026-06-22.** Routed the 3 DTE-detail screens (DetalleBoleta/DetalleFactura/
   DetalleFacturaNotaDebito) through `get#IsPartyOrgInternal` (consolidated duplicate checks) + removed dead
   `DteCommServices.xml:154-155` lookups. DEFERRED: the `DteEnvioServices.xml:26` LIST-builder (per-party finder
@@ -417,8 +424,8 @@ Low-priority polish:
   carry the role). New invariant `unknown-org-stamps-role` + test `unknownOrgStampsSuppliedRole`; contract finding
   flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
 
-> **Remaining Part 2:** F2, F3, F4 (consumer-routing, Large/Medium critical-path), F7 (cross-component
-> national-tax), F8/F9/F10 (test-infra). See above. (F1, F5, F6-A/C, F11-a, F12 done.)
+> **Remaining Part 2:** F2, F3 (consumer-routing, Large critical-path), F7 (cross-component
+> national-tax), F8/F9/F10 (test-infra). See above. (F1, F4, F5, F6-A/C, F11-a, F12 done.)
 > **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
 > classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
 > FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
