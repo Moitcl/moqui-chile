@@ -51,7 +51,26 @@ invariants:
     assert: A both-types lookup returns the same parties regardless of the order the type ids are listed in the in-condition.
     test: NationalTaxIdentifierLookupContractTests#bothTypesLookupIsOrderIndependent
 findings:
-  - "Cross-component consumers (moit-dte AssociateCrc.xml, Setup.xml, DteProcessingServices.xml; moit-erp) still hand-roll the PartyIdentification type-id econdition in their own repos — routing them through the canonical view is a documented follow-up, not refactored here (same pragmatic bar as dte-envio-status)."
+  - "F7 CROSS-COMPONENT AUDIT 2026-06-22 (adversarially verified + full-path traced). The cross-component
+    readers (moit-dte AssociateCrc/Setup/DteProcessingServices, moit-erp PartyServices/CRMServices/ReturnServices/
+    EmploymentServices/PayrollServices/PreviredServices/DteCertification/IssuingRestApi) still hand-roll the
+    PartyIdentification type-id econdition rather than using the canonical view. KEY RESULT: the invariant this
+    contract enforces — correct, order-independent type-id set per use-case — HOLDS at every audited site, so
+    mechanical 'route to the view' is LOW value. Tenant-scoping trace (the real output): the receiver party for
+    the DTE-issuing API (BOTH V1.1.2 and V1.1.3) is actually resolved by the shared, OWNER-SCOPED, DUPLICATE-SAFE
+    get#PartyIdByRut in the import path (generaFactura.groovy -> load#DteFromDom -> loadDteFromDom.groovy:107),
+    and loadDteFromDom:180-189 RECONCILES any pre-set receiverPartyId against that safe resolution (mismatch ->
+    error -> rollback). So there is NO silent cross-tenant data-corruption bug on the issuing path. Of the 5
+    flagged VALUE->PARTY sites, 4 were refuted (AssociateCrc downstream CRCDetail filter; DteProcessingServices
+    :1971 size()!=1 guard; check#ExistingRut info-only, enforcement is the owner-scoped check#Rut EECA;
+    DteCertification self-scoped). The 5th — V1.1.3 IssuingRestApi pre-resolving rutReceptor->party with an
+    unscoped limit=1 lookup — is FULLY BACKSTOPPED by the reconciliation; but under cross-tenant RUT duplication
+    the arbitrary pick could trigger a SPURIOUS mismatch failure for a legitimate request. HARDENED 2026-06-22:
+    scoped that V1.1.3 pre-lookup to the issuer's org hierarchy (PartyAndIdentification + ownerPartyId in the
+    expanded issuer chain, mirroring check#Rut) so it agrees with the import resolver -> no spurious failure. This
+    is a ROBUSTNESS/availability improvement, NOT a security fix (an earlier draft of this finding overstated it
+    as a confirmed cross-tenant bind — corrected after tracing the import reconciliation). V1.1.2 has no
+    pre-resolution and relies solely on the safe shared resolver."
   - "Tenant scoping: the PartyAndIdentification view is NOT row-level-filtered by tenant; the same RUT can exist under different ownerPartyId. check#Rut's duplicate detection (GeneralServices.xml:44-49) scopes by ownerPartyId (relatedPartyIdList = expanded parent/child orgs) and honors the moquichile.rut.allowDuplicatesForSameOwner property. Tenant-unique RUT reads must apply the same ownerPartyId post-filter — see [[project_mchile_rut_tenant_scoping]]."
 enforcement:
   spock: NationalTaxIdentifierLookupContractTests

@@ -58,6 +58,30 @@ FTD content/modification/deadline, invoice DTE-lifecycle, currency/exchange-rate
 comuna/region, holidays/business-hours, POS/till, payments/GL, giro, postal-tax. See `gap-report.md`
 for the catalogue + Phase 2/3 ordering.
 
+### Re-discovered contracts (2026-06-22 incremental sweep — third pass)
+
+A third `/contract-discover` pass (workflow fan-out: 7 domain-sliced readers + synthesizer) swept the
+whole component against the **62 already-covered slugs**, surfacing only genuinely new shared concepts:
+14 raw candidates → **6 confirmed new drafts** (each verified against real code), 6 facet-of-covered, 1
+rejected. Per-concept evidence is in [`gap-report.md`](gap-report.md) (§ Third-pass).
+
+| Slug | Kind | Sev | Description |
+|------|------|-----|-------------|
+| `till-ledger-gl-account-id-shape` | domain-invariant | high | TillServices posts ledger entries to **bare-numeric** GL ids (`730300000`, default `110101001`) that do not match the seeded **`CL-`-prefixed** GlAccount PKs (bare values match only `accountCode`). AcctgTransEntry→GlAccount has an FK → latent **FK-failure** bug on till-close, not silent corruption. No canonical bare-code→PK read. |
+| `holiday-category-taxonomy-id` | domain-invariant | high | **Real typo:** HolidayServices stamps `HolidayChlReligious` (English) at 12 sites; seed has only `HolidayChlReligioso` (Spanish) → religious-holiday classification silently un-findable. No canonical `HolidayChl*` id set shared by seed/writers/readers. |
+| `dte-acuse-recep-estado-code` | payload | med-high | Per-DTE reception verdict `estadoRecepDte` (0/1/2) hand-rolled in 2 near-identical if/else chains + count logic, serialized to RespuestaDTE. The explicit follow-up `sii-reception-estado-codes` deferred. No canonical `classify#EstadoRecepDte`. |
+| `dte-cedible-document-type-set` | domain-invariant | med | Cedible DTE-type set disagrees on **Ftdt-43** across 3 lists (generateCedible omits it; acceptance + acuse include it). ⚠ intentional-subset-vs-drift — needs product sign-off, do not auto-converge. |
+| `party-mercadopublico-ocds-identifier` | domain-invariant | med | `PtidOcds`→`mercadoPublicoId` correlation defined by **two parallel view-entities** (MoquiChile + moit-dte) able to drift. **Ownership deferred to moit-dte** (inverted dependency: writers + most readers there). |
+| `shipment-traslado-despacho-sii-indicator` | domain-invariant | med-low | Guía-de-Despacho `IndTraslado`/`TipoDespacho` enumId↔SII-enumCode map seeded in MoquiChile; **cross-component moit-erp writers** hand-type enumIds with no canonical finder. Screen path guarded by enumDropDown. |
+
+**Facet-of-covered (no new file — note in the named contract):** `finaccount-trans-reason-change-vs-payment`
+(till-shift totals), `till-shift-document-status-doctype-dispatch-key` (till-shift-document-status-type),
+`caf-active-flag-text-encoding` (caf-available-folio-read), `dte-modifier-type-relationship-map`
+(referencia-dte-type-discriminator), `bcentral-origin-party-sentinel` (bcentral-dataseries-mapping),
+`chile-social-security-institution-party-role` (counterpart-role-typing / national-tax-identifier-lookup).
+**Rejected:** `orderpart-active-editable-status-partition` (single-file code-consistency bug over standard
+mantle statuses, not a shared written+read fact).
+
 ## Status
 
 58 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
@@ -415,8 +439,15 @@ critical-path behavior risk, hence deferred):
   only *displays* folios; no real hand-rolled compute to route — needs a UI refactor, not a routing change.
 
 Cross-component (other repos):
-- **F7 · national-tax-identifier-lookup** — moit-dte (AssociateCrc.xml, Setup.xml, DteProcessingServices.xml)
-  + moit-erp readers hand-roll the PartyIdentification type-id econdition → route through the canonical view.
+- **F7 · national-tax-identifier-lookup — 🔍 AUDITED + HARDENED 2026-06-22 (adversarially verified + full-path
+  traced).** The type-id-set invariant HOLDS at every cross-component reader (no wrong/order-dependent set), so
+  mechanical view-routing is low-value. Tenant-scoping trace: the DTE-issuing API receiver (BOTH V1.1.2 and
+  V1.1.3) is resolved by the shared, OWNER-SCOPED, duplicate-safe `get#PartyIdByRut` in the import path
+  (`generaFactura`→`load#DteFromDom`→`loadDteFromDom:107`), and `loadDteFromDom:180-189` RECONCILES any pre-set
+  receiver (mismatch→error→rollback) → **no silent cross-tenant bind** (an earlier note here overstated this as a
+  confirmed bug — corrected). 4 of 5 flagged sites refuted; the 5th (V1.1.3 unscoped `limit=1` pre-lookup) is
+  fully backstopped but could cause a SPURIOUS mismatch failure under cross-tenant RUT duplication → **HARDENED**:
+  scoped that pre-lookup to the issuer org tree (robustness, not security). Cosmetic view-routing of the rest: not worth doing.
 
 Test-coverage / infrastructure:
 - **F8 · entity-filter-dte-tenant-scope** — enforce the HIDDEN behavioral half (needs a non-admin
@@ -435,8 +466,8 @@ Low-priority polish:
   carry the role). New invariant `unknown-org-stamps-role` + test `unknownOrgStampsSuppliedRole`; contract finding
   flipped to RESOLVED; create#UnknownOrganization added as a canonical writer.
 
-> **Remaining Part 2:** F2 (PARTIAL — screen reads routed; blob writers + envio reads deferred), F7
-> (cross-component national-tax), F8/F9/F10 (test-infra). See above. (F1, F3, F4, F5, F6-A/C, F11-a, F12 done.)
+> **Remaining Part 2:** F2 (PARTIAL — screen reads routed; blob writers + envio reads deferred),
+> F8/F9/F10 (test-infra). See above. (F1, F3, F4, F5, F6-A/C, F7-audited+hardened, F11-a, F12 done.)
 > **TEST-HYGIENE FINDING (surfaced 2026-06-22, pre-existing — NOT introduced by F5/F6/F11/F12):** ~7 DTE test
 > classes share the reserved RUT `88888888-8` and some integration tests COMMIT their fixtures, so suite runs are
 > FLAKY under reordering — a transaction can be left rollback-only / a check#Rut "Duplicated Rut 88888888-8"
