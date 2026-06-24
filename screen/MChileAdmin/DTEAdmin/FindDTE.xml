@@ -99,9 +99,16 @@
                 <!-- Cedible-PDF eligibility (data contract dte-cedible-eligibility) -->
                 <service-call name="mchile.sii.dte.DteContentServices.is#CedibleDte"
                               in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="cedibleRow"/>
+
+                <!-- Paper vs electronic (parentEnumId='Ftdt-DTE'): paper docs are read-only — issue/XML/edit
+                     actions are suppressed below. Cached lookup; flag is inherited by extending forms. -->
+                <entity-find-one entity-name="moqui.basic.Enumeration" value-field="ftdtTypeEnum" cache="true">
+                    <field-map field-name="enumId" from="fiscalTaxDocumentTypeEnumId"/>
+                </entity-find-one>
+                <set field="isElectronicRow" from="ftdtTypeEnum?.parentEnumId == 'Ftdt-DTE'"/>
             </row-actions>
             <field name="_rowSubmit">
-                <conditional-field condition="! (sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies'])" title="">
+                <conditional-field condition="! (sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies']) &amp;&amp; isElectronicRow" title="">
                     <check><option key="true" text=" "/></check>
                 </conditional-field>
                 <default-field title=""><hidden default-value="false"/></default-field>
@@ -160,17 +167,17 @@
                 <header-field><submit text="Search"/></header-field>
                 <conditional-field condition="! (sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies'])" title="">
                     <link url="eliminarDTE" tooltip="Eliminar DTE"  parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" text="Eliminar DTE" confirmation="Eliminar DTE?"/>
-                    <link url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Xml']" text="XML" link-type="anchor-button" icon="fa fa-file-lines"/>
+                    <link condition="isElectronicRow" url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Xml']" text="XML" link-type="anchor-button" icon="fa fa-file-lines"/>
                     <link url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Pdf']" text="PDF" link-type="anchor-button" icon="fa fa-file-pdf"/>
                 </conditional-field>
                 <default-field title="">
-                    <link url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Xml']" text="XML" link-type="anchor-button" icon="fa fa-file-lines"/>
+                    <link condition="isElectronicRow" url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Xml']" text="XML" link-type="anchor-button" icon="fa fa-file-lines"/>
                     <link url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Pdf']" text="PDF" link-type="anchor-button" icon="fa fa-file-pdf"/>
                     <link  condition="cedibleRow.isCedible" url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-PdfCedible']" text="PDF Cedible" link-type="anchor-button"/>
                     <link url="enviarAReceptor" tooltip="Enviar XML a receptor de documento" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" text="Enviar a Receptor"
-                          condition="sentRecStatusId.equals('Ftd-NotSentRec') &amp;&amp; (sentAuthStatusId in ['Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies'])"/>
+                          condition="isElectronicRow &amp;&amp; sentRecStatusId.equals('Ftd-NotSentRec') &amp;&amp; (sentAuthStatusId in ['Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies'])"/>
                     <link url="verificarEnSII" tooltip="Verificar Estado en SII" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]"
-                          text="Verificar SII" condition="sentAuthStatusId.equals('Ftd-SentAuthUnverified')"/>
+                          text="Verificar SII" condition="isElectronicRow &amp;&amp; sentAuthStatusId.equals('Ftd-SentAuthUnverified')"/>
                 </default-field>
             </field>
             <field name="envioSII"><default-field title="Enviar a SII"><submit/></default-field></field>
