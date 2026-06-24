@@ -114,4 +114,42 @@ class DteDocTypeClassificationContractTests extends Specification {
             enumValue != null && enumValue.parentEnumId == 'Ftdt-DTE'
         }
     }
+
+    def "assertElectronicDteRejectsPaperAllowsElectronic"() {
+        given: "an electronic (Ftdt-33) and a paper (Ftdt-30) FiscalTaxDocument in a rolled-back tx"
+        // EECA disabled for the FTD creates only (mirrors FtdSiiActionDeadlineContractTests). The guard is
+        // the server-side enforcement of the paper-read-only rule: it errors when the document's type is
+        // NOT in classification.electronic (parentEnumId != 'Ftdt-DTE').
+        ec.transaction.begin(null)
+        ec.artifactExecution.disableEntityEca()
+        ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
+                .parameters([fiscalTaxDocumentId: 'TEST-FTD-ELEC-GUARD', issuerPartyId: 'TEST-ISSUER-GUARD',
+                             issuerPartyIdTypeEnumId: 'PtidNationalTaxId', issuerPartyIdValue: '11111111-1',
+                             fiscalTaxDocumentTypeEnumId: 'Ftdt-33', fiscalTaxDocumentNumber: 1]).disableAuthz().call()
+        ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
+                .parameters([fiscalTaxDocumentId: 'TEST-FTD-PAPER-GUARD', issuerPartyId: 'TEST-ISSUER-GUARD',
+                             issuerPartyIdTypeEnumId: 'PtidNationalTaxId', issuerPartyIdValue: '11111111-1',
+                             fiscalTaxDocumentTypeEnumId: 'Ftdt-30', fiscalTaxDocumentNumber: 2]).disableAuthz().call()
+        ec.artifactExecution.enableEntityEca()
+        assert !ec.message.hasError() : "FiscalTaxDocument create raised: ${ec.message.errorsString}"
+
+        when: "the guard runs on the ELECTRONIC document (checked first so its tx stays clean)"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.assert#ElectronicDte")
+                .parameters([fiscalTaxDocumentId: 'TEST-FTD-ELEC-GUARD']).disableAuthz().call()
+
+        then: "it passes — electronic documents are unaffected"
+        !ec.message.hasError()
+
+        when: "the guard runs on the PAPER document"
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.assert#ElectronicDte")
+                .parameters([fiscalTaxDocumentId: 'TEST-FTD-PAPER-GUARD']).disableAuthz().call()
+
+        then: "it errors — a paper document cannot be sent to the SII / has no XML"
+        ec.message.hasError()
+
+        cleanup:
+        ec.transaction.rollback("test cleanup", null)
+    }
 }

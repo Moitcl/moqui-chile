@@ -943,6 +943,24 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="assert" noun="ElectronicDte">
+        <description>Server-side guard for the paper-read-only rule: errors when the given FiscalTaxDocument is
+            a paper (non-electronic, parentEnumId != 'Ftdt-DTE') document, so SII/issue/XML operations cannot be
+            performed on it. Reads the canonical classification (data contract
+            dte-doc-type-business-classification-lists). Read-only; no entity writes.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+        </in-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
+            <if condition="!dte"><return error="true" message="No existe el documento tributario ${fiscalTaxDocumentId}"/></if>
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DteTypeClassification" out-map="classOut"/>
+            <if condition="!(dte.fiscalTaxDocumentTypeEnumId in classOut.classification.electronic)">
+                <return error="true" message="Operación no permitida para el documento ${dte.fiscalTaxDocumentNumber}: es un documento en papel (no electrónico). Solo es posible visualizarlo, descargar su PDF, eliminarlo o emitir notas asociadas."/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="validate" noun="GuiaDespachoTraslado">
         <description>Validates Guía de Despacho (tipoDte 52) traslado semantics (data contract
             guia-despacho-fiscal-document-extension): indTrasladoEnumId must be present, and a guía that

@@ -669,6 +669,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="numeroAtencion"/>
         </out-parameters>
         <actions>
+            <!-- Paper-read-only rule: a paper (non-electronic) document cannot be verified in the SII -->
+            <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAndAttributes" value-field="dte"/>
             <if condition="dte == null"><return error="true" message="No se encuentra DTE"/></if>
             <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:dte.issuerPartyId]" out-map="context"/>
@@ -1284,6 +1286,8 @@ TrackId Token']" type="Map"/>
             <parameter name="fiscalTaxDocumentId" required="true"/>
         </in-parameters>
         <actions>
+            <!-- Paper-read-only rule: a paper (non-electronic) document was never sent to the SII -->
+            <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dteEv" for-update="true">
                 <field-map field-name="fiscalTaxDocumentId" from="fiscalTaxDocumentId"/>
             </entity-find-one>
@@ -1621,6 +1625,8 @@ TrackId Token']" type="Map"/>
             <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="dteList">
                 <econdition field-name="fiscalTaxDocumentId" operator="in" from="documentIds"/>
             </entity-find>
+            <!-- Paper-read-only rule: paper (non-electronic) documents cannot be sent to the SII -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DteTypeClassification" out-map="ftdtClassOut"/>
             <entity-find entity-name="mchile.dte.DteEnvioAndFiscalTaxDocument" list="envioFtdList">
                 <econdition field-name="fiscalTaxDocumentId" operator="in" from="documentIds"/>
                 <econdition field-name="rutReceptor" value="60803000-K"/>
@@ -1631,6 +1637,9 @@ TrackId Token']" type="Map"/>
             <set field="dteIdList" from="[]"/>
             <set field="boletaIdList" from="[]"/>
             <iterate list="dteList" entry="dte">
+                <if condition="!(dte.fiscalTaxDocumentTypeEnumId in ftdtClassOut.classification.electronic)">
+                    <return error="true" message="No se puede enviar al SII el documento ${dte.fiscalTaxDocumentNumber}: es un documento en papel (no electrónico)."/>
+                </if>
                 <if condition="issuerPartyId == null"><then>
                     <set field="issuerPartyId" from="dte.issuerPartyId"/>
                 </then><else-if condition="dte.issuerPartyId != issuerPartyId">
