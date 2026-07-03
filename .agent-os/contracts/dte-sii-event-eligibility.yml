@@ -4,8 +4,9 @@
 
 contract: dte-sii-event-eligibility
 kind: domain-invariant
-status: documented                  # documented -> enforced once MoquiChile's validateContracts gate is
-                                    # wired (/contract-bootstrap) AND the Spock test is green.
+status: enforced                    # 2026-07-03: DteSiiEventEligibilityContractTests registered in
+                                    # MoquiChileSuite and green (coreInvariant/ruleSet/writerRoutesThroughCanonicalRead);
+                                    # validateContracts gate wired (build.gradle: check dependsOn validateContracts).
 description: >
   Whether a received third-party DTE (mchile.dte.FiscalTaxDocument) may take an SII
   aceptación/reclamo event, and the receiver-response status it produces. A single canonical rule,
@@ -34,9 +35,9 @@ canonical_read:
   name: mchile.sii.dte.DteCommServices.get#DteSiiEventEligibility   # in: fiscalTaxDocumentId; out: eligible, reason, reasonCode
   consumers:                        # MUST resolve eligibility through the canonical read (no hand-rolled rule set)
     - "screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml"             # row-actions: get#DteSiiEventEligibility → siiEventEligible/reason
-  downstream_consumers:             # projects that depend on moqui-chile and re-implement the rule set today;
-                                    # they record compliance on their own complies-with.yml (see moit-dte).
-    - "moit-dte: service/moit/dte/DteProcessingServices.xml (DteProcessing applicability: MoitdpUnapplicable / MoitdpContadoOGratuito / MoitdpPastActionPeriod) — MUST route through get#DteSiiEventEligibility, not re-list Ftdt-33/34/43 + contado + plazo"
+  downstream_consumers:             # projects that depend on moqui-chile; they record compliance on their
+                                    # own complies-with.yml (see moit-dte/.agent-os/contracts/complies-with.yml).
+    - "moit-dte: service/moit/dte/DteProcessingServices.xml + DteProcessingBusinessLogicServices.xml (DteProcessing applicability MoitdpUnapplicable / MoitdpContadoOGratuito / MoitdpPastActionPeriod) — routes through get#DteSiiEventEligibility as of 2026-07-03 (reasonCode WrongType/ContadoOGratuito/PlazoVencido -> Moitdp*); the bulk past-action-period sweep keeps a set-based fechaLimiteAccionSii<now econdition pre-filter (contract-allowed batch shape)"
 
 canonical_writers:                  # the closed set of services that send an SII event AND flip sentRecStatusId
     - "service/mchile/sii/dte/DteCommServices.xml#enviar#ReclamoAcuse"            # per-document, immediate; guarded by get#DteSiiEventEligibility
@@ -69,6 +70,6 @@ invariants:                         # each id maps to a Spock test method in the
     test: DteSiiEventEligibilityContractTests#writerRoutesThroughCanonicalRead
 
 enforcement:
-  spock: DteSiiEventEligibilityContractTests
-  gradle: validateContracts         # NOTE: not yet wired for MoquiChile — run /contract-bootstrap here
+  spock: DteSiiEventEligibilityContractTests   # registered in MoquiChileSuite
+  gradle: validateContracts         # wired: build.gradle projectsEvaluated -> check dependsOn validateContracts
   has_invariant_test: true

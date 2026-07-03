@@ -108,7 +108,8 @@ import org.moqui.Moqui
     contracts.TillShiftLifecycleContractTests.class, // Data contract: till-shift-lifecycle-status (TillShift Planned->Open->Closing->Closed; check#TillOpen gate; open/stop/close#Till guards)
     contracts.TillLedgerGlAccountIdShapeContractTests.class, // Data contract: till-ledger-gl-account-id-shape (get#TillGlAccountId single-sources the 4 Till posting accounts to seeded CL- GlAccount PKs; closed role set; create#Till/post#TillTransaction param defaults mirror the finder)
     contracts.TillShiftDocumentContractTests.class, // Data contract: till-shift-document-status-type (TillShiftDocument statusId x documentTypeEnumId 8-cell composite; get#TillClosingInfo; TsdCollectedAtTill blocks close)
-    contracts.SiiSentinelRutContractTests.class // Data contract: sii-sentinel-rut (60803000-K==CL_SII via get#SiiSentinel; case-insensitive; reserved-receiver RUT predicate; routing/issuer/import via predicate)
+    contracts.SiiSentinelRutContractTests.class, // Data contract: sii-sentinel-rut (60803000-K==CL_SII via get#SiiSentinel; case-insensitive; reserved-receiver RUT predicate; routing/issuer/import via predicate)
+    contracts.DteSiiEventEligibilityContractTests.class // Data contract: dte-sii-event-eligibility (get#DteSiiEventEligibility first-failing-rule verdict WrongType/ContadoOGratuito/PlazoVencido/YaAccionada; enviar#ReclamoAcuse routes through the read; single source for moit on-demand + moit-dte batch)
 ])
 class MoquiChileSuite {
     @AfterAll
