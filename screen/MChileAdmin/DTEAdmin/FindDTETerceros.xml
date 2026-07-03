@@ -50,12 +50,15 @@
         <default-response url="."/>
     </transition>
 
-    <transition name="rechazarDTETercero">
+    <transition name="enviarEventoSii">
         <parameter name="fiscalTaxDocumentId"/>
+        <parameter name="eventTypeEnumId"/>
         <actions>
-            <service-call name="mchile.sii.dte.DteInternalServices.rechazar#DTE" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
+            <service-call name="mchile.sii.dte.DteCommServices.enviar#ReclamoAcuse"
+                          in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:eventTypeEnumId]"/>
         </actions>
         <default-response url="."/>
+        <error-response url="."/>
     </transition>
 
     <transition name="pdf" read-only="true">
@@ -131,6 +134,20 @@
                 <service-call name="mchile.sii.dte.DteContentServices.get#DteContent" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf']"
                               out-map="pdfContext"/>
                 <set field="pdfFilename" from="pdfContext.content"/>
+
+                <!-- Fecha Límite SII: usar valor almacenado o calcular a partir de la fecha de recepción -->
+                <set field="fechaLimiteDisplay" from="dteFechaLimiteAccionSii"/>
+                <if condition="!fechaLimiteDisplay &amp;&amp; dteFechaRecepcionSii">
+                    <service-call name="mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii"
+                                  in-map="[fechaRecepcionSii:dteFechaRecepcionSii]" out-map="fechaLimiteOut"/>
+                    <set field="fechaLimiteDisplay" from="fechaLimiteOut.fechaLimiteAccionSii"/>
+                </if>
+
+                <!-- Elegibilidad de envío de evento al SII (reglas reales del SII) -->
+                <service-call name="mchile.sii.dte.DteCommServices.get#DteSiiEventEligibility"
+                              in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="eligOut"/>
+                <set field="siiEventEligible" from="eligOut.eligible"/>
+                <set field="siiEventIneligibleReason" from="eligOut.reason"/>
 
                 <!-- Datos de Invoice -->
                 <set field="shipment"/>
@@ -275,6 +292,11 @@
                     <display-entity entity-name="moqui.basic.StatusItem"/>
                 </default-field>
             </field>
+            <field name="dteFechaLimiteAccionSii">
+                <default-field title="Fecha Límite SII">
+                    <display text="${fechaLimiteDisplay ? ec.l10n.format(fechaLimiteDisplay, 'dd/MM/yyyy') : ''}"/>
+                </default-field>
+            </field>
             <field name="dteAmount">
                 <header-field show-order-by="true" title="Monto DTE"><range-find/></header-field>
                 <default-field><display currency-unit-field="currencyUomId"/></default-field>
@@ -290,17 +312,38 @@
                 <default-field><ignored/></default-field>
             </field>
             <field name="pdf">
-                <conditional-field title=" " condition="pdfFilename">
+                <conditional-field title=" " condition="xmlFilename">
                     <link url="downloadDocument" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fileType:'Ftdct-Pdf']" text="PDF" link-type="anchor"/>
                 </conditional-field>
                 <default-field><ignored/></default-field>
             </field>
-            <field name="rechazarDTETercero">
-                <default-field title=" ">
-                    <link url="rechazarDTETercero" parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" text="Rechazar"
-                          condition="xmlFilename != null &amp;&amp; fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43', 'Ftdt-46', 'Ftdt-52']"
-                          confirmation="El documento será rechazado. ¿Desea continuar?"/>
-                </default-field>
+            <field name="enviarEventoSii">
+                <conditional-field title=" " condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43'] &amp;&amp; xmlFilename != null &amp;&amp; siiEventEligible">
+                    <container-dialog id="EnviarEventoSiiDialog" button-text="Enviar Evento SII">
+                        <label text="Plazo máximo para enviar evento al SII: ${fechaLimiteDisplay ? ec.l10n.format(fechaLimiteDisplay, 'dd/MM/yyyy') : 'N/D'}" type="p"/>
+                        <label text="Reclamos" type="h5"/>
+                        <link url="enviarEventoSii" text="Reclamo — contenido del documento" btn-type="warning"
+                              parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:'Siidterc-ReclamoContDoc']"
+                              confirmation="El evento se enviará de inmediato al SII. ¿Desea continuar?"/>
+                        <link url="enviarEventoSii" text="Reclamo — falta parcial" btn-type="warning"
+                              parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:'Siidterc-ReclamoFaltaParcial']"
+                              confirmation="El evento se enviará de inmediato al SII. ¿Desea continuar?"/>
+                        <link url="enviarEventoSii" text="Reclamo — falta total" btn-type="warning"
+                              parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:'Siidterc-ReclamoFaltaTotal']"
+                              confirmation="El evento se enviará de inmediato al SII. ¿Desea continuar?"/>
+                        <label text="Aceptación / Acuse" type="h5"/>
+                        <link url="enviarEventoSii" text="Acepta contenido" btn-type="success"
+                              parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:'Siidterc-Acepta']"
+                              confirmation="El evento se enviará de inmediato al SII. ¿Desea continuar?"/>
+                        <link url="enviarEventoSii" text="Acuse Recibo Mercaderías" btn-type="info"
+                              parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:'Siidterc-RecepcionConforme']"
+                              confirmation="El evento se enviará de inmediato al SII. ¿Desea continuar?"/>
+                    </container-dialog>
+                </conditional-field>
+                <conditional-field title=" " condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43'] &amp;&amp; xmlFilename != null &amp;&amp; !siiEventEligible">
+                    <label text="No disponible: ${siiEventIneligibleReason}" type="p"/>
+                </conditional-field>
+                <default-field><ignored/></default-field>
             </field>
 
             <field name="actions">
@@ -320,11 +363,12 @@
 
             <columns>
                 <column><field-ref name="fiscalTaxDocumentNumber"/><field-ref name="fiscalTaxDocumentTypeEnumId"/></column>
-                <column><field-ref name="date"/><field-ref name="sentRecStatusId"/></column>
+                <column><field-ref name="date"/><field-ref name="sentRecStatusId"/><field-ref name="dteFechaLimiteAccionSii"/></column>
                 <column><field-ref name="dteAmount"/><field-ref name="invoiceTotal"/></column>
                 <column><field-ref name="issuerPartyId"/><field-ref name="receiverPartyId"/></column>
                 <column><field-ref name="invoiceId"/><field-ref name="invoiceStatusId"/></column>
                 <column><field-ref name="xml"/><field-ref name="pdf"/></column>
+                <column><field-ref name="enviarEventoSii"/></column>
                 <column><field-ref name="actions"/></column>
             </columns>
         </form-list>

@@ -242,6 +242,102 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="DteSiiEventEligibility">
+        <description>
+            Determina si un DTE recibido de tercero admite un evento de aceptación/reclamo en el SII.
+            Evalúa las reglas en orden; gana la primera regla que falla.
+        </description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="eligible" type="Boolean"/>
+            <parameter name="reason"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAndAttributes" value-field="dte"/>
+            <if condition="dte == null"><return error="true" message="DTE no encontrado: ${fiscalTaxDocumentId}"/></if>
+            <if condition="!(dte.fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43'])"><then>
+                <set field="eligible" from="false"/>
+                <set field="reasonCode" value="WrongType"/>
+                <set field="reason" value="El tipo de documento no admite eventos de aceptación/reclamo en el SII."/>
+            </then><else-if condition="dte.formaPagoEnumId in ['Ftdfp-Contado', 'Ftdfp-Gratuita']">
+                <set field="eligible" from="false"/>
+                <set field="reasonCode" value="ContadoOGratuito"/>
+                <set field="reason" value="Documento pagado al contado o gratuito; el SII no admite eventos."/>
+            </else-if><else>
+                <set field="fechaLimiteAccionSii" from="dte.fechaLimiteAccionSii"/>
+                <if condition="fechaLimiteAccionSii == null &amp;&amp; dte.fechaRecepcionSii != null">
+                    <service-call name="mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii" in-map="[fechaRecepcionSii:dte.fechaRecepcionSii]" out-map="limiteMap"/>
+                    <set field="fechaLimiteAccionSii" from="limiteMap.fechaLimiteAccionSii"/>
+                </if>
+                <if condition="fechaLimiteAccionSii != null &amp;&amp; ec.user.nowTimestamp >= fechaLimiteAccionSii"><then>
+                    <set field="eligible" from="false"/>
+                    <set field="reasonCode" value="PlazoVencido"/>
+                    <set field="reason" from="'Plazo para enviar el evento al SII venció el ' + ec.l10n.format(fechaLimiteAccionSii, 'dd/MM/yyyy') + '.'"/>
+                </then><else-if condition="dte.sentRecStatusId in ['Ftd-ReceiverAccept', 'Ftd-ReceiverReject']">
+                    <set field="eligible" from="false"/>
+                    <set field="reasonCode" value="YaAccionada"/>
+                    <if condition="dte.sentRecStatusId == 'Ftd-ReceiverAccept'"><then>
+                        <set field="reason" value="El documento ya fue aceptado; no admite nuevos eventos."/>
+                    </then><else>
+                        <set field="reason" value="El documento ya fue reclamado; no admite nuevos eventos."/>
+                    </else></if>
+                </else-if><else>
+                    <set field="eligible" from="true"/>
+                    <set field="reason" from="null"/>
+                    <set field="reasonCode" from="null"/>
+                </else></if>
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="enviar" noun="ReclamoAcuse">
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+            <parameter name="eventTypeEnumId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="codResp"/>
+            <parameter name="descResp"/>
+            <parameter name="sentRecStatusId"/>
+        </out-parameters>
+        <actions>
+            <service-call name="mchile.sii.dte.DteCommServices.get#DteSiiEventEligibility" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="eligOut"/>
+            <if condition="!eligOut.eligible">
+                <return error="true" message="No es posible enviar el evento: ${eligOut.reason}"/>
+            </if>
+            <entity-find-one entity-name="moqui.basic.Enumeration" value-field="enumEv" auto-field-map="[enumId:eventTypeEnumId]"/>
+            <if condition="enumEv == null || enumEv.enumTypeId != 'SiiDte-Aceptacion_Reclamo'">
+                <return error="true" message="Tipo de evento inválido: ${eventTypeEnumId}"/>
+            </if>
+            <service-call name="mchile.sii.dte.DteConsultaAceptacionReclamoWebServiceServices.ingresar#AceptacionReclamoDoc" out-map="resultMap"
+                          in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, eventTypeEnumId:eventTypeEnumId]" out-map-add-to-existing="false"/>
+            <set field="codResp" from="resultMap.codResp"/>
+            <set field="descResp" from="resultMap.descResp"/>
+            <if condition="resultMap.finished &amp;&amp; resultMap.codResp in ['0', '7']"><then>
+                <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte" for-update="true"/>
+                <if condition="eventTypeEnumId in ['Siidterc-ReclamoContDoc', 'Siidterc-ReclamoFaltaParcial', 'Siidterc-ReclamoFaltaTotal']"><then>
+                    <set field="dte.sentRecStatusId" value="Ftd-ReceiverReject"/>
+                </then><else>
+                    <set field="dte.sentRecStatusId" value="Ftd-ReceiverAccept"/>
+                </else></if>
+                <entity-update value-field="dte"/>
+                <set field="sentRecStatusId" from="dte.sentRecStatusId"/>
+                <message>Evento enviado al SII correctamente: ${descResp}</message>
+            </then><else-if condition="resultMap.codResp == '8'">
+                <return error="true" message="Plazo de 8 días vencido; no es posible enviar el evento al SII."/>
+            </else-if><else-if condition="resultMap.codResp == '11'">
+                <return error="true" message="El DTE ya fue aceptado; no se puede reclamar."/>
+            </else-if><else-if condition="resultMap.codResp == '27'">
+                <return error="true" message="El SII no admite eventos para un DTE pagado al contado o gratuito."/>
+            </else-if><else>
+                <return error="true" message="Error al enviar evento al SII (código ${codResp}): ${descResp}"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="process" noun="IncomingDteMessage">
         <implements service="org.moqui.EmailServices.process#EmailEca"/>
         <actions>
