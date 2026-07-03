@@ -11,6 +11,14 @@ Each contract is a YAML file in this directory. Lifecycle: `draft` → `document
 
 ## Contracts
 
+### Feature-authored contracts (`/contract-author`)
+
+Contracts authored alongside a feature (not from a discovery pass).
+
+| Slug | Kind | Status | Description |
+|------|------|--------|-------------|
+| `dte-sii-event-eligibility` | domain-invariant | documented | Whether a received DTE may take an SII aceptación/reclamo event (doc-type 33/34/43 · not contado/gratuito · within 8-day plazo · not already actioned) and the receiver-response status it produces. Canonical read: `get#DteSiiEventEligibility`. Related: `dte-cedible-eligibility` (commercial-acceptance side, `is#AcceptanceEligibleDteType`) and `dte-sent-rec-status` (`get#TieneReclamos`). Downstream: moit-dte `DteProcessing` must route through the canonical read. `documented` until MoquiChile's `validateContracts` gate is wired + the Spock test is green. |
+
 ### Seed contracts (`/contract-bootstrap`)
 
 The three MoquiChile-owned concepts that `/contract-discover` first surfaced in `moit-dte`

@@ -1,0 +1,74 @@
+# Data Contract — authored by /contract-author for the DTE-Terceros immediate reclamo/acuse feature.
+# See standards/backend/data-contracts.md. Owner: MoquiChile (shared component; canonical read + writer
+# + Spock test all live here, so it travels to every project that consumes moqui-chile).
+
+contract: dte-sii-event-eligibility
+kind: domain-invariant
+status: documented                  # documented -> enforced once MoquiChile's validateContracts gate is
+                                    # wired (/contract-bootstrap) AND the Spock test is green.
+description: >
+  Whether a received third-party DTE (mchile.dte.FiscalTaxDocument) may take an SII
+  aceptación/reclamo event, and the receiver-response status it produces. A single canonical rule,
+  written once and consumed by every project (moit on-demand, moit-dte batch).
+
+invariant: >
+  Eligibility of a received DTE for an SII acceptance/reclamo event is determined ONLY by the canonical
+  read mchile.sii.dte.DteCommServices.get#DteSiiEventEligibility, whose rule set is (first failing rule
+  wins): (1) fiscalTaxDocumentTypeEnumId ∈ {Ftdt-33, Ftdt-34, Ftdt-43}; (2) formaPagoEnumId ∉
+  {Ftdfp-Contado, Ftdfp-Gratuita}; (3) within the 8-day plazo, i.e. now < fechaLimiteAccionSii where
+  fechaLimiteAccionSii = fechaRecepcionSii + 9 días (mchile.sii.dte.DteInternalServices.calculate#FechaLimiteAccionSii);
+  (4) sentRecStatusId ∉ {Ftd-ReceiverAccept, Ftd-ReceiverReject}. No screen or service may re-encode any
+  of these constants inline. When an event IS sent, the receiver-response mapping is fixed: reclamos
+  (Siidterc-ReclamoContDoc / Siidterc-ReclamoFaltaParcial / Siidterc-ReclamoFaltaTotal) → Ftd-ReceiverReject;
+  acuse/acepta (Siidterc-Acepta / Siidterc-RecepcionConforme) → Ftd-ReceiverAccept.
+
+structure: >
+  Reads mchile.dte.FiscalTaxDocument.{fiscalTaxDocumentTypeEnumId, formaPagoEnumId, sentRecStatusId}
+  and FiscalTaxDocumentAttributes.{fechaRecepcionSii, fechaLimiteAccionSii} (via the view
+  mchile.dte.FiscalTaxDocumentAndAttributes). Event vocabulary = moqui.basic.Enumeration
+  enumTypeId='SiiDte-Aceptacion_Reclamo' (ACD/ERM/ERG + RCD/RFP/RFT). Deadline auto-populated by the
+  FechaLimiteAccionSii EECA (entity/Dte.eecas.xml) on FiscalTaxDocumentAttributes.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteCommServices.get#DteSiiEventEligibility   # in: fiscalTaxDocumentId; out: eligible, reason, reasonCode
+  consumers:                        # MUST resolve eligibility through the canonical read (no hand-rolled rule set)
+    - "screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml"             # row-actions: get#DteSiiEventEligibility → siiEventEligible/reason
+  downstream_consumers:             # projects that depend on moqui-chile and re-implement the rule set today;
+                                    # they record compliance on their own complies-with.yml (see moit-dte).
+    - "moit-dte: service/moit/dte/DteProcessingServices.xml (DteProcessing applicability: MoitdpUnapplicable / MoitdpContadoOGratuito / MoitdpPastActionPeriod) — MUST route through get#DteSiiEventEligibility, not re-list Ftdt-33/34/43 + contado + plazo"
+
+canonical_writers:                  # the closed set of services that send an SII event AND flip sentRecStatusId
+    - "service/mchile/sii/dte/DteCommServices.xml#enviar#ReclamoAcuse"            # per-document, immediate; guarded by get#DteSiiEventEligibility
+    - "service/mchile/sii/dte/DteCommServices.xml#send#RejectionOfReceviedDtes"   # batch reject of Ftd-ReceiverToReject (legacy immediate)
+    - "service/mchile/sii/dte/DteCommServices.xml#enviar#AceptacionComercial"     # commercial acceptance (positive receiver response)
+forbidden_writes: >
+  No screen/service may re-encode the eligibility rule set (doc-type set, contado/gratuito exclusion,
+  8-day plazo, already-actioned) inline — resolve it through get#DteSiiEventEligibility. No writer may
+  set FiscalTaxDocument.sentRecStatusId to a receiver-response value (Ftd-ReceiverAccept/Ftd-ReceiverReject)
+  outside the canonical writers, and every send must pass the eligibility guard first.
+
+invariants:                         # each id maps to a Spock test method in the enforcement class
+  - id: core-invariant
+    assert: >
+      The SiiDte-Aceptacion_Reclamo enum vocabulary and the Ftd-ReceiverAccept/Ftd-ReceiverReject
+      StatusItems, the Ftdt-33/34/43 doc-type enums and the Ftdfp-Contado/Gratuita forma-pago enums are
+      all seeded, and the canonical read service get#DteSiiEventEligibility is defined and returns the
+      documented {eligible, reason, reasonCode} shape.
+    test: DteSiiEventEligibilityContractTests#coreInvariant
+  - id: rule-set
+    assert: >
+      get#DteSiiEventEligibility returns the correct reasonCode for a crafted DTE per dimension
+      (WrongType, ContadoOGratuito, PlazoVencido, YaAccionada) and eligible=true for a conforming DTE —
+      pinning the canonical rule set so any drift changes the test.
+    test: DteSiiEventEligibilityContractTests#ruleSet
+  - id: writer-routes-through-canonical-read
+    assert: >
+      enviar#ReclamoAcuse refuses to send (and leaves sentRecStatusId unchanged) for a DTE that
+      get#DteSiiEventEligibility marks ineligible — proving the writer routes through the canonical read.
+    test: DteSiiEventEligibilityContractTests#writerRoutesThroughCanonicalRead
+
+enforcement:
+  spock: DteSiiEventEligibilityContractTests
+  gradle: validateContracts         # NOTE: not yet wired for MoquiChile — run /contract-bootstrap here
+  has_invariant_test: true
