@@ -3002,17 +3002,7 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([invoiceId: invoiceId,
                 fiscalTaxDocumentTypeEnumId: "Ftdt-110", sendToSii: false]).call()
         if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
-        dropCedibleContent(gen.fiscalTaxDocumentId as String)
         return gen.fiscalTaxDocumentId
-    }
-
-    /** Export facturas/NCs are NOT cedible (is#CedibleDte). Drop any Ftdct-PdfCedible content the PDF
-        generator attached so these committed test DTEs don't trip the global, cross-class contract
-        scan pdfCedibleContentOnlyForCedibleTypes. Does not affect the amount assertions. */
-    private void dropCedibleContent(String ftdId) {
-        if (!ftdId) return
-        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", ftdId)
-                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-PdfCedible").disableAuthz().deleteAll()
     }
 
     /**
@@ -3042,7 +3032,6 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([
                 invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-112", sendToSii: false]).call()
         if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
-        dropCedibleContent(gen.fiscalTaxDocumentId as String)
         return gen.fiscalTaxDocumentId
     }
 
@@ -3072,5 +3061,22 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         and: "the factura is registered as fully modified (revoked) by the NC — same-currency aggregation"
         ec.entity.find("mchile.dte.FiscalTaxDocumentAttributes").condition("fiscalTaxDocumentId", facturaId)
                 .disableAuthz().one().modificationStatusId == "FtdmsRevoked"
+    }
+
+    def "EXP-103185 - export factura (110) gets Ftdct-Pdf content, never Ftdct-PdfCedible"() {
+        when: "an export factura (110) is generated via generate#DteFromInvoice"
+        String facturaId = buildExportFacturaDte()
+
+        then: "it has a plain PDF content and no cedible PDF content (is#CedibleDte is false for exports)"
+        !ec.message.hasError()
+        facturaId != null
+        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", facturaId)
+                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-Pdf").disableAuthz().count() == 1
+        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", facturaId)
+                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-PdfCedible").disableAuthz().count() == 0
+
+        and: "the canonical read agrees the export DTE is not cedible"
+        !ec.service.sync().name("mchile.sii.dte.DteContentServices.is#CedibleDte")
+                .parameters([fiscalTaxDocumentId: facturaId]).call().isCedible
     }
 }

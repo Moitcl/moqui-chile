@@ -1404,7 +1404,12 @@ if (draft) {
     ec.service.sync().name("create#mchile.dte.FiscalTaxDocumentContent").parameters(createMapBase+[fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf', contentLocation:pdfContentLocation]).call()
     ec.resource.getLocationReference(pdfContentLocation).putBytes(pdfBytes)
 
-    if ((fiscalTaxDocumentTypeEnumId as String) in dteConstituyeVentaTypeList) {
+    // Cedible-PDF eligibility follows the canonical is#CedibleDte read (data contract dte-cedible-eligibility):
+    // only credit facturas (33/34/43/46 con formaPago=Credito) and referenced guías (52) are cedible — NOT
+    // export (110/111/112), contado/gratuita facturas, nor boletas. Mirrors regenerate#Pdf's generateCedible gate.
+    boolean generateCedible = ec.service.sync().name("mchile.sii.dte.DteContentServices.is#CedibleDte")
+            .parameters([fiscalTaxDocumentId:dteEv.fiscalTaxDocumentId]).call().isCedible
+    if (generateCedible) {
         pdfCedibleBytes = ec.service.sync().name("mchile.sii.dte.DteContentServices.generate#Pdf").parameters(
                 [xmlLocation:xmlContentLocation, templatePartyId:issuerPartyId, invoiceMessage:invoiceMessage, draft:draft, formatoPdf:formatoPdf, cedible:true]).call().pdfBytes
         pdfCedibleContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"
