@@ -339,6 +339,8 @@ class DteGenerationTests extends Specification {
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-61", 1000)  // Nota de Crédito
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-39", 10000) // Boleta Electrónica
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-41", 10000) // Boleta Exenta
+        TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-110", 1000) // Factura de Exportación (ticket 103183)
+        TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-112", 1000) // Nota de Crédito de Exportación (ticket 103183)
     }
     
     private void updatePartyDteParamsWithPKCS12Certificate(Map certResult) {
@@ -2957,5 +2959,124 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         }
 
         logger.info("=" * 80)
+    }
+
+    /**
+     * Ticket 103183 — Export NC (Ftdt-112) must carry the SAME foreign-currency amount as the
+     * factura de exportación (Ftdt-110) it modifies, so process#ModificationReferencesForDte
+     * aggregates same-currency amounts. The invoice stays in CLP (accounting); only the DTE amount
+     * (FiscalTaxDocumentAttributes.amount, from totalInvoice) is foreign, keyed off the invoice item's
+     * originCurrencyUomId (generaFactura.groovy:208).
+     *
+     * Reproduces the bug (NC item WITHOUT origin currency -> CLP amount -> negative-total abort) and
+     * validates the fix (NC item WITH origin currency copied -> foreign amount -> modification resolves).
+     */
+    private String buildExportFacturaDte() {
+        // Foreign export receiver: no Chilean RUT + non-Chilean address -> get#ReceiverInfo export path.
+        String recvId = "TEST_EXP_RECV_${System.currentTimeMillis()}"
+        ec.service.sync().name("create#mantle.party.Party").parameters([partyId: recvId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.Organization").parameters([partyId: recvId, organizationName: "Intercoastal Marine Inc."]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole").parameters([partyId: recvId, roleTypeId: "Customer"]).call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification").parameters([partyId: recvId, partyIdTypeEnumId: "PtidForeignIdentificationCard", idValue: "45720-46-301143"]).call()
+        ec.service.sync().name("create#mchile.dte.PartyGiro").parameters([giroId: recvId + "-GIRO", partyId: recvId, isPrimary: "Y", description: "Servicios Maritimos Internacionales"]).call()
+        Map addr = ec.service.sync().name("mantle.party.ContactServices.create#PostalAddress").parameters([address1: "Av. Samuel Lewis C. 55", city: "Panama", countryGeoId: "PAN"]).call()
+        ["PostalPrimary", "PostalBilling", "PostalTax"].each { purpose ->
+            ec.service.sync().name("create#mantle.party.contact.PartyContactMech").parameters([partyId: recvId, contactMechId: addr.contactMechId, contactMechPurposeId: purpose, fromDate: ec.user.nowTimestamp]).call()
+        }
+        String storeId = "TEST_EXP_STORE_${System.currentTimeMillis()}"
+        ec.service.sync().name("create#mantle.product.store.ProductStore").parameters([productStoreId: storeId, storeName: "Test Export Store", defaultLocale: "es_CL"]).call()
+
+        // Order in foreign currency (USD); item value 228 (SET 4830148-3 style).
+        Map ord = ec.service.sync().name("mantle.order.OrderServices.create#Order").parameters([orderName: "TEST EXP 103183",
+                vendorPartyId: testIssuerPartyId, customerPartyId: recvId, productStoreId: storeId, currencyUomId: "USD"]).call()
+        String orderId = ord.orderId; String orderPartSeqId = ord.orderPartSeqId
+        ec.service.sync().name("mantle.order.OrderServices.create#OrderItem").parameters([orderId: orderId, orderPartSeqId: orderPartSeqId,
+                itemDescription: "ALOJAMIENTO HABITACIONES", quantity: 1, unitAmount: 228, productId: testProductId]).call()
+        ec.service.sync().name("mantle.order.OrderServices.place#Order").parameters([orderId: orderId]).call()
+        ec.service.sync().name("mantle.order.OrderServices.update#OrderStatus").parameters([orderId: orderId, statusId: "OrderApproved"]).call()
+        // CLP invoice with foreign-origin items (exchangeRate 900 CLP/USD).
+        Map inv = ec.service.sync().name("mchile.InvoiceServices.create#EntireOrderPartInvoice").parameters([orderId: orderId, orderPartSeqId: orderPartSeqId,
+                statusId: "InvoiceFinalized", exchangeRate: 900]).call()
+        String invoiceId = inv.invoiceId
+        createdInvoiceIds.add(invoiceId)
+        Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([invoiceId: invoiceId,
+                fiscalTaxDocumentTypeEnumId: "Ftdt-110", sendToSii: false]).call()
+        if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        return gen.fiscalTaxDocumentId
+    }
+
+    /**
+     * Build an export NC (Ftdt-112) from the export factura, mirroring the certification path
+     * (create#CreditMemoFromExistingDte with copyItemsFromReference=false, then create#InvoiceItem).
+     * When withOriginCurrency is true it copies the referenced item's origin-currency fields — the
+     * ticket-103183 fix — so the NC DTE is emitted in foreign currency (invoice stays CLP).
+     */
+    private String buildExportNcDte(String facturaFtdId, boolean withOriginCurrency) {
+        EntityValue factura = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", facturaFtdId).disableAuthz().one()
+        Map cm = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.create#CreditMemoFromExistingDte").parameters([
+                issuerPartyId: factura.issuerPartyId, fiscalTaxDocumentNumber: factura.fiscalTaxDocumentNumber,
+                fiscalTaxDocumentTypeEnumId: "Ftdt-110", razonReferencia: "DEVOLUCION DE MERCADERIA", checkAcceptedBySii: false]).call()
+        String ncInvoiceId = cm.invoiceId
+        createdInvoiceIds.add(ncInvoiceId)
+        EntityValue refItem = ec.entity.find("mantle.account.invoice.InvoiceItem")
+                .condition("invoiceId", factura.invoiceId).condition("itemTypeEnumId", "in", ["ItemServiceProduct", "ItemProduct"]).disableAuthz().list().first()
+        Map ncItemMap = [invoiceId: ncInvoiceId, quantity: 1, description: refItem.description, amount: refItem.amount, itemTypeEnumId: "ItemProduct"]
+        if (withOriginCurrency && refItem.originCurrencyUomId) {
+            ncItemMap.originCurrencyUomId = refItem.originCurrencyUomId
+            ncItemMap.originAmount = refItem.originAmount
+            ncItemMap.originCurrencyExchangeRateTypeEnumId = refItem.originCurrencyExchangeRateTypeEnumId
+            ncItemMap.originCurrencyExchangeRateDate = refItem.originCurrencyExchangeRateDate
+        }
+        ec.service.sync().name("mantle.account.InvoiceServices.create#InvoiceItem").parameters(ncItemMap).call()
+        ec.service.sync().name("update#mantle.account.invoice.Invoice").parameters([invoiceId: ncInvoiceId, statusId: "InvoiceApproved"]).call()
+        Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([
+                invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-112", sendToSii: false]).call()
+        if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        return gen.fiscalTaxDocumentId
+    }
+
+    def "EXP-103183 - export factura (110) DTE amount is in foreign currency, not CLP"() {
+        when:
+        String facturaId = buildExportFacturaDte()
+
+        then: "the DTE amount is the foreign total (228), not the CLP equivalent (205200)"
+        !ec.message.hasError()
+        facturaId != null
+        (getDteAttributes(facturaId).montoTotal as BigDecimal) == 228
+    }
+
+    def "EXP-103183 - export NC (112) inherits factura foreign currency; modification resolves (fix)"() {
+        given: "an export factura (110) with foreign-origin invoice items"
+        String facturaId = buildExportFacturaDte()
+        assert !ec.message.hasError()
+
+        when: "an export NC (112) is generated with the referenced item's origin currency copied (the fix)"
+        String ncId = buildExportNcDte(facturaId, true)
+
+        then: "generation does NOT abort, and the NC DTE amount is foreign (228), matching the factura"
+        !ec.message.hasError()
+        ncId != null
+        (getDteAttributes(ncId).montoTotal as BigDecimal) == 228
+
+        and: "the factura is registered as fully modified (revoked) by the NC — same-currency aggregation"
+        ec.entity.find("mchile.dte.FiscalTaxDocumentAttributes").condition("fiscalTaxDocumentId", facturaId)
+                .disableAuthz().one().modificationStatusId == "FtdmsRevoked"
+    }
+
+    def "EXP-103185 - export factura (110) gets Ftdct-Pdf content, never Ftdct-PdfCedible"() {
+        when: "an export factura (110) is generated via generate#DteFromInvoice"
+        String facturaId = buildExportFacturaDte()
+
+        then: "it has a plain PDF content and no cedible PDF content (is#CedibleDte is false for exports)"
+        !ec.message.hasError()
+        facturaId != null
+        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", facturaId)
+                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-Pdf").disableAuthz().count() == 1
+        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", facturaId)
+                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-PdfCedible").disableAuthz().count() == 0
+
+        and: "the canonical read agrees the export DTE is not cedible"
+        !ec.service.sync().name("mchile.sii.dte.DteContentServices.is#CedibleDte")
+                .parameters([fiscalTaxDocumentId: facturaId]).call().isCedible
     }
 }
