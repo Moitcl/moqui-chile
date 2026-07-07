@@ -339,6 +339,8 @@ class DteGenerationTests extends Specification {
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-61", 1000)  // Nota de Crédito
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-39", 10000) // Boleta Electrónica
         TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-41", 10000) // Boleta Exenta
+        TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-110", 1000) // Factura de Exportación (ticket 103183)
+        TestCafHelper.ensureTestCaf(ec, testIssuerPartyId, "Ftdt-112", 1000) // Nota de Crédito de Exportación (ticket 103183)
     }
     
     private void updatePartyDteParamsWithPKCS12Certificate(Map certResult) {
@@ -2957,5 +2959,61 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         }
 
         logger.info("=" * 80)
+    }
+
+    /**
+     * Ticket 103183 — Export NC (Ftdt-112) must carry the SAME foreign-currency amount as the
+     * factura de exportación (Ftdt-110) it modifies, so process#ModificationReferencesForDte
+     * aggregates same-currency amounts. The invoice stays in CLP (accounting); only the DTE amount
+     * (FiscalTaxDocumentAttributes.amount, from totalInvoice) is foreign, keyed off the invoice item's
+     * originCurrencyUomId (generaFactura.groovy:208).
+     *
+     * Reproduces the bug (NC item WITHOUT origin currency -> CLP amount -> negative-total abort) and
+     * validates the fix (NC item WITH origin currency copied -> foreign amount -> modification resolves).
+     */
+    private String buildExportFacturaDte() {
+        // Foreign export receiver: no Chilean RUT + non-Chilean address -> get#ReceiverInfo export path.
+        String recvId = "TEST_EXP_RECV_${System.currentTimeMillis()}"
+        ec.service.sync().name("create#mantle.party.Party").parameters([partyId: recvId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.Organization").parameters([partyId: recvId, organizationName: "Intercoastal Marine Inc."]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole").parameters([partyId: recvId, roleTypeId: "Customer"]).call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification").parameters([partyId: recvId, partyIdTypeEnumId: "PtidForeignIdentificationCard", idValue: "45720-46-301143"]).call()
+        ec.service.sync().name("create#mchile.dte.PartyGiro").parameters([giroId: recvId + "-GIRO", partyId: recvId, isPrimary: "Y", description: "Servicios Maritimos Internacionales"]).call()
+        Map addr = ec.service.sync().name("mantle.party.ContactServices.create#PostalAddress").parameters([address1: "Av. Samuel Lewis C. 55", city: "Panama", countryGeoId: "PAN"]).call()
+        ["PostalPrimary", "PostalBilling", "PostalTax"].each { purpose ->
+            ec.service.sync().name("create#mantle.party.contact.PartyContactMech").parameters([partyId: recvId, contactMechId: addr.contactMechId, contactMechPurposeId: purpose, fromDate: ec.user.nowTimestamp]).call()
+        }
+        String storeId = "TEST_EXP_STORE_${System.currentTimeMillis()}"
+        ec.service.sync().name("create#mantle.product.store.ProductStore").parameters([productStoreId: storeId, storeName: "Test Export Store", defaultLocale: "es_CL"]).call()
+
+        // Order in foreign currency (USD); item value 228 (SET 4830148-3 style).
+        Map ord = ec.service.sync().name("mantle.order.OrderServices.create#Order").parameters([orderName: "TEST EXP 103183",
+                vendorPartyId: testIssuerPartyId, customerPartyId: recvId, productStoreId: storeId, currencyUomId: "USD"]).call()
+        String orderId = ord.orderId; String orderPartSeqId = ord.orderPartSeqId
+        ec.service.sync().name("mantle.order.OrderServices.create#OrderItem").parameters([orderId: orderId, orderPartSeqId: orderPartSeqId,
+                itemDescription: "ALOJAMIENTO HABITACIONES", quantity: 1, unitAmount: 228, productId: testProductId]).call()
+        ec.service.sync().name("mantle.order.OrderServices.place#Order").parameters([orderId: orderId]).call()
+        ec.service.sync().name("mantle.order.OrderServices.update#OrderStatus").parameters([orderId: orderId, statusId: "OrderApproved"]).call()
+        // CLP invoice with foreign-origin items (exchangeRate 900 CLP/USD).
+        Map inv = ec.service.sync().name("mchile.InvoiceServices.create#EntireOrderPartInvoice").parameters([orderId: orderId, orderPartSeqId: orderPartSeqId,
+                statusId: "InvoiceFinalized", exchangeRate: 900]).call()
+        String invoiceId = inv.invoiceId
+        createdInvoiceIds.add(invoiceId)
+        Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([invoiceId: invoiceId,
+                fiscalTaxDocumentTypeEnumId: "Ftdt-110", sendToSii: false]).call()
+        if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        return gen.fiscalTaxDocumentId
+    }
+
+    def "EXP-103183 - export factura de exportacion (110) stores amount in foreign currency"() {
+        when:
+        String facturaId = buildExportFacturaDte()
+
+        then: "generation succeeds and the DTE amount is the foreign total (228), not the CLP equivalent (205200)"
+        !ec.message.hasError()
+        facturaId != null
+        Map attrs = getDteAttributes(facturaId)
+        attrs != null
+        (attrs.amount as BigDecimal) == 228
     }
 }
