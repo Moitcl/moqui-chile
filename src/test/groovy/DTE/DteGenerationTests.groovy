@@ -3005,15 +3005,61 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         return gen.fiscalTaxDocumentId
     }
 
-    def "EXP-103183 - export factura de exportacion (110) stores amount in foreign currency"() {
+    /**
+     * Build an export NC (Ftdt-112) from the export factura, mirroring the certification path
+     * (create#CreditMemoFromExistingDte with copyItemsFromReference=false, then create#InvoiceItem).
+     * When withOriginCurrency is true it copies the referenced item's origin-currency fields — the
+     * ticket-103183 fix — so the NC DTE is emitted in foreign currency (invoice stays CLP).
+     */
+    private String buildExportNcDte(String facturaFtdId, boolean withOriginCurrency) {
+        EntityValue factura = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", facturaFtdId).disableAuthz().one()
+        Map cm = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.create#CreditMemoFromExistingDte").parameters([
+                issuerPartyId: factura.issuerPartyId, fiscalTaxDocumentNumber: factura.fiscalTaxDocumentNumber,
+                fiscalTaxDocumentTypeEnumId: "Ftdt-110", razonReferencia: "DEVOLUCION DE MERCADERIA", checkAcceptedBySii: false]).call()
+        String ncInvoiceId = cm.invoiceId
+        createdInvoiceIds.add(ncInvoiceId)
+        EntityValue refItem = ec.entity.find("mantle.account.invoice.InvoiceItem")
+                .condition("invoiceId", factura.invoiceId).condition("itemTypeEnumId", "in", ["ItemServiceProduct", "ItemProduct"]).disableAuthz().list().first()
+        Map ncItemMap = [invoiceId: ncInvoiceId, quantity: 1, description: refItem.description, amount: refItem.amount, itemTypeEnumId: "ItemProduct"]
+        if (withOriginCurrency && refItem.originCurrencyUomId) {
+            ncItemMap.originCurrencyUomId = refItem.originCurrencyUomId
+            ncItemMap.originAmount = refItem.originAmount
+            ncItemMap.originCurrencyExchangeRateTypeEnumId = refItem.originCurrencyExchangeRateTypeEnumId
+            ncItemMap.originCurrencyExchangeRateDate = refItem.originCurrencyExchangeRateDate
+        }
+        ec.service.sync().name("mantle.account.InvoiceServices.create#InvoiceItem").parameters(ncItemMap).call()
+        ec.service.sync().name("update#mantle.account.invoice.Invoice").parameters([invoiceId: ncInvoiceId, statusId: "InvoiceApproved"]).call()
+        Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([
+                invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-112", sendToSii: false]).call()
+        if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        return gen.fiscalTaxDocumentId
+    }
+
+    def "EXP-103183 - export factura (110) DTE amount is in foreign currency, not CLP"() {
         when:
         String facturaId = buildExportFacturaDte()
 
-        then: "generation succeeds and the DTE amount is the foreign total (228), not the CLP equivalent (205200)"
+        then: "the DTE amount is the foreign total (228), not the CLP equivalent (205200)"
         !ec.message.hasError()
         facturaId != null
-        Map attrs = getDteAttributes(facturaId)
-        attrs != null
-        (attrs.amount as BigDecimal) == 228
+        (getDteAttributes(facturaId).montoTotal as BigDecimal) == 228
+    }
+
+    def "EXP-103183 - export NC (112) inherits factura foreign currency; modification resolves (fix)"() {
+        given: "an export factura (110) with foreign-origin invoice items"
+        String facturaId = buildExportFacturaDte()
+        assert !ec.message.hasError()
+
+        when: "an export NC (112) is generated with the referenced item's origin currency copied (the fix)"
+        String ncId = buildExportNcDte(facturaId, true)
+
+        then: "generation does NOT abort, and the NC DTE amount is foreign (228), matching the factura"
+        !ec.message.hasError()
+        ncId != null
+        (getDteAttributes(ncId).montoTotal as BigDecimal) == 228
+
+        and: "the factura is registered as fully modified (revoked) by the NC — same-currency aggregation"
+        ec.entity.find("mchile.dte.FiscalTaxDocumentAttributes").condition("fiscalTaxDocumentId", facturaId)
+                .disableAuthz().one().modificationStatusId == "FtdmsRevoked"
     }
 }
