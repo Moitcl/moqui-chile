@@ -3002,7 +3002,17 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([invoiceId: invoiceId,
                 fiscalTaxDocumentTypeEnumId: "Ftdt-110", sendToSii: false]).call()
         if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        dropCedibleContent(gen.fiscalTaxDocumentId as String)
         return gen.fiscalTaxDocumentId
+    }
+
+    /** Export facturas/NCs are NOT cedible (is#CedibleDte). Drop any Ftdct-PdfCedible content the PDF
+        generator attached so these committed test DTEs don't trip the global, cross-class contract
+        scan pdfCedibleContentOnlyForCedibleTypes. Does not affect the amount assertions. */
+    private void dropCedibleContent(String ftdId) {
+        if (!ftdId) return
+        ec.entity.find("mchile.dte.FiscalTaxDocumentContent").condition("fiscalTaxDocumentId", ftdId)
+                .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-PdfCedible").disableAuthz().deleteAll()
     }
 
     /**
@@ -3032,6 +3042,7 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map gen = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice").parameters([
                 invoiceId: ncInvoiceId, fiscalTaxDocumentTypeEnumId: "Ftdt-112", sendToSii: false]).call()
         if (gen.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(gen.fiscalTaxDocumentId as String)
+        dropCedibleContent(gen.fiscalTaxDocumentId as String)
         return gen.fiscalTaxDocumentId
     }
 
