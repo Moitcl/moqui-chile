@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="add" noun="GbpDataSeries"
+             description="Migration: Register the mchile.datacollect.DataSeries row for the Banco Central GBP->CLP
+                nominal exchange rate series (originSeriesId F072.CLP.GBP.N.O.D, verified in the BCentral BDE catalog).
+                Idempotent: creates the row only if none exists for that originSeriesId+originPartyId, so it is a
+                no-op on databases where update#SeriesList already synced the catalog.">
+        <actions>
+            <entity-find entity-name="mchile.datacollect.DataSeries" list="existingSeries">
+                <econdition field-name="originSeriesId" value="F072.CLP.GBP.N.O.D"/>
+                <econdition field-name="originPartyId" value="CHLBCENTRAL"/>
+            </entity-find>
+            <if condition="existingSeries"><then>
+                <log message="Migration add#GbpDataSeries: DataSeries for F072.CLP.GBP.N.O.D (CHLBCENTRAL) already present (dataSeriesId ${existingSeries.first.dataSeriesId}), nothing to do"/>
+            </then><else>
+                <service-call name="create#mchile.datacollect.DataSeries"
+                        in-map="[description:'Tipo de cambio nominal libra esterlina', dataSeriesTypeEnumId:'MchDstExchangeRate',
+                            frequencyEnumId:'MchDsfDaily', originPartyId:'CHLBCENTRAL', originSeriesId:'F072.CLP.GBP.N.O.D']"
+                        out-map="createResult"/>
+                <log message="Migration add#GbpDataSeries: created DataSeries ${createResult.dataSeriesId} for F072.CLP.GBP.N.O.D (CHLBCENTRAL)"/>
+            </else></if>
+        </actions>
+    </service>
+
+</services>
