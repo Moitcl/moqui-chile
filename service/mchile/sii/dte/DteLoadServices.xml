@@ -16,6 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="load" noun="DteFromDom" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/loadDteFromDom.groovy">
         <in-parameters>
+            <parameter name="defaultEncoding"><description>Opt-in: charset to use when a DTE has no XML declaration (e.g. ISO-8859-1 for prolog-less issued DTEs). Null = auto-detect (default, unchanged).</description></parameter>
+            <parameter name="forceEncoding" type="Boolean" default="false"><description>Apply defaultEncoding even when the document declares its own encoding.</description></parameter>
             <parameter name="createUnknownIssuer" default="true" type="Boolean"/>
             <parameter name="requireIssuerInternalOrg" default="false" type="Boolean"/>
             <parameter name="createUnknownReceiver" default="false" type="Boolean"/>
@@ -89,6 +91,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="load" noun="DteFromFile">
         <description>Load DTE from XML file (XML, EnvioDTE or ZIP file including several of them)</description>
         <in-parameters>
+            <parameter name="defaultEncoding"><description>Opt-in: charset to use when a DTE has no XML declaration (e.g. ISO-8859-1 for prolog-less issued DTEs). Null = auto-detect (default, unchanged).</description></parameter>
+            <parameter name="forceEncoding" type="Boolean" default="false"><description>Apply defaultEncoding even when the document declares its own encoding.</description></parameter>
             <parameter name="createUnknownIssuer" default="true" type="Boolean"/>
             <parameter name="requireIssuerInternalOrg" default="false" type="Boolean"/>
             <parameter name="createUnknownReceiver" default="false" type="Boolean"/>
@@ -144,17 +148,38 @@ along with this software (see the LICENSE.md file). If not, see
                     </then><else-if condition="xmlFileEntry?.name =~ /^__MACOSX\//">
                         <continue/>
                     </else-if><else-if condition="xmlFileEntry?.name ==~ /^.*\.[Xx][Mm][Ll]$/ &amp;&amp; !(xmlFileEntry.name.startsWith('.'))">
+                        <set field="xml" from="zipInputStream.readAllBytes()"/>
+                        <if condition="xml == null || xml.length == 0">
+                            <log message="Skipping empty (0-byte) xml file: ${xmlFileEntry?.name}"/>
+                            <set field="filesSkipped" from="filesSkipped+1"/>
+                            <continue/>
+                        </if>
                         <set field="filesProcessed" from="filesProcessed+1"/>
                         <log message="Processing file ${filesProcessed}: ${xmlFileEntry.name}"/>
-                        <set field="xml" from="zipInputStream.readAllBytes()"/>
-                        <service-call name="mchile.sii.dte.DteLoadServices.load#DteFromXmlFile" in-map="context" out-map="fileResult" out-map-add-to-existing="false"/>
-                        <set field="amountImportedOk" from="amountImportedOk + (fileResult.amountImportedOk ?: 0)"/>
-                        <set field="amountImportedWithDiscrepancies" from="amountImportedWithDiscrepancies + (fileResult.amountImportedWithDiscrepancies ?: 0)"/>
-                        <set field="amountRejected" from="amountRejected + (fileResult.amountRejected ?: 0)"/>
-                        <set field="importedEnvios" from="importedEnvios + (fileResult.amountRejected ?: 0)"/>
-                        <if condition="fileResult.envioIdList">
-                            <script>envioIdList.addAll(fileResult.envioIdList)</script>
-                        </if>
+                        <!-- Per-entry isolation: each XML runs in its OWN transaction so a bad/corrupt
+                             document is counted as rejected and the batch continues, instead of one failure
+                             poisoning the shared transaction and aborting the whole ZIP / bulk run. -->
+                        <script><![CDATA[
+                            try {
+                                def fileResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromXmlFile")
+                                        .parameters(context).requireNewTransaction(true).call()
+                                if (ec.message.hasError()) {
+                                    ec.logger.error("DTE rechazada (errores) ${xmlFileEntry.name}: ${ec.message.errors}")
+                                    ec.message.clearErrors()
+                                    amountRejected = (amountRejected ?: 0) + 1
+                                } else {
+                                    amountImportedOk = (amountImportedOk ?: 0) + (fileResult.amountImportedOk ?: 0)
+                                    amountImportedWithDiscrepancies = (amountImportedWithDiscrepancies ?: 0) + (fileResult.amountImportedWithDiscrepancies ?: 0)
+                                    amountRejected = (amountRejected ?: 0) + (fileResult.amountRejected ?: 0)
+                                    importedEnvios = (importedEnvios ?: 0) + (fileResult.importedEnvios ?: 0)
+                                    if (fileResult.envioIdList) envioIdList.addAll(fileResult.envioIdList)
+                                }
+                            } catch (Throwable t) {
+                                ec.logger.error("DTE rechazada (excepción) ${xmlFileEntry.name}: ${t.message}")
+                                ec.message.clearErrors()
+                                amountRejected = (amountRejected ?: 0) + 1
+                            }
+                        ]]></script>
                     </else-if><else>
                         <log message="Skipping non-xml file: ${xmlFileEntry?.name}"/>
                         <set field="filesSkipped" from="filesSkipped+1"/>
@@ -178,6 +203,8 @@ along with this software (see the LICENSE.md file). If not, see
             Carga DTE recibida al sistema y llama a servicio que crea orden de compra + invoice correspondiente
         </description>
         <in-parameters>
+            <parameter name="defaultEncoding"><description>Opt-in: charset to use when a DTE has no XML declaration (e.g. ISO-8859-1 for prolog-less issued DTEs). Null = auto-detect (default, unchanged).</description></parameter>
+            <parameter name="forceEncoding" type="Boolean" default="false"><description>Apply defaultEncoding even when the document declares its own encoding.</description></parameter>
             <parameter name="createUnknownIssuer" default="true" type="Boolean"/>
             <parameter name="requireIssuerInternalOrg" default="false" type="Boolean"/>
             <parameter name="createUnknownReceiver" default="false" type="Boolean"/>
@@ -263,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (xmlBytes) {
                     org.w3c.dom.Document doc = null
                     try {
-                        doc = MoquiDTEUtils.parseDocument(xmlBytes)
+                        doc = MoquiDTEUtils.parseDocument(xmlBytes, defaultEncoding, (forceEncoding ?: false) as boolean)
                     } catch (Exception e) {
                         ec.logger.error("Error Parsing document: ${e.message}")
                         throw new org.moqui.BaseException(e)
