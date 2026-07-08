@@ -681,7 +681,7 @@ xmlBuilder.Encabezado() {
         if (formaPago)
             FmaPago(formaPago)
         if (condicionesComercialesExportacionMap?.formaPagoExportacion)
-            FmaPagoExp(condicionesComercialesExportacionMap?.formaPagoExportacion)
+            FmaPagExp(condicionesComercialesExportacionMap?.formaPagoExportacion)
         if (fechaCancelacion)
             FchCancel(ec.l10n.format(fechaCancelacion, 'yyyy-MM-dd'))
         if (montoCancelacion)
