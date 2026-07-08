@@ -127,6 +127,26 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="geoId" value="CHL"/>
             </entity-find>
             <if condition="!comunaList">
+                <!-- Accent/case-insensitive fallback: SII address comunas frequently omit accents or use
+                     uppercase (e.g. "ESTACION CENTRAL" vs "Estación Central", "NUNOA" vs "Ñuñoa"). Fold
+                     diacritics + case + spacing and compare against all Chilean comunas in-memory. Only runs
+                     on the miss path, so the exact/ignore-case fast path above is unchanged. -->
+                <set field="normInput" from="java.text.Normalizer.normalize(comunaName, java.text.Normalizer.Form.NFD).replaceAll(/\p{InCombiningDiacriticalMarks}+/, '').toLowerCase().trim().replaceAll(/\s+/, ' ')"/>
+                <if condition="normInput">
+                    <entity-find entity-name="moqui.basic.GeoAssocAndToDetail" list="allComunaList" cache="true">
+                        <econdition field-name="geoTypeEnumId" value="GEOT_MUNICIPALITY"/>
+                        <econdition field-name="geoAssocTypeEnumId" value="GAT_REGIONS"/>
+                        <econdition field-name="geoId" value="CHL"/>
+                    </entity-find>
+                    <iterate list="allComunaList" entry="comunaCandidate">
+                        <set field="normName" from="java.text.Normalizer.normalize(comunaCandidate.geoName, java.text.Normalizer.Form.NFD).replaceAll(/\p{InCombiningDiacriticalMarks}+/, '').toLowerCase().trim().replaceAll(/\s+/, ' ')"/>
+                        <if condition="normName == normInput">
+                            <log message="Comuna '${comunaName}' resuelta como '${comunaCandidate.geoName}' (coincidencia sin acentos/mayúsculas)"/>
+                            <set field="geoId" from="comunaCandidate.toGeoId"/>
+                            <return/>
+                        </if>
+                    </iterate>
+                </if>
                 <if condition="errorWhenNotFound"><then>
                     <return error="true" message="No se encuentra comuna ${comunaName}"/>
                 </then><else>
