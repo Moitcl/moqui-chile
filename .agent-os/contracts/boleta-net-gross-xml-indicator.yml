@@ -1,0 +1,57 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Distinct from invoice-gross-net-mode: that contract governs the PERSISTED Invoice.montosBrutos
+# flag and its semantic effects (tax recalc / NC-ND inheritance). THIS contract governs the SII XML
+# wire element (IndMntNeto / MntBruto) that encodes the same fact on the import/export boundary.
+# Both writers and the reader live in MoquiChile, so this is its home.
+
+contract: boleta-net-gross-xml-indicator
+kind: domain-invariant
+status: enforced
+description: >
+  The SII DTE XML net/gross indicator (Encabezado/IndMntNeto='2' for net boletas type 39;
+  Encabezado/IdDoc/MntBruto='1' for gross facturas/others) is the wire-level encoding of
+  Invoice.montosBrutos, written when emitting a DTE and parsed back when importing one.
+invariant: >
+  On emit, the indicator element is written from the gross/net mode boolean: a net-amount XML (type 39)
+  carries IndMntNeto=2; a gross-amount XML (factura and others) carries MntBruto=1; the element is
+  OMITTED when not applicable (never written as 0). On import, montosBrutos is parsed from exactly these
+  elements: for boletas (type 39) montosBrutos = NOT(IndMntNeto=='2'); for all other types
+  montosBrutos = (MntBruto=='1'). The parsed value feeds Invoice.montosBrutos (round-trip consistency
+  with invoice-gross-net-mode).
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteLoadServices.parse#Dte    # EXISTS (DteLoadServices.xml:483-534, script groovy/parseDte.groovy) — returns out-param montosBrutos, derived from the indicator at parseDte.groovy:87-95
+  consumers:
+    - service/mchile/sii/dte/groovy/parseDte.groovy   # :87-95 derive montosBrutos from IndMntNeto (boleta-39) / MntBruto (others), type fallback when absent
+canonical_writers:
+  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice   # via groovy/generaBoleta.groovy (IndMntNeto) and groovy/generaFactura.groovy (MntBruto)
+forbidden_writes: >
+  No emitter may write IndMntNeto/MntBruto with a literal 0 or from any source other than the
+  generarXmlMontosNetos / generarXmlMontosBrutos mode booleans (which derive from Invoice.montosBrutos).
+  No importer may re-derive gross/net mode from DTE type alone when the indicator element is present;
+  parse the element (type-based fallback only when the element is absent, per parseDte.groovy).
+invariants:
+  - id: emit-net-boleta-sets-indmntneto-2
+    assert: A net-amount boleta (type 39) XML carries Encabezado/IndMntNeto=2 and omits it otherwise (never 0).
+    test: BoletaNetGrossXmlIndicatorContractTests#emitNetBoletaSetsIndMntNeto2
+  - id: emit-gross-factura-sets-mntbruto-1
+    assert: A gross-amount factura/other XML carries IdDoc/MntBruto=1 and omits it otherwise (never 0).
+    test: BoletaNetGrossXmlIndicatorContractTests#emitGrossFacturaSetsMntBruto1
+  - id: import-parses-indicator-to-montosbrutos
+    assert: Importing a DTE sets montosBrutos from the indicator (boleta-39 IndMntNeto=='2' => net; else MntBruto=='1' => gross), round-tripping with Invoice.montosBrutos.
+    test: BoletaNetGrossXmlIndicatorContractTests#importParsesIndicatorToMontosBrutos
+
+findings:
+  - LATENT PATH MISMATCH (found 2026-06-22, NOT fixed — flagged for SII-schema verification): the EMITTER
+    writes IndMntNeto under Encabezado/IdDoc (generaBoleta.groovy:333-334, inside the IdDoc{} block) but the
+    PARSER reads it as a DIRECT child of Encabezado (parseDte.groovy:88, `encabezado.IndMntNeto`, NOT
+    `encabezado.IdDoc.IndMntNeto`). So a NET boleta emitted by this code would NOT round-trip on re-import:
+    parse#Dte would miss IndMntNeto and fall back to gross. This is currently DORMANT — boletas always run in
+    gross mode in the normal flow (generate#DteFromInvoice forces useGrossMode=true for boletas, so
+    generarXmlMontosNetos is false and IndMntNeto is never emitted). MntBruto is read under IdDoc on both
+    sides, so facturas are consistent. Fixing requires confirming the SII boleta schema's correct location for
+    IndMntNeto before touching emitted XML — out of scope for enforcement. The contract test asserts each side
+    against the path that side actually uses (so it documents, not masks, the mismatch).
+enforcement:
+  spock: BoletaNetGrossXmlIndicatorContractTests
+  gradle: validateContracts

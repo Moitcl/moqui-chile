@@ -1,0 +1,59 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: fiscal-tax-document-issued-status
+kind: domain-invariant
+status: enforced
+description: >
+  The issuance lifecycle of mchile.dte.FiscalTaxDocument.statusId (StatusType
+  FiscalTaxDocumentStatus: Ftd-NotIssued / Ftd-Issued / Ftd-Cancelled / Ftd-Blocked /
+  Ftd-LocallyUnknown, entity/DteEntities.xml:131-143). 'Ftd-Issued' is the single gate for
+  envio / validation / RCOF / content download / libro inclusion / delete; libro/RCOF
+  inclusion is exactly statusId IN ['Ftd-Issued','Ftd-Cancelled'].
+invariant: >
+  FiscalTaxDocument.statusId is always a defined StatusItem of statusTypeId='FiscalTaxDocumentStatus'.
+  The send/validate/content gate is statusId == 'Ftd-Issued'; the libro/RCOF inclusion set is exactly
+  statusId IN ['Ftd-Issued','Ftd-Cancelled']. Both sets are single-sourced by the canonical read.
+  Every statusId the canonical writers assign is a defined member, and transitions follow the
+  FiscalTaxDocumentStatus 'Default' StatusFlowTransition graph (entity/DteEntities.xml:137-143).
+  Reader gates legitimately use two distinct subsets (the single 'Ftd-Issued' gate vs the libro pair) —
+  the contract does NOT force them equal, only that each references defined statuses and the libro
+  readers use exactly the pair.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInfoServices.get#IssuedFiscalTaxDocumentStatusGroups   # out: statusGroups = [ISSUED:['Ftd-Issued'], LIBRO:['Ftd-Issued','Ftd-Cancelled']]
+  consumers:
+    # Single 'Ftd-Issued' gate:
+    - service/mchile/sii/dte/DteEnvioServices.xml          # :36, :120
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml # :412
+    - service/mchile/sii/dte/DteValidationServices.xml     # :45, :159
+    - service/mchile/sii/dte/DteContentServices.xml        # :105, :131
+    - service/mchile/sii/dte/DteCommServices.xml           # :1790
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml              # :74
+    # Libro/RCOF pair IN ['Ftd-Issued','Ftd-Cancelled']:
+    - service/mchile/sii/dte/DteRcofServices.xml           # :78, :233 (pair); :120/:155/:276 split issued/cancelled
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy   # :55 IN ['Ftd-Issued','Ftd-Cancelled']
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy # :45 IN ['Ftd-Issued','Ftd-Cancelled']
+canonical_writers:
+  # Only these set FiscalTaxDocument.statusId, along a defined 'Default' transition edge.
+  - mchile.sii.dte.DteGenerationServices.generate#Factura   # generaFactura.groovy:1369 -> Ftd-Issued; delete/modify revert :1120/:1615 -> Ftd-NotIssued
+  - mchile.sii.dte.DteGenerationServices.generate#Boleta    # generaBoleta.groovy:511 -> Ftd-Issued
+  - mchile.sii.dte.DteLoadServices.load#DteFromDom          # loadDteFromDom.groovy:166,:296 -> Ftd-Issued
+  - mchile.sii.dte.DteFolioServices.load#Caf                # DteFolioServices.xml:121/:123/:125 seeds Ftd-NotIssued / Ftd-Blocked
+  - mchile.sii.dte.DteFolioServices.block#Folio             # :339 -> Ftd-Blocked; unblock#Folio :365 -> Ftd-NotIssued
+forbidden_writes: >
+  No screen transition and no non-DTE service may set FiscalTaxDocument.statusId; only the canonical
+  writers may, and only along a defined FiscalTaxDocumentStatus 'Default' StatusFlowTransition edge.
+  No caller may widen the libro/RCOF set beyond IN ['Ftd-Issued','Ftd-Cancelled'], and new
+  send/validate/libro callers must consume the canonical read rather than re-declaring a statusId set.
+invariants:
+  - id: status-groups-defined
+    assert: Every statusId in get#IssuedFiscalTaxDocumentStatusGroups ISSUED and LIBRO groups is a defined StatusItem of statusTypeId='FiscalTaxDocumentStatus'.
+    test: FiscalTaxDocumentIssuedStatusContractTests#statusGroupsAreDefinedStatuses
+  - id: written-statuses-defined-transitions-valid
+    assert: Every statusId the canonical writers assign (Ftd-Issued, Ftd-NotIssued, Ftd-Blocked, Ftd-Cancelled) is a defined FiscalTaxDocumentStatus StatusItem, and the writer transitions (NotIssued->Issued, NotIssued->Blocked, Blocked->NotIssued) exist in the Default StatusFlowTransition graph.
+    test: FiscalTaxDocumentIssuedStatusContractTests#writtenStatusesAreDefinedAndTransitionsValid
+  - id: libro-readers-use-canonical-set
+    assert: The libro/RCOF reader literal ['Ftd-Issued','Ftd-Cancelled'] equals statusGroups.LIBRO.
+    test: FiscalTaxDocumentIssuedStatusContractTests#libroReadersUseCanonicalSet
+enforcement:
+  spock: FiscalTaxDocumentIssuedStatusContractTests
+  gradle: validateContracts

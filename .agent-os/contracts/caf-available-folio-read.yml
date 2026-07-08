@@ -1,0 +1,44 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: caf-available-folio-read
+kind: domain-invariant
+status: enforced
+description: >
+  How many SII-authorized folios remain consumable for a CAF. availableFolios is a view-computed value
+  on the mchile.dte.CafDetail view-entity (entity/DteEntities.xml:374-393), derived from the CAF range
+  (desde..hasta) and the lastFolioUsed cursor. The underlying folios are pre-seeded FiscalTaxDocument
+  rows (statusId Ftd-NotIssued / Ftd-Blocked) materialized by load#Caf.
+invariant: >
+  CafDetail.availableFolios = (lastFolioUsed == null) ? (hasta - desde + 1) : (hasta - lastFolioUsed),
+  computed on the view — no service or screen may persist a folio-count field. A folio is consumable
+  iff its FiscalTaxDocument.statusId == 'Ftd-NotIssued' and its fiscalTaxDocumentNumber falls within
+  [desde, hasta] of the CAF. Caf.fiscalTaxDocumentTypeEnumId (text-short) joins FiscalTaxDocument's
+  fiscalTaxDocumentTypeEnumId (id) on the same Ftdt-NN enum ids without value divergence.
+canonical_read:
+  type: view-entity
+  name: CafDetail   # unqualified per gate resolution (entity-name="CafDetail"); package mchile.dte. Single member Caf + computed availableFolios.
+  consumers:
+    - screen/MChileAdmin/DTEAdmin/CafDetail.xml   # :17-24 re-joins FiscalTaxDocument by type+issuer+rut within [desde,hasta] (parallel hand-rolled folio read — documented drift)
+canonical_writers:
+  - mchile.sii.dte.DteFolioServices.load#Caf          # seeds FiscalTaxDocument folio rows (Ftd-NotIssued / Ftd-Blocked) + Caf range (desde/hasta), DteFolioServices.xml:17-29
+  - mchile.sii.dte.DteFolioServices.load#CafInternal   # materializes folios + Caf row (:31, :105-129)
+  - mchile.sii.dte.DteFolioServices.get#Folio          # advances Caf.lastFolioUsed + consumes next Ftd-NotIssued folio (:174,:259)
+  - mchile.sii.dte.DteFolioServices.block#Folio        # Ftd-NotIssued -> Ftd-Blocked (:318-339)
+  - mchile.sii.dte.DteFolioServices.unblock#Folio      # Ftd-Blocked -> Ftd-NotIssued (:344-365)
+forbidden_writes: >
+  No code may persist a folio-count / availableFolios field — it is computed only on CafDetail.
+  Caf.lastFolioUsed, Caf.desde/hasta, and FiscalTaxDocument.statusId for folios within a CAF range may be
+  written ONLY by the canonical DteFolioServices writers. Screens must not mutate folio status or the
+  cursor outside the block#Folio / unblock#Folio transitions.
+invariants:
+  - id: available-folios-formula
+    assert: CafDetail.availableFolios equals (hasta - desde + 1) when lastFolioUsed is null and (hasta - lastFolioUsed) otherwise.
+    test: CafAvailableFolioReadContractTests#availableFoliosMatchesFormula
+  - id: caf-type-field-coupling
+    assert: Caf.fiscalTaxDocumentTypeEnumId (text-short) holds a valid FiscalTaxDocumentType enumId (joins FiscalTaxDocument.fiscalTaxDocumentTypeEnumId without value divergence despite the type mismatch).
+    test: CafAvailableFolioReadContractTests#cafTypeJoinsFiscalTaxDocumentType
+findings:
+  - "only-not-issued-folios-are-available (folio consumption: get#Folio consumes the next Ftd-NotIssued folio in range) is documented but NOT enforced as a runtime invariant: get#Folio requires a crypto-bearing Caf (cafData/privateKey/keyType extracted from real SII CAF XML), so it is not cleanly unit-testable. The availableFolios formula + type coupling are enforced; folio-status consumption is a writer-semantics note."
+  - "CafDetail.xml:17-24 hand-rolls a parallel folio read (re-joins FiscalTaxDocument by type+issuer+rut within [desde,hasta]) instead of consuming the view's availableFolios — documented drift, not refactored."
+enforcement:
+  spock: CafAvailableFolioReadContractTests
+  gradle: validateContracts

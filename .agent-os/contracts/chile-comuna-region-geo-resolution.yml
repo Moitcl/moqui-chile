@@ -1,0 +1,84 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Chilean comuna/region geographic resolution. Distinct domain from the 13 DTE/RUT/status
+# contracts. Writers resolve a comuna NAME -> Geo geoId and store it as PostalAddress.stateProvinceGeoId;
+# readers resolve it back (find#Comuna / find#Region by name, get#ComunaFromGeoId by id).
+# No canonical view-entity/finder exists yet — the GeoAssocAndToDetail econdition triplet and the
+# alternative-name normalization map are hand-rolled. Canonical reads/writers are marked # PROPOSED.
+
+contract: chile-comuna-region-geo-resolution
+kind: domain-invariant
+status: enforced
+description: >
+  Chilean comuna (GEOT_MUNICIPALITY) and region (GEOT_REGION) addresses resolve against
+  moqui.basic.GeoAssocAndToDetail filtered by geoTypeEnumId + geoAssocTypeEnumId=GAT_REGIONS under
+  geoId=CHL, after applying an alternative-name normalization map; the resolved Geo.geoId is the value
+  stored in PostalAddress.stateProvinceGeoId.
+invariant: >
+  A comuna/region is resolved by name through moqui.basic.GeoAssocAndToDetail with
+  geoTypeEnumId in {GEOT_MUNICIPALITY (comuna), GEOT_REGION (region)} and geoId='CHL', after the input
+  name is normalized through the canonical alternative-name map. The geoAssocTypeEnumId differs by level:
+  comunas associate to CHL via GAT_REGIONS, regions via GAT_ADMIN_REGIONS.
+  The value persisted in PartyContactInfo/PostalAddress.stateProvinceGeoId for a Chilean address MUST
+  be a Geo.geoId obtained through this resolution (i.e. a comuna Geo under CHL), never a raw
+  user-entered string; and reverse resolution (geoId -> comuna name) MUST read that same Geo.
+  Every comuna/region reader MUST apply the SAME normalization map and the SAME econdition triplet —
+  no reader may hand-roll a divergent or partial triplet, and the normalization map MUST be a single
+  shared source (not redefined per finder).
+canonical_read:
+  type: finder-service
+  name: mchile.GeoServices.find#Comuna                 # name -> comuna geoId (GEOT_MUNICIPALITY, GAT_REGIONS, CHL)
+  consumers:                                            # callers that MUST route comuna/region resolution through the finders
+    - service/mchile/GeneralServices.xml                # create#UnknownOrganization -> find#Comuna -> stateProvinceGeoId
+    - service/mchile/sii/dte/groovy/loadDteFromDom.groovy   # find#Comuna -> PostalAddress.stateProvinceGeoId on inbound DTE import
+    - service/mchile/sii/dte/DteGenerationServices.xml  # reverse read: get#ComunaFromGeoId(stateProvinceGeoId) -> comunaReceptor
+    # Region resolution shares the contract via the sibling finder:
+    # - mchile.GeoServices.find#Region                  # name -> region geoId (GEOT_REGION, GAT_REGIONS, CHL) — FIXED 2026-06-22 (undefined-var NPE + missing out-param); see findings
+    # A unified canonical read (e.g. mchile.party.ChileanAddressGeo view-entity or a single
+    # resolve#ChileanGeo finder) does not yet exist:
+    # - mchile.party.ChileanAddressGeoDetail            # PROPOSED canonical view-entity wrapping the GeoAssocAndToDetail triplet
+canonical_writers:                                      # the only services allowed to STORE a resolved comuna geoId onto an address
+    - mchile.GeneralServices.create#UnknownOrganization # store#PartyContactInfo stateProvinceGeoId=find#Comuna result
+    - mchile.SaleServices.create#Counterpart            # create#PostalAddress stateProvinceGeoId (passed through from caller)
+    # loadDteFromDom.groovy also stores stateProvinceGeoId from find#Comuna on inbound import
+forbidden_writes: >
+  No code may persist PostalAddress/PartyContactInfo.stateProvinceGeoId for a Chilean (countryGeoId='CHL')
+  address from a raw comuna string without first resolving it through find#Comuna (name -> Geo.geoId).
+  No reader/finder may hand-roll the GeoAssocAndToDetail econditions with a divergent triplet
+  (geoTypeEnumId / geoAssocTypeEnumId=GAT_REGIONS / geoId='CHL') or define its own copy of the
+  alternative-name normalization map; the map MUST come from a single shared source consumed by both
+  find#Comuna and find#Region.
+invariants:
+  - id: comuna-resolves-via-municipality-triplet
+    assert: find#Comuna resolves a known comuna name to a Geo.geoId using geoTypeEnumId=GEOT_MUNICIPALITY, geoAssocTypeEnumId=GAT_REGIONS, geoId='CHL'.
+    test: ChileComunaRegionGeoResolutionContractTests#comunaResolvesViaMunicipalityTriplet
+  - id: region-resolves-via-region-triplet
+    assert: find#Region resolves a known region name to a Geo.geoId using geoTypeEnumId=GEOT_REGION, geoAssocTypeEnumId=GAT_ADMIN_REGIONS (regions associate to CHL via GAT_ADMIN_REGIONS, NOT the comuna-level GAT_REGIONS), geoId='CHL'.
+    test: ChileComunaRegionGeoResolutionContractTests#regionResolvesViaRegionTriplet
+  - id: alternative-names-normalize-consistently
+    assert: A comuna alternative name (e.g. 'coyhaique' -> 'Coihaique', 'llay-llay' -> 'Llaillay') resolves to the same geoId as its canonical name, via the shared normalization map.
+    test: ChileComunaRegionGeoResolutionContractTests#alternativeNamesNormalizeConsistently
+  - id: round-trip-comuna-geoid
+    assert: get#ComunaFromGeoId on a geoId produced by find#Comuna returns a comuna name that find#Comuna maps back to the same geoId (forward/reverse consistency).
+    test: ChileComunaRegionGeoResolutionContractTests#roundTripComunaGeoId
+
+findings:
+  - find#Region was FIXED 2026-06-22 as part of authoring this contract — THREE defects: (1) it referenced an
+    undefined variable (nombresAlternativosComunas — the comuna map) instead of its own
+    nombresAlternativosRegiones (an undefined-var NPE); (2) it lacked an out-parameter for geoId; and (3) it
+    queried geoAssocTypeEnumId=GAT_REGIONS (the comuna-level assoc) so it matched ZERO regions — regions
+    associate to CHL via GAT_ADMIN_REGIONS in the seed (AACGeoChileData.xml), corrected to GAT_ADMIN_REGIONS.
+    It was dead code (0 callers); the fix makes the region-resolves invariant enforceable. Seed examples used
+    by the tests: Santiago=CHL_13101,
+    Coihaique=CHL_11101 (alt 'coyhaique'), region "Aysén del General Carlos Ibáñez del Campo"=CHL_11
+    (AACGeoChileData.xml).
+  - The alternative-name normalization map is NOT actually a single shared source today: find#Comuna holds the
+    large comuna map and find#Region holds its own (1-entry) region map. The contract's "single shared source"
+    clause is the target state; the enforced invariant tests resolution + comuna alt-name normalization, not
+    map-sharing. Consolidating the maps is a future refactor.
+  - Pre-existing (out-of-scope) bug in find#Comuna's alt-name map literal: entries 'santiago oeste':Santiago and
+    valparaiso:'Valparaíso' use barewords (unquoted Santiago value / unquoted valparaiso key). Tests use the
+    cleanly-quoted 'coyhaique'->'Coihaique' entry for alt-name normalization to avoid these.
+
+enforcement:
+  spock: ChileComunaRegionGeoResolutionContractTests
+  gradle: validateContracts

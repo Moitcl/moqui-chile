@@ -1,0 +1,69 @@
+contract: dte-import-owner-selection-setting
+kind: domain-invariant
+status: enforced
+description: >
+  Per-party PartySettingType flags (DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner,
+  default N) select which internal-org party (issuer or receiver) becomes the
+  ownerPartyId of an imported received DTE.
+
+invariant: >
+  When an inbound DTE is imported via the envío-processing path, the owning org
+  (organizationPartyIdAsOwnerWhenCreating) is chosen from the issuer/receiver
+  internal-org PartyRoles, optionally overridden by the per-party owner-selection
+  PartySetting flag (DteLoadUseIssuerAsOwner on the issuer, DteLoadUseReceiverAsOwner on the
+  receiver). The setting value is constrained to 'Y'/'N' (default 'N'), and the two flags are
+  mutually exclusive — when BOTH are 'Y' the service hard-errors. A single flag takes precedence
+  over the default (receiver-flagged → receiver; issuer-flagged → issuer; neither → the internal
+  issuer by default), so flagging only the receiver selects the receiver even when the issuer is
+  also an internal org. After
+  selection, the owner is walked up the PrtOrgRollup chain to its top ancestor
+  (tenant) so the owner is always the top-level org, never a sub-organization.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioProcessingServices.get#PartyIdProcessingDetailForEnvio   # DteEnvioProcessingServices.xml:618-677 (in: envioId; out: issuerPartyId/receiverPartyId/organizationPartyIdAsOwnerWhenCreating)
+  consumers:
+    # the import path that must derive ownership through this finder, not inline
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#DteSinEnvio (line 598) calls the finder via in-map="context"
+
+# No component-local writer SERVICE: the flag DEFINITION is seed data
+# (data/AAAInstallData.xml:58-59, DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner, defaultValue 'N') and
+# per-party VALUES are written through the framework mantle.party set#PartySettingValue (cross-component).
+# Ownership is a read-time computation in the canonical_read finder, so this contract declares no
+# canonical_writers (see findings).
+
+forbidden_writes: >
+  Import/load code must NOT hand-roll ownerPartyId from issuer/receiver directly;
+  it must call get#PartyIdProcessingDetailForEnvio so the PartySetting override and
+  the PrtOrgRollup top-ancestor walk are applied uniformly. Callers must NOT read
+  get#PartySettingValue for these flags ad-hoc outside the finder.
+
+invariants:
+  - id: setting-values-y-or-n
+    assert: DteLoadUseReceiverAsOwner / DteLoadUseIssuerAsOwner PartySetting values are 'Y' or 'N' (default 'N')
+    test: DteImportOwnerSelectionContractTests#settingValuesAreYorN   # PROPOSED
+  - id: owner-mutually-exclusive
+    assert: when BOTH DteLoadUseIssuerAsOwner=Y (issuer) and DteLoadUseReceiverAsOwner=Y (receiver) are set, the service returns an error (this also guards that the issuer flag is actually read)
+    test: DteImportOwnerSelectionContractTests#issuerAndReceiverOwnerMutuallyExclusive
+  - id: owner-is-top-ancestor
+    assert: the chosen owner is walked up PrtOrgRollup to the tenant top-ancestor org
+    test: DteImportOwnerSelectionContractTests#ownerResolvesToTopAncestor
+  - id: receiver-flag-precedence
+    assert: flagging only the receiver (DteLoadUseReceiverAsOwner=Y) selects the receiver as owner with no error even when the issuer is also an internal org
+    test: DteImportOwnerSelectionContractTests#receiverFlagPrecedenceWithInternalIssuer
+
+findings:
+  - The DteLoadUseIssuerAsOwner flag is honored as of 2026-06-21 (fixed): get#PartyIdProcessingDetailForEnvio
+    now reads DteLoadUseIssuerAsOwner for the issuer and DteLoadUseReceiverAsOwner for the receiver, and the
+    mutual-exclusivity error fires symmetrically only when BOTH flags are 'Y'. (Previously line 641 read the
+    receiver key for the issuer and the guard fired on "receiver flagged + issuer internal", so the issuer flag
+    was inert and a receiver-flagged import with an internal issuer spuriously errored.) Because the no-flag
+    default already selects the internal issuer, the issuer flag has no outcome-distinct selection case; its
+    correctness is guarded by the both-flags-error test (which requires the issuer flag to be read).
+  - No canonical_writers: the flag definition is seed data and per-party values are written by the framework
+    mantle.party set#PartySettingValue (cross-component, not a MoquiChile service). The contract enforces the
+    read-time selection invariants on the canonical_read finder instead.
+
+enforcement:
+  spock: DteImportOwnerSelectionContractTests
+  gradle: validateContracts

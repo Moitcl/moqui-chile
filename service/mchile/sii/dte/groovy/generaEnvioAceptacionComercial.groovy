@@ -14,7 +14,8 @@ else {
     return
 }
 
-if (!(fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43', 'Ftdt-46', 'Ftdt-52']))
+def accEl = ec.service.sync().name("mchile.sii.dte.DteContentServices.is#AcceptanceEligibleDteType").parameters([fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]).call()
+if (!accEl.isEligible)
     ec.message.addError("Aceptación no soportada para DTEs de tipo ${fiscalTaxDocumentTypeEnumId}")
 codeOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]).call()
 Integer tipoDoc = codeOut.siiCode

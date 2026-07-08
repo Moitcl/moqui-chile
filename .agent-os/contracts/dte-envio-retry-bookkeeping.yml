@@ -1,0 +1,60 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-retry-bookkeeping
+kind: domain-invariant
+status: enforced
+description: >
+  DteEnvio.attemptCount/lastAttempt are the per-envio retry counter that drives send/check/process
+  backoff and failure escalation to the Ftde-Failed family (Ftde-Failed / Ftde-ProcessFailed /
+  Ftde-FailedAtReceiver).
+invariant: >
+  attemptCount (number-integer, not-null, default 0) and lastAttempt (date-time, nullable) form the
+  retry counter. On each send/check/process attempt the writer sets lastAttempt = ec.user.nowTimestamp
+  AND attemptCount = (attemptCount ?: 0) + 1 together. An envio escalates to a status of the
+  Ftde-Failed family once attemptCount reaches its per-phase max-attempt threshold, using the project
+  escalation-boundary standard: escalate when attemptCount >= maxAttempts (see
+  moqui-agent-os/standards/backend/integration-patterns.md "Escalation Boundary"). The OPERATOR is
+  unified to >= across all writers; the THRESHOLD VALUE legitimately differs per phase (send/process 3,
+  check 5). Every status the escalation writers assign is a defined StatusItem of statusTypeId='DteEnvio'.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#FailureEnvioStatusList   # out: statusIdList = the Ftde-Failed terminal family [Ftde-Failed, Ftde-ProcessFailed, Ftde-FailedAtReceiver]
+  consumers:
+    # Escalation writers that assign a failure-family status once attemptCount >= threshold. Per the
+    # dte-envio-status precedent the contract single-sources the failure-family set + tests it; the
+    # per-phase thresholds and backoff windows legitimately differ and are NOT unified.
+    - service/mchile/sii/dte/DteCommServices.xml             # send#PendingEnvioDteReceiver :209 (>=, maxFail 3); check#EnviosEnviadosSii :591 (>=, maxAttempts 5)
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # process#PendingEnvioDte :80 (>=, maxAttemptThreshold 3)
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy   # SII upload escalation :127 (now < maxFail => >= boundary)
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioBoleta.groovy # SII boleta upload escalation :124 (now < maxFail => >= boundary)
+canonical_writers:
+  # attemptCount/lastAttempt are mutated by the send/check/process services + the SII-upload groovy,
+  # always as a pair. attemptCount not-null is an entity-level structural guarantee.
+  - mchile.sii.dte.DteCommServices.send#PendingEnvioDteReceiver   # :218-220 pair-write + :209 escalate
+  - mchile.sii.dte.DteCommServices.check#EnviosEnviadosSii        # :572 / :589-591 pair-write + escalate
+  - mchile.sii.dte.DteEnvioProcessingServices.process#PendingEnvioDte  # :67/:78-81 pair-write + escalate
+  # SII-upload groovy (enviaSiiEnvioDte.groovy:111/117/131, enviaSiiEnvioBoleta.groovy:110/115/128)
+  # write the pair via update#mchile.dte.DteEnvio and escalate with the unified >= boundary.
+forbidden_writes: >
+  No caller may set lastAttempt without also incrementing attemptCount (or vice-versa); both are
+  written together. No caller may escalate to Ftde-Failed/Ftde-ProcessFailed/Ftde-FailedAtReceiver
+  with the off-by-one `attemptCount <= maxAttempts` (`>`) boundary — the standard is `>=` (keep
+  retrying only while `attemptCount < maxAttempts`). The increment idiom (attemptCount ?: 0) + 1 and
+  the >= boundary must follow the documented standard, not be re-expressed with a divergent operator.
+invariants:
+  - id: escalation-targets-defined
+    assert: Every status returned by get#FailureEnvioStatusList is a defined StatusItem of statusTypeId='DteEnvio'.
+    test: DteEnvioRetryBookkeepingContractTests#escalationTargetsAreDefinedStatuses
+  - id: escalation-operator-consistent
+    assert: No retry-escalation writer uses the off-by-one `attemptCount <= maxFail` boundary; the SII-upload groovy uses `attemptCount < maxFail` (the >= escalation standard).
+    test: DteEnvioRetryBookkeepingContractTests#escalationOperatorIsConsistent
+findings:
+  # Documented during authoring; the operator fix below was applied.
+  - Unified the escalation operator: enviaSiiEnvioDte.groovy:127 and enviaSiiEnvioBoleta.groovy:124
+    changed from `attemptCount <= maxFail` to `attemptCount < maxFail`, aligning the SII-upload channel
+    with the >= boundary already used by send#PendingEnvioDteReceiver / check#EnviosEnviadosSii /
+    process#PendingEnvioDte. Net effect: the upload channel marks Ftde-Failed one attempt earlier.
+  - Per-phase thresholds (send/process 3, check 5) and backoff windows (3h / 30m / 2h) differ by design
+    and are NOT unified — only the comparison operator is standardized.
+enforcement:
+  spock: DteEnvioRetryBookkeepingContractTests
+  gradle: validateContracts

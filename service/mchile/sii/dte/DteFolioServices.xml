@@ -367,6 +367,40 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="FolioPlaceholder">
+        <description>
+            Canonical read for a reserved folio-placeholder FiscalTaxDocument (caf-folio-reservation-key); finds by the
+            unique identity-tuple (issuerPartyIdValue, fiscalTaxDocumentTypeEnumId, fiscalTaxDocumentNumber) and exposes
+            the load#CafInternal-format placeholder id "${enumCode}-${rutNoDv}-${folio}".
+        </description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId" required="true"/>
+            <parameter name="issuerPartyIdValue" required="true"/>
+            <parameter name="fiscalTaxDocumentNumber" type="Integer" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fiscalTaxDocumentId"><description>The matched row's id, or null when no placeholder exists.</description></parameter>
+            <parameter name="placeholderId"><description>The constructed load#CafInternal-format id "${enumCode}-${rutNoDv}-${folio}".</description></parameter>
+        </out-parameters>
+        <actions>
+            <!-- The unique index FiscalTaxDocumentIssuerNumber guarantees at most one row. -->
+            <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="ftdList">
+                <econdition field-name="issuerPartyIdValue"/>
+                <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
+                <econdition field-name="fiscalTaxDocumentNumber"/>
+                <select-field field-name="fiscalTaxDocumentId"/>
+            </entity-find>
+            <set field="fiscalTaxDocumentId" from="ftdList ? ftdList.first.fiscalTaxDocumentId : null"/>
+
+            <!-- Build the load#CafInternal-format placeholder id: "${enumCode}-${rutNoDv}-${folio}" -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#SiiCode"
+                          in-map="[fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="siiCodeOut"/>
+            <set field="siiCode" from="siiCodeOut.siiCode"/>
+            <set field="rutNoDv" from="issuerPartyIdValue.contains('-') ? issuerPartyIdValue.substring(0, issuerPartyIdValue.lastIndexOf('-')) : issuerPartyIdValue"/>
+            <set field="placeholderId" from="siiCode + '-' + rutNoDv + '-' + fiscalTaxDocumentNumber"/>
+        </actions>
+    </service>
+
     <service verb="request" noun="NewCaf">
         <in-parameters>
             <parameter name="partyId" required="true"/>

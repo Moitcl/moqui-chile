@@ -90,6 +90,42 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="is" noun="CedibleDte">
+        <description>Canonical cedible-PDF eligibility (data contract dte-cedible-eligibility). A DTE is cedible iff
+            it is a credit factura type (Ftdt-33/34/43/46 with formaPagoEnumId='Ftdfp-Credito') OR a Guía (Ftdt-52)
+            that has a corresponding Factura (a ReferenciaDte of type RefDteTypeShipment points at the guía's shipment).
+            Cedible PDFs are cesión/factoring documents — contado/gratuita facturas and standalone guías are NOT cedible.</description>
+        <in-parameters><parameter name="fiscalTaxDocumentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="isCedible" type="Boolean"/></out-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="ftd"/>
+            <set field="isCedible" from="false"/>
+            <if condition="!ftd"><return/></if>
+            <set field="type" from="ftd.fiscalTaxDocumentTypeEnumId"/>
+            <if condition="type in ['Ftdt-33','Ftdt-34','Ftdt-43','Ftdt-46']"><then>
+                <set field="isCedible" from="ftd.formaPagoEnumId == 'Ftdfp-Credito'"/>
+            </then><else-if condition="type == 'Ftdt-52'">
+                <if condition="ftd.shipmentId">
+                    <entity-find entity-name="mchile.dte.ReferenciaDte" list="refList">
+                        <econdition field-name="referenciaTypeEnumId" value="RefDteTypeShipment"/>
+                        <econdition field-name="shipmentId" from="ftd.shipmentId"/>
+                    </entity-find>
+                    <set field="isCedible" from="!refList.isEmpty()"/>
+                </if>
+            </else-if></if>
+        </actions>
+    </service>
+
+    <service verb="is" noun="AcceptanceEligibleDteType">
+        <description>Canonical commercial-acceptance (aceptación comercial) eligibility by DTE type — a closed set,
+            distinct from cedible-PDF eligibility (data contract dte-cedible-eligibility).</description>
+        <in-parameters><parameter name="fiscalTaxDocumentTypeEnumId" required="true"/></in-parameters>
+        <out-parameters><parameter name="isEligible" type="Boolean"/></out-parameters>
+        <actions>
+            <set field="isEligible" from="fiscalTaxDocumentTypeEnumId in ['Ftdt-33','Ftdt-34','Ftdt-43','Ftdt-46','Ftdt-52']"/>
+        </actions>
+    </service>
+
     <service verb="regenerate" noun="Pdf">
         <in-parameters>
             <parameter name="fiscalTaxDocumentId" required="true"/>
@@ -106,7 +142,8 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-find>
             <set field="dte" from="dteList.first"/>
             <if condition="!dte"><return error="true" message="No se encuentra DTE ${fiscalTaxDocumentId}"/></if>
-            <set field="generateCedible" from="dte.fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-46', 'Ftdt-52']"/>
+            <service-call name="mchile.sii.dte.DteContentServices.is#CedibleDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="cedibleResult"/>
+            <set field="generateCedible" from="cedibleResult.isCedible"/>
             <service-call name="mchile.sii.dte.DteContentServices.regenerate#PdfInternal" in-map="context" out-map="context"/>
             <if condition="generateCedible">
                 <set field="cedible" from="true"/>

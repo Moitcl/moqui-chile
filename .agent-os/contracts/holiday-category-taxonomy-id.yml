@@ -1,0 +1,83 @@
+contract: holiday-category-taxonomy-id
+kind: domain-invariant
+status: enforced
+description: >
+  Every Chilean holiday WorkEffort is classified with WorkEffortCategory ids drawn from a fixed
+  `HolidayChl*` taxonomy; the category ids the Holiday generator stamps into WorkEffortCategoryAppl must
+  equal the seeded WorkEffortCategory ids that the BusinessHours/Holiday finders filter on.
+
+invariant: >
+  Every workEffortCategoryId that HolidayServices writes (into a categoryList and then via
+  create#WorkEffortCategoryAppl) MUST be a seeded mantle.work.effort.WorkEffortCategory id from the
+  `HolidayChl*` taxonomy. The seed (data/AABAdministrative.xml) is the single source of the category id
+  set; producer literals and finder filters must reference the same ids — no English/Spanish or other
+  spelling may diverge from the seeded id.
+
+# --- VERIFIED DRIFT (2026-06-22) ---
+# Seeded WorkEffortCategory ids (data/AABAdministrative.xml): HolidayChl, HolidayChlAricaParinacota,
+#   HolidayChlBancario, HolidayChlChillan, HolidayChlCivil, HolidayChlElections, HolidayChlIrrenunciable,
+#   HolidayChlReligioso   ← Spanish "Religioso".
+# HolidayServices.xml writes "HolidayChlReligious" (English) at 12 sites: lines 174,185,197,320,327,
+#   345,356,471,482,493,506,508 — then create#WorkEffortCategoryAppl (:83) stamps that id.
+# → Religious-holiday WorkEffortCategoryAppl rows reference a NON-SEEDED category id. find#HolidaysOnDate
+#   (:601) and BusinessHoursServices (:62,:87,:235, via workEffortCategoryId param) filtering on the
+#   seeded "HolidayChlReligioso" silently match nothing. The full HolidayChl* set is hand-listed across
+#   dozens of literals with no canonical enumeration shared between seed, writers, and finders.
+
+canonical_read:
+  type: finder-service
+  name: mchile.HolidayServices.find#HolidaysOnDate   # the existing finder readers route through
+                                                     # (workEffortCategoryId param). The contract's value
+                                                     # is single-sourcing the HolidayChl* id SET it filters
+                                                     # against the seed (a HolidayCategoryIds finder or a
+                                                     # query of the seeded WorkEffortCategory rows).
+  consumers:
+    - service/mchile/BusinessHoursServices.xml   # :62,:87,:235 — find#HolidaysOnDate(workEffortCategoryId)
+    - service/mchile/HolidayServices.xml          # :601 — find#HolidaysOnDate condition on workEffortCategoryId
+
+canonical_writers:
+  - mchile.HolidayServices.calculate#Holidays      # builds categoryList per holiday + create#WorkEffortCategoryAppl
+                                                   # (HolidayServices.xml:83). The 12 calculate#HChl* helpers feed it.
+  - mchile.HolidayServices.create#YearHolidays     # idempotent backfill that delegates to calculate#Holidays
+                                                   # (shared writer set with the chile-holiday-workeffort contract)
+forbidden_writes: >
+  Do NOT stamp a WorkEffortCategoryAppl with a workEffortCategoryId literal that is not a seeded
+  WorkEffortCategory id. Do NOT hand-list the HolidayChl* set inline; the holiday category id taxonomy is
+  defined once (seed) and producers/readers reference that single set.
+
+invariants:
+  - id: written-categories-are-seeded
+    assert: >
+      Every HolidayChl* workEffortCategoryId HolidayServices stamps via create#WorkEffortCategoryAppl is a
+      seeded mantle.work.effort.WorkEffortCategory id (catches the HolidayChlReligious vs HolidayChlReligioso
+      mismatch). Equivalent: no generated religious-holiday categoryList contains an unseeded id.
+    test: HolidayCategoryTaxonomyIdContractTests#writtenCategoriesAreSeeded
+  - id: religious-holidays-classified-and-findable
+    assert: >
+      A generated religious holiday is found by find#HolidaysOnDate filtered on the seeded religious category
+      id — i.e. the producer's category id and the finder's filter id are the same value end-to-end.
+    test: HolidayCategoryTaxonomyIdContractTests#religiousHolidaysClassifiedAndFindable
+
+findings:
+  - >
+    RESOLVED (2026-06-23). The typo was real: the 12 "HolidayChlReligious" (English) literals in
+    HolidayServices.xml were renamed to the seeded "HolidayChlReligioso" (Spanish) — fix direction = align
+    code to seed (the established Spanish convention shared by all other HolidayChl* ids).
+  - >
+    FK CONFIRMED ABSENT (gotcha #8) — mantle.work.effort.WorkEffortCategoryAppl declares NO <relationship>
+    to WorkEffortCategory, so the wrong id did NOT fail at create time; it created SILENT ORPHAN rows. The
+    written-categories-are-seeded invariant (no DB FK to lean on) is therefore the real backstop.
+  - >
+    MIGRATION for existing deployments: migrate#HolidayReligiousCategoryId
+    (service/migrate/MoquiChile/V1_3_0-HolidayReligiousCategory-MigrationServices.xml, registered
+    MoquiChile-20260623-HolidayRelCat-001) re-keys orphan WorkEffortCategoryAppl rows
+    HolidayChlReligious → HolidayChlReligioso (delete+recreate, since workEffortCategoryId is a PK component
+    that create-or-update cannot rewrite in place). Idempotent / no-op on a clean DB.
+  - >
+    DEFERRED: single-sourcing the whole HolidayChl* set via a finder (the set is still hand-listed across
+    the calculate#HChl* helpers). Lower value now that written-categories-are-seeded catches any unseeded
+    id at test time; revisit if the taxonomy grows.
+
+enforcement:
+  spock: HolidayCategoryTaxonomyIdContractTests
+  gradle: validateContracts

@@ -1,0 +1,50 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# CAF time-based validity window. A SII CAF (mchile.dte.Caf) is only usable for 6 months
+# from its fechaAutorizacion. The boundary is computed in FOUR independent places with
+# THREE different formulas — verified in MoquiChile on disk (see drift note). This is the
+# time-based validity invariant, distinct from caf-available-folio-read (folio depletion count).
+
+contract: caf-validity-6month-window
+kind: domain-invariant
+status: enforced
+description: >
+  A CAF's authorization (Caf.fechaAutorizacion) confers exactly a 6-month usability window.
+  The earliest still-valid fechaAutorizacion is (today - 6 months + 1 day); equivalently a CAF's
+  last valid day is (fechaAutorizacion + 6 months - 1 day). Past this window get#Folio must skip
+  the CAF and deactivate it (Caf.activo -> 'false'), and availability/listing logic must treat it
+  as expired.
+invariant: >
+  A CAF row is time-valid iff Caf.fechaAutorizacion >= (today - 6 months + 1 day), where the
+  boundary is computed at day precision on a calendar (Calendar.MONTH, -6, then +1 day), NOT as a
+  fixed 180-day millisecond offset. get#Folio MUST skip and deactivate any active CAF whose
+  fechaAutorizacion is before this boundary. The single source of truth for the boundary is
+  DteFolioServices.get#MaximaFechaAutorizacion (and its inverse get#FechaMaximaValidez); no consumer
+  may re-derive the window with its own month/day/millisecond arithmetic.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteFolioServices.get#MaximaFechaAutorizacion   # boundary = now - 6 months + 1 day (DteFolioServices.xml:134-150)
+  consumers:                        # files that MUST use the canonical boundary (no hand-rolled month/ms math)
+    - service/mchile/sii/dte/DteFolioServices.xml          # get#Folio already consumes it (DteFolioServices.xml:220,233)
+    - service/mchile/sii/dte/DteCafAutoRequestServices.xml # check#FolioAvailability re-derives the window with a 180-day ms offset (DteCafAutoRequestServices.xml:31-35,52,60) — MUST call get#MaximaFechaAutorizacion instead
+    - screen/MChileAdmin/DTEAdmin/FindCAF.xml              # filter floor + per-row fechaExpiracion re-derive the window inline (FindCAF.xml:24-28,80-83) — MUST call get#MaximaFechaAutorizacion / get#FechaMaximaValidez instead
+canonical_writers:
+  - mchile.sii.dte.DteFolioServices.deactivate#Caf        # the only path that flips Caf.activo -> 'false' on expiry (DteFolioServices.xml:235,272)
+forbidden_writes: >
+  No consumer may compute the 6-month validity boundary with its own arithmetic (Calendar month
+  math, or a 6*30-day / 180-day millisecond offset). The boundary MUST come from
+  get#MaximaFechaAutorizacion (forward: get#FechaMaximaValidez). Caf.activo may be flipped to
+  'false' for an expired CAF ONLY via deactivate#Caf; screens and availability services must not
+  persist an expiry flag or mutate Caf.activo directly.
+invariants:
+  - id: window-is-six-calendar-months-plus-one-day
+    assert: get#MaximaFechaAutorizacion returns (today at 00:00 - 6 calendar months + 1 day); a fechaAutorizacion exactly on the boundary is valid and one day earlier is expired.
+    test: CafValidity6MonthWindowContractTests#boundaryIsSixCalendarMonthsPlusOneDay   # PROPOSED — no test pins the boundary yet
+  - id: get-folio-skips-and-deactivates-expired
+    assert: get#Folio skips any active CAF whose fechaAutorizacion is before the boundary and calls deactivate#Caf on it, returning no folio from that CAF.
+    test: CafValidity6MonthWindowContractTests#getFolioSkipsAndDeactivatesExpired   # PROPOSED
+  - id: no-consumer-re-derives-the-window
+    assert: check#FolioAvailability and the FindCAF screen agree with get#MaximaFechaAutorizacion at the day boundary (no 180-day / inline-month drift).
+    test: CafValidity6MonthWindowContractTests#consumersAgreeWithCanonicalBoundary   # PROPOSED — guards the documented 180-day vs calendar-month drift
+enforcement:
+  spock: CafValidity6MonthWindowContractTests
+  gradle: validateContracts

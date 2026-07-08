@@ -1,0 +1,47 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Relocated from moit-dte. The Invoice.montosBrutos field (extend-entity on
+# mantle.account.invoice.Invoice, DteEntities.xml) and BOTH canonical writers live in MoquiChile,
+# so this is its home. The IssuingRestApi consumer is in moit-erp (cross-component, marked below).
+
+contract: invoice-gross-net-mode
+kind: domain-invariant
+status: enforced
+description: >
+  Whether an invoice/DTE uses gross (montosBrutos=Y) or net amounts. Persisted on Invoice and
+  inherited by referenced NC/ND documents.
+invariant: >
+  Invoice.montosBrutos (Y/N) is set exactly once at creation by a canonical writer and is the single
+  source of truth for gross-vs-net mode. NC/ND inherit the referenced invoice's montosBrutos
+  (type-based fallback only for legacy data). Gross-mode DTEs skip enforce#RoundedTotalInvoiceItem,
+  skip calculate#SalesTaxForInvoice, and skip ajusteDecimal in prepareDetails().
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteGenerationServices.get#InvoiceGrossNetMode    # reads persisted Invoice.montosBrutos (Y/N); type-based fallback only on legacy null
+  consumers:
+    - service/mchile/sii/dte/DteGenerationServices.xml   # generate#DteFromInvoice NC/ND inheritance, routed through get#InvoiceGrossNetMode
+canonical_writers:
+  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice
+  - mchile.sii.dte.DteLoadServices.create#InvoiceFromDte
+forbidden_writes: >
+  No code may re-derive gross/net mode from DTE type when Invoice.montosBrutos is set; read the
+  persisted flag. Type-based inference is allowed only as a legacy-data fallback.
+invariants:
+  - id: nc-nd-inherits-referenced-mode
+    assert: An NC/ND inherits montosBrutos from its referenced invoice (not from its own type).
+    test: InvoiceGrossNetModeContractTests#ncNdInheritsReferencedMode
+  - id: gross-mode-skips-tax-recalc
+    assert: A gross-mode DTE preserves original IVA (calculate#SalesTaxForInvoice is not re-run).
+    test: InvoiceGrossNetModeContractTests#grossModeSkipsTaxRecalc
+enforcement:
+  spock: InvoiceGrossNetModeContractTests
+  gradle: validateContracts
+findings:
+  # Not re-derivations of the persisted Invoice.montosBrutos flag, so intentionally NOT routed
+  # through get#InvoiceGrossNetMode:
+  - moit-erp:service/moit/erp/sii/dte/api/IssuingRestApiServicesV1_1_3.xml transforms the API
+    `montosBrutos`/`montosNetos` *request parameters* into generation flags (preciosIncluyenIva /
+    generarXmlMontosBrutos) — it is an input mapping, not a read of the stored field. Cross-component
+    follow-up only if the REST layer ever needs the persisted mode of an existing invoice.
+  - service/mchile/sii/dte/groovy/parseDte.groovy reads a `montosBrutos` boolean parsed from incoming
+    DTE XML (MntBruto / IndMntNeto) on the import path — this is writer-side input feeding
+    create#InvoiceFromDte, not a read of an already-persisted Invoice row.

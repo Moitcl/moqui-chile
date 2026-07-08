@@ -1,0 +1,52 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: product-vat-exemption-category
+kind: domain-invariant
+status: enforced
+description: >
+  A product line's VAT-affected (afecto) vs VAT-exempt (exento) status. Decided by
+  ProductCategoryMember membership in the seed categories ClVatTaxAfecto / ClVatTaxExento,
+  with the per-issuer PartySetting moit.dte.ProductDefaultIsExento as the fallback when the
+  product has no membership (or there is no product). This is a READ-centric concept: the
+  "writers" are seed (the two categories + the PartySettingType) plus admin/generic CRUD of
+  ProductCategoryMember rows and the per-issuer setting — there is no smart-constructor service.
+invariant: >
+  For a given (issuerPartyId, productId) the afecto decision is exactly:
+  a dated ProductCategoryMember linking productId to ClVatTaxExento -> exento (afecto=false);
+  to ClVatTaxAfecto -> afecto (afecto=true); membership OVERRIDES the issuer default.
+  With no membership (or productId null): afecto=true UNLESS the issuer's
+  moit.dte.ProductDefaultIsExento PartySetting value == 'true'. The PartySettingType
+  moit.dte.ProductDefaultIsExento always exists with defaultValue 'false' (afecto by default),
+  so get#PartySettingValue returns 'false' (never null) when no row exists.
+canonical_read:
+  # check#Afecto is the single encoding of the membership+default precedence. Every caller that
+  # needs the afecto/exento decision MUST use it — no hand-rolled ProductCategoryMember query
+  # combined with an inline read of moit.dte.ProductDefaultIsExento.
+  type: finder-service
+  name: mchile.sii.dte.DteInternalServices.check#Afecto
+  consumers:
+    - service/mchile/sii/dte/DteGenerationServices.xml   # :1306, :1484 (compliant)
+    - service/mchile/sii/dte/DteLoadServices.xml          # :706 (compliant)
+    - service/mchile/TaxServices.xml                      # calculate#SalesTaxChileInternal + calculate#SalesTaxForInvoice — refactored from hand-rolled logic onto check#Afecto
+    - src/main/groovy/cl/moit/dte/MoquiDTEUtils.groovy    # :207 (compliant)
+forbidden_writes: >
+  Callers MUST NOT re-derive afecto/exento by querying ProductCategoryMember against
+  ClVatTaxExento / ClVatTaxAfecto inline and combining it with a hand-read of the
+  moit.dte.ProductDefaultIsExento setting — the full precedence (membership over default,
+  null-product -> default) lives ONLY in check#Afecto. The seed categories ClVatTaxAfecto /
+  ClVatTaxExento must remain mutually exclusive for a given product/date window, and the
+  PartySettingType moit.dte.ProductDefaultIsExento must not be redefined with a non-'false'
+  defaultValue. Seed/admin writers (data/GlAccountsAndSettings.xml categories, data/ACADteData.xml
+  PartySettingType, ProductCategoryMember CRUD) are the only legitimate writers of this fact.
+invariants:
+  - id: membership-drives-afecto
+    assert: ClVatTaxExento membership yields exento and ClVatTaxAfecto membership yields afecto, regardless of the issuer default (membership overrides default in both directions).
+    test: ProductVatExemptionCategoryContractTests#membershipOverridesDefault
+  - id: default-on-no-membership
+    assert: With no membership (or null productId), check#Afecto returns afecto unless moit.dte.ProductDefaultIsExento == 'true' for the issuer.
+    test: ProductVatExemptionCategoryContractTests#fallsBackToIssuerDefault
+  - id: default-setting-type-exists-false
+    assert: PartySettingType moit.dte.ProductDefaultIsExento exists with defaultValue 'false'.
+    test: ProductVatExemptionCategoryContractTests#defaultSettingTypeIsFalse
+enforcement:
+  spock: ProductVatExemptionCategoryContractTests
+  gradle: validateContracts

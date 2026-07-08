@@ -1,0 +1,73 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# MoquiChile owns the PartyAndIdentification view-entity, the check#Rut EECA, and
+# normalize#PartyIdentification, so the canonical read/writer live here. Several consumers are in
+# OTHER components (moit-dte, moit-erp) — marked cross-component; reconciling them through the
+# canonical read is a documented follow-up (see findings), not a blocker for this contract's local
+# enforcement (the same pragmatic bar as dte-envio-status).
+contract: national-tax-identifier-lookup
+kind: domain-invariant
+status: enforced
+description: >
+  Chilean RUT/RUN are mantle.party.PartyIdentification rows keyed by partyIdTypeEnumId
+  (PtidNationalTaxId = company RUT, PtidUniqueNationalId = personal RUN); readers filter on one or
+  both type ids to resolve a party's tax identifier. The mchile.party.PartyAndIdentification view
+  (Party + PartyIdentification) is the canonical join, exposing Party.ownerPartyId for tenant scoping.
+invariant: >
+  A party's tax identifier is read by filtering PartyIdentification on partyIdTypeEnumId in
+  {PtidNationalTaxId, PtidUniqueNationalId}. A reader that needs the company RUT MUST filter on
+  PtidNationalTaxId and MUST NOT match a personal RUN (PtidUniqueNationalId), and vice versa; the
+  intended type-id set is fixed per use-case, not order- or reader-dependent. RUT/RUN rows are
+  created/updated only through the check#Rut EECA (DV validation + owner-scoped duplicate detection)
+  and normalize#PartyIdentification (idValue formatted 'rut-dv').
+canonical_read:
+  type: view-entity
+  name: PartyAndIdentification   # unqualified per gate resolution; package mchile.party (entity/MoquiChileEntities.xml:23-37). Exposes Party.* (incl. ownerPartyId) + PartyIdentification.* (partyIdTypeEnumId, idValue).
+  consumers:
+    - service/mchile/GeneralServices.xml   # check#Rut duplicate-detection read (:44-49, scoped by ownerPartyId); get#RutForParty (:207-211); get#PartyIdByRut (:307-310) — all filter partyIdTypeEnumId in {PtidNationalTaxId, PtidUniqueNationalId}
+canonical_writers:
+  # No dedicated create#PartyRut exists; rows are created via mantle's generic
+  # create#mantle.party.PartyIdentification, gated/normalized by the services below (the check#Rut
+  # EECA on mantle.party.PartyIdentification, MoquiChile.eecas.xml:17-19, makes the gate unbypassable).
+  - mchile.GeneralServices.normalize#PartyIdentification   # GeneralServices.xml:58-84 — validates DV + formats idValue 'rut-dv' for the two national-id types
+  - mchile.GeneralServices.check#Rut                       # GeneralServices.xml:17-56 — EECA enforcer: DV (verify#Rut) + owner-scoped duplicate detection
+forbidden_writes: >
+  No code may create/update/delete RUT/RUN PartyIdentification rows bypassing the check#Rut EECA, and
+  no reader may hand-roll PartyIdentification econditions with an ad-hoc or order-dependent type-id
+  set — route reads through mchile.party.PartyAndIdentification with the type-id set fixed by use-case.
+  Cross-tenant safety: because PartyIdentification is not itself tenant-scoped, a RUT/RUN lookup that
+  must be tenant-unique scopes by Party.ownerPartyId (as check#Rut's duplicate detection does).
+invariants:
+  - id: company-rut-uses-national-tax-id
+    assert: A lookup that needs the company RUT filters on partyIdTypeEnumId = PtidNationalTaxId only and never returns a PtidUniqueNationalId row.
+    test: NationalTaxIdentifierLookupContractTests#companyRutMatchesOnlyNationalTaxId
+  - id: personal-run-uses-unique-national-id
+    assert: A lookup that needs the personal RUN filters on partyIdTypeEnumId = PtidUniqueNationalId only and never returns a PtidNationalTaxId row.
+    test: NationalTaxIdentifierLookupContractTests#personalRunMatchesOnlyUniqueNationalId
+  - id: type-id-set-is-order-independent
+    assert: A both-types lookup returns the same parties regardless of the order the type ids are listed in the in-condition.
+    test: NationalTaxIdentifierLookupContractTests#bothTypesLookupIsOrderIndependent
+findings:
+  - "F7 CROSS-COMPONENT AUDIT 2026-06-22 (adversarially verified + full-path traced). The cross-component
+    readers (moit-dte AssociateCrc/Setup/DteProcessingServices, moit-erp PartyServices/CRMServices/ReturnServices/
+    EmploymentServices/PayrollServices/PreviredServices/DteCertification/IssuingRestApi) still hand-roll the
+    PartyIdentification type-id econdition rather than using the canonical view. KEY RESULT: the invariant this
+    contract enforces — correct, order-independent type-id set per use-case — HOLDS at every audited site, so
+    mechanical 'route to the view' is LOW value. Tenant-scoping trace (the real output): the receiver party for
+    the DTE-issuing API (BOTH V1.1.2 and V1.1.3) is actually resolved by the shared, OWNER-SCOPED, DUPLICATE-SAFE
+    get#PartyIdByRut in the import path (generaFactura.groovy -> load#DteFromDom -> loadDteFromDom.groovy:107),
+    and loadDteFromDom:180-189 RECONCILES any pre-set receiverPartyId against that safe resolution (mismatch ->
+    error -> rollback). So there is NO silent cross-tenant data-corruption bug on the issuing path. Of the 5
+    flagged VALUE->PARTY sites, 4 were refuted (AssociateCrc downstream CRCDetail filter; DteProcessingServices
+    :1971 size()!=1 guard; check#ExistingRut info-only, enforcement is the owner-scoped check#Rut EECA;
+    DteCertification self-scoped). The 5th — V1.1.3 IssuingRestApi pre-resolving rutReceptor->party with an
+    unscoped limit=1 lookup — is FULLY BACKSTOPPED by the reconciliation; but under cross-tenant RUT duplication
+    the arbitrary pick could trigger a SPURIOUS mismatch failure for a legitimate request. HARDENED 2026-06-22:
+    scoped that V1.1.3 pre-lookup to the issuer's org hierarchy (PartyAndIdentification + ownerPartyId in the
+    expanded issuer chain, mirroring check#Rut) so it agrees with the import resolver -> no spurious failure. This
+    is a ROBUSTNESS/availability improvement, NOT a security fix (an earlier draft of this finding overstated it
+    as a confirmed cross-tenant bind — corrected after tracing the import reconciliation). V1.1.2 has no
+    pre-resolution and relies solely on the safe shared resolver."
+  - "Tenant scoping: the PartyAndIdentification view is NOT row-level-filtered by tenant; the same RUT can exist under different ownerPartyId. check#Rut's duplicate detection (GeneralServices.xml:44-49) scopes by ownerPartyId (relatedPartyIdList = expanded parent/child orgs) and honors the moquichile.rut.allowDuplicatesForSameOwner property. Tenant-unique RUT reads must apply the same ownerPartyId post-filter — see [[project_mchile_rut_tenant_scoping]]."
+enforcement:
+  spock: NationalTaxIdentifierLookupContractTests
+  gradle: validateContracts

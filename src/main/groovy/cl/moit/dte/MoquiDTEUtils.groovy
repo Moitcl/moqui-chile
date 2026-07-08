@@ -776,13 +776,40 @@ class MoquiDTEUtils {
     }
 
     public static org.w3c.dom.Document parseDocument(byte[] entrada) {
-        return parseDocument(new ByteArrayInputStream(entrada));
+        return parseDocument(new org.xml.sax.InputSource(new ByteArrayInputStream(entrada)), false);
+    }
+
+    /**
+     * Parse with an OPT-IN encoding hint. Chilean SII DTEs are canonically ISO-8859-1, but some
+     * documents (notably issued/emitted ones) ship WITHOUT an XML declaration, so the parser defaults
+     * to UTF-8 and throws on Latin-1 bytes. This overload lets a caller supply the encoding to use.
+     * Callers that pass defaultEncoding=null and forceEncoding=false get the EXACT previous behavior
+     * (auto-detect) — no other document/caller is affected.
+     *   - defaultEncoding: charset applied only when the document has no XML declaration.
+     *   - forceEncoding:   apply defaultEncoding even when the document declares its own encoding.
+     */
+    public static org.w3c.dom.Document parseDocument(byte[] entrada, String defaultEncoding, boolean forceEncoding) {
+        org.xml.sax.InputSource inputSource = new org.xml.sax.InputSource(new ByteArrayInputStream(entrada));
+        if (defaultEncoding != null && (forceEncoding || !hasXmlDeclaration(entrada))) {
+            inputSource.setEncoding(defaultEncoding);
+        }
+        return parseDocument(inputSource, false);
+    }
+
+    /** True when the bytes begin (past an optional BOM/whitespace) with an XML declaration "<?xml". */
+    private static boolean hasXmlDeclaration(byte[] entrada) {
+        int n = Math.min(entrada.length, 64)
+        String head = new String(entrada, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1)
+        return head.replaceFirst("^\\uFEFF", "").trim().startsWith("<?xml")
     }
 
     public static org.w3c.dom.Document parseDocument(InputStream inputStream) {
-        return parseDocument(inputStream, false)
+        return parseDocument(new org.xml.sax.InputSource(inputStream), false)
     }
     public static org.w3c.dom.Document parseDocument(InputStream inputStream, boolean validating) {
+        return parseDocument(new org.xml.sax.InputSource(inputStream), validating)
+    }
+    public static org.w3c.dom.Document parseDocument(org.xml.sax.InputSource inputSource, boolean validating) {
         DocumentBuilderFactory factory
         if (validating) {
             String JAXP_SCHEMA_LANGUAGE = "http://java.sun.com/xml/jaxp/properties/schemaLanguage"
@@ -804,7 +831,7 @@ class MoquiDTEUtils {
             synchronized (factory) {
                 builder = factory.newDocumentBuilder()
             }
-            Document doc = builder.parse(inputStream);
+            Document doc = builder.parse(inputSource);
             return doc;
         } catch (ParserConfigurationException e) {
             e.printStackTrace();

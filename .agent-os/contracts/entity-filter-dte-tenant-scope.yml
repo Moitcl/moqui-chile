@@ -1,0 +1,42 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: entity-filter-dte-tenant-scope
+kind: domain-invariant
+status: enforced
+description: >
+  Row-level tenant scoping for DTE data via EntityFilters (data/AAAInstallData.xml:50-55).
+  mchile.dte.FiscalTaxDocument is visible if the org is issuer OR receiver
+  ([_join:or, issuerPartyId:filterOrgIds, receiverPartyId:filterOrgIds]); mchile.dte.DteEnvio adds a
+  rut-string fallback ([... + rutEmisor:filterOrgRuts, rutReceptor:filterOrgRuts]) because envios may
+  arrive before party resolution. filterOrgIds/filterOrgRuts are produced by moit-utils tenant
+  resolution and consumed by the MANTLE_USER_ORG / MANTLE_ACTIVE_ORG filter sets.
+invariant: >
+  With authorization enabled and the tenant filter context set, a mchile.dte.FiscalTaxDocument is
+  visible iff filterOrgIds contains its issuerPartyId or receiverPartyId. A mchile.dte.DteEnvio is
+  additionally visible when filterOrgRuts contains its rutEmisor or rutReceptor (the rut fallback
+  FiscalTaxDocument lacks). The filterMap keys in AAAInstallData.xml are the single source of the scoping;
+  any script that must bypass the filter does so via explicit disableAuthz().
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteInfoServices.get#DteTenantFilterContext   # local wrapper single-sourcing filterOrgIds/filterOrgRuts (delegates to moit-utils get#UserOrganizationInfo); resolves component-locally for the gate
+  consumers:
+    - screen/MChileAdmin/DTEAdmin/FindDTE.xml
+    - screen/MChileAdmin/DTEAdmin/FindEnvio.xml
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
+canonical_writers:
+  - data/AAAInstallData.xml   # SEED-DATA: the EntityFilter rows MANTLE_USER_ORG_DTE_1 / MANTLE_ACTIVE_ORG_DTE_1 (FiscalTaxDocument) + MANTLE_USER_ORG_ENVIODTE_1 (DteEnvio), lines 50-55. No authoring verb#Noun service; the seed is the single source of the scoping keys.
+forbidden_writes: >
+  No service or screen may bypass the MANTLE_USER_ORG / MANTLE_ACTIVE_ORG EntityFilter on
+  FiscalTaxDocument or DteEnvio except via explicit disableAuthz() in a script, and must set filterOrgIds
+  (and filterOrgRuts for DteEnvio) before querying. The filterMap definitions in AAAInstallData.xml are
+  the single source of the scoping keys; no screen may redefine per-screen scoping that diverges from them.
+invariants:
+  - id: filter-rows-define-documented-keys
+    assert: The seeded moqui.security.EntityFilter rows for mchile.dte.FiscalTaxDocument scope (in filterMap) on issuerPartyId+receiverPartyId, and the row for mchile.dte.DteEnvio additionally scopes on rutEmisor+rutReceptor — the single source of the DTE scoping keys.
+    test: EntityFilterDteTenantScopeContractTests#filterRowsDefineDocumentedKeys
+findings:
+  - "Behavioral visibility (a row is HIDDEN when out of filterOrgIds/filterOrgRuts scope) is NOT enforced as a runtime invariant. The shared test user john.doe is an ADMIN (data/TestData.xml:14); an admin's matched ArtifactAuthz carries no ArtifactAuthzFilter rows, so ArtifactExecutionFacadeImpl.getFindFiltersForUser() returns null and EntityFilters are BYPASSED — rows stay visible regardless of scope (same limitation General/RutTests.groovy:722-725 notes). Enforcing the HIDDEN half requires a non-admin test user granted the MANTLE_USER_ORG-filtered authz on the DTE entities (a test-data addition) — tracked follow-up."
+  - "The contract enforces the single-source-of-scoping-keys structurally (the filterMap key set). The runtime filter behavior is exercised today only via the admin-bypass-affected RutTests pattern."
+  - "filterOrgIds/filterOrgRuts are produced cross-component by moit-utils get#UserOrganizationInfo; get#DteTenantFilterContext is the MoquiChile-local wrapper single-sourcing them (and resolving the canonical_read component-locally for the gate)."
+enforcement:
+  spock: EntityFilterDteTenantScopeContractTests
+  gradle: validateContracts

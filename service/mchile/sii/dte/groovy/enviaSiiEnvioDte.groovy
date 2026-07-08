@@ -124,7 +124,7 @@ if (status == '0') {
                            '5':'No está autenticado', '6':'Empresa no autorizada a enviar archivos', '7':'Esquema Inválido', '8':'Firma del Documento', '9':'Sistema Bloqueado', '0':'Error Interno']
     ec.message.addMessage("Error "+ status + " al enviar DTE (${errorDescriptionMap[status]?:'Sin descripción'})", "danger")
     ec.logger.info("response: ${xmlResponse}")
-    if (attemptCount <= maxFail)
+    if (attemptCount < maxFail)
         statusId = envio.statusId
     else
         statusId = 'Ftde-Failed'

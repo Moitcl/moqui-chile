@@ -85,6 +85,26 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="SchemaValidationFailureNotificationMessage">
+        <description>Canonical builder for the DTE_SCHEMA_VALIDATION_FAILURE notification message map
+            (data contract dte-schema-validation-failure-notification). The two required keys
+            (invalidDteCount, issuerCount) are exactly the variables the seeded titleTemplate interpolates,
+            so requiring them here guarantees the title can never render a blank ${} placeholder. Single
+            source of the notification payload shape — producers MUST route through this, not build inline.</description>
+        <in-parameters>
+            <parameter name="invalidDteCount" type="Integer" required="true"/>
+            <parameter name="issuerCount" type="Integer" required="true"/>
+            <parameter name="invalidDteDetails" type="List"/>
+            <parameter name="tipo"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="messageMap" type="Map"/>
+        </out-parameters>
+        <actions>
+            <set field="messageMap" from="[invalidDteCount:invalidDteCount, issuerCount:issuerCount, invalidDteDetails:invalidDteDetails, tipo:tipo, timestamp:ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm:ss')]"/>
+        </actions>
+    </service>
+
     <service verb="create" noun="PendingEnvioDteForSii" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="triggerSend" type="Boolean" default="true"/>
@@ -241,14 +261,9 @@ along with this software (see the LICENSE.md file). If not, see
                                         }
                                     }
 
-                                    // Build notification message map
-                                    messageMap = [
-                                        invalidDteCount: invalidDteCount,
-                                        issuerCount: issuerSet.size(),
-                                        invalidDteDetails: invalidDteDetailsList,
-                                        tipo: tipo,
-                                        timestamp: ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd HH:mm:ss")
-                                    ]
+                                    // Build notification message map (canonical builder — data contract dte-schema-validation-failure-notification)
+                                    messageMap = ec.service.sync().name("mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage")
+                                        .parameters([invalidDteCount: invalidDteCount, issuerCount: issuerSet.size(), invalidDteDetails: invalidDteDetailsList, tipo: tipo]).call().messageMap
 
                                     // Send notification
                                     try {
@@ -310,6 +325,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="triggerSend" type="Boolean" default="true"/>
         </in-parameters>
         <actions>
+            <!-- Paper-read-only rule: a paper (non-electronic) document has no XML to send to the receiver -->
+            <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
             <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
             <log message="Creating envio for fiscalTaxDocumentId: ${fiscalTaxDocumentId}"/>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte" for-update="true"/>
@@ -612,6 +629,121 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="ValidEnvioTypeList">
+        <description>Canonical read of the DteEnvioType envelope-type vocabulary: every defined Enumeration (enumId + enumCode). enumCode is the inbound dispatch key - process#PendingEnvioDte routes to process#&lt;enumCode&gt;.</description>
+        <out-parameters>
+            <parameter name="envioTypeList" type="List"/>
+            <parameter name="enumIdList" type="List"/>
+            <parameter name="enumCodeByEnumId" type="Map"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="enumerationList">
+                <econdition field-name="enumTypeId" value="DteEnvioType"/>
+                <select-field field-name="enumId,enumCode"/>
+                <order-by field-name="enumId"/>
+            </entity-find>
+            <set field="envioTypeList" from="[]"/>
+            <set field="enumIdList" from="[]"/>
+            <set field="enumCodeByEnumId" from="[:]"/>
+            <iterate list="enumerationList" entry="enumeration">
+                <script>envioTypeList.add([enumId:enumeration.enumId, enumCode:enumeration.enumCode])</script>
+                <script>enumIdList.add(enumeration.enumId)</script>
+                <script>enumCodeByEnumId.put(enumeration.enumId, enumeration.enumCode)</script>
+            </iterate>
+        </actions>
+    </service>
+
+    <service verb="get" noun="ValidEnvioStatusList">
+        <description>Canonical read of the defined DteEnvio status set (StatusItem rows of statusTypeId='DteEnvio'). Single source of truth for "what statuses a DteEnvio may legitimately hold"; used by the dte-envio-status contract test to assert no writer/reader references an undefined status.</description>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.StatusItem" list="statusItemList">
+                <econdition field-name="statusTypeId" value="DteEnvio"/>
+                <select-field field-name="statusId"/>
+            </entity-find>
+            <set field="statusIdList" from="statusItemList.statusId"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FiscalTaxDocumentListByEnvio">
+        <description>Canonical membership read for the dte-envio-fiscal-document-membership contract: the FiscalTaxDocument ids that belong to a given DteEnvio (DteEnvioFiscalTaxDocument rows for envioId). Single source of truth replacing the hand-rolled membership query repeated across readers.</description>
+        <in-parameters>
+            <parameter name="envioId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fiscalTaxDocumentIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.dte.DteEnvioFiscalTaxDocument" list="membershipList">
+                <econdition field-name="envioId"/>
+                <select-field field-name="fiscalTaxDocumentId"/>
+            </entity-find>
+            <set field="fiscalTaxDocumentIdList" from="membershipList.fiscalTaxDocumentId"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="OriginatingEnvioByInternalId">
+        <description>Canonical correlation read for the dte-envio-internal-id-correlation contract: resolves an envelope-internal id back to the originating DteEnvio (most recent match). Matches on internalId (plus envelope type) only; internalId and trackId are distinct keys and must not be conflated.</description>
+        <in-parameters>
+            <parameter name="internalId" required="true"/>
+            <parameter name="envioTypeEnumId" default-value="Ftde-EnvioDte"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="envioId"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.dte.DteEnvio" list="envioList">
+                <econdition field-name="envioTypeEnumId"/>
+                <econdition field-name="internalId"/>
+                <order-by field-name="-registerDate"/>
+            </entity-find>
+            <set field="envioId" from="envioList ? envioList.first.envioId : null"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FailureEnvioStatusList">
+        <description>Canonical read of the terminal retry-escalation failure family for the dte-envio-retry-bookkeeping contract. These are the escalation target statuses a DteEnvio is moved to once retries are exhausted; the contract test asserts each is a defined StatusItem of statusTypeId='DteEnvio'.</description>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <set field="statusIdList" from="['Ftde-Failed', 'Ftde-ProcessFailed', 'Ftde-FailedAtReceiver']"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="SiiSentinel">
+        <description>Canonical read for the sii-sentinel-rut contract: the SII is the sentinel RUT '60803000-K' = party CL_SII, sourced from seed (PartyIdentification.idValue) rather than the literal hard-coded across ~22 sites. Also exposes the generic reserved RUTs that route unknown/foreign receivers (get#RutEspeciales). When checkRut is supplied, classifies it as the SII sentinel (case-insensitive on the 'K' check-digit) and/or a reserved-receiver RUT.</description>
+        <in-parameters>
+            <parameter name="checkRut"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="siiPartyId"/>
+            <parameter name="sentinelRut"/>
+            <parameter name="reservedRutList" type="List"/>
+            <parameter name="isSiiRut" type="Boolean"/>
+            <parameter name="isReservedReceiverRut" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="siiPartyId" value="CL_SII"/>
+            <entity-find-one entity-name="mantle.party.PartyIdentification" value-field="siiIdent">
+                <field-map field-name="partyId" value="CL_SII"/>
+                <field-map field-name="partyIdTypeEnumId" value="PtidNationalTaxId"/>
+            </entity-find-one>
+            <set field="sentinelRut" from="siiIdent?.idValue"/>
+            <service-call name="mchile.sii.SIIServices.get#RutEspeciales" out-map="reserved"/>
+            <set field="reservedRutList" from="reserved.rutList"/>
+            <set field="isSiiRut" from="false"/>
+            <set field="isReservedReceiverRut" from="false"/>
+            <if condition="checkRut != null">
+                <script><![CDATA[
+                    isSiiRut = (sentinelRut != null && checkRut.equalsIgnoreCase(sentinelRut))
+                    isReservedReceiverRut = (reservedRutList?.contains(checkRut)) ?: false
+                ]]></script>
+            </if>
+        </actions>
+    </service>
 
     <service verb="check" noun="FailedDteEnvios">
         <description>

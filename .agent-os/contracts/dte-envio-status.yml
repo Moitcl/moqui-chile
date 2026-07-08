@@ -1,0 +1,60 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-status
+kind: domain-invariant
+status: enforced
+description: >
+  Envelope (sobre / DteEnvio) exchange lifecycle. DteEnvio.statusId tracks the
+  send / verify / process / retry state machine over StatusType 'DteEnvio'
+  (Ftde-Created / Sent / Failed / Received / Processed plus the process-rejection
+  and terminal variants).
+invariant: >
+  DteEnvio.statusId is always a defined StatusItem of statusTypeId='DteEnvio'.
+  No service writer assigns, and no reader econdition references, a statusId outside
+  that defined set (this caught the 'Ftde-Procesed' typo at
+  DteEnvioProcessingServices.xml:584, now fixed to 'Ftde-Processed'). The SII upload
+  STATUS code '0' maps to Ftde-Sent and a non-zero failure (after maxFail attempts)
+  maps to Ftde-Failed — both are defined members, validated here at the
+  status-defined level (a full upload→status mapping test would require extracting the
+  inline upload logic in enviaSiiEnvioDte.groovy into a service; out of scope).
+canonical_read:
+  # get#ValidEnvioStatusList returns the defined DteEnvio StatusItem set — the single
+  # definitional source of "what statuses a DteEnvio may hold". The contract test
+  # validates every writer literal and reader IN-list literal against it.
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#ValidEnvioStatusList
+  consumers:
+    # Reader sites whose statusId IN-lists are governed by (must stay within) the
+    # defined set. NOTE: these readers use DIFFERENT status subsets by design — the
+    # stuck/failed finder, the delete guard, and the RCOF find encode distinct business
+    # rules. The contract does NOT require them equal; only that each references defined
+    # statuses. (This corrects the original draft's false "single canonical bucket" premise.)
+    - service/mchile/sii/dte/DteEnvioServices.xml          # :684 stuck/failed envio finder
+    - service/mchile/sii/dte/DteGenerationServices.xml     # :1090 delete#Dte cancel/no-op guard
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml # :576 RCOF find IN-list
+    - screen/MChileAdmin/DTEAdmin/FindEnvio.xml             # envio-status filter UI
+canonical_writers:
+  # The services that author DteEnvio.statusId (resolvable service nouns). The SII-upload
+  # groovy (enviaSiiEnvioDte.groovy) writes via the generic update#mchile.dte.DteEnvio and
+  # is governed by the same invariant, validated by the writer-literal test.
+  - mchile.sii.dte.DteCommServices.send#PendingEnvioDteReceiver      # Ftde-Sent / Ftde-RecipientNotDteReceiver / Ftde-Failed
+  - mchile.sii.dte.DteCommServices.reenable#EnvioFailedToProcess     # Ftde-Received
+  - mchile.sii.dte.DteEnvioServices.store#ReceivedEnvio              # Ftde-Received (create)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#PendingEnvioDte        # Ftde-ProcessFailed / ...WithRejection / ...WithDiscrepancy / Ftde-Processed
+  - mchile.sii.dte.DteEnvioProcessingServices.process#ResultadoConsumoFolios # Ftde-Processed (RCOF)
+  - mchile.sii.dte.DteGenerationServices.delete#Dte                  # Ftde-Cancelled
+forbidden_writes: >
+  DteEnvio.statusId is written only by the send / verify / process services and the
+  SII upload groovy, always through a valid 'DteEnvio' StatusFlowTransition. Screen
+  transitions (FindEnvio.xml) trigger those services but must never write statusId
+  directly. No code may write a statusId that is not a defined StatusItem of
+  statusTypeId='DteEnvio'.
+invariants:
+  - id: envio-status-defined
+    assert: Every statusId literal the writer services assign to DteEnvio.statusId is a defined StatusItem of statusTypeId='DteEnvio' — catches the 'Ftde-Procesed' typo.
+    test: DteEnvioStatusContractTests#allWrittenEnvioStatusesAreDefined
+  - id: envio-reader-status-defined
+    assert: Every statusId literal used in a reader econdition IN-list (stuck/failed finder, delete guard, RCOF find) is a defined DteEnvio StatusItem — no reader references an undefined status. Does NOT assert the reader sets are equal (they legitimately differ).
+    test: DteEnvioStatusContractTests#readerStatusListsAreDefined
+enforcement:
+  spock: DteEnvioStatusContractTests
+  gradle: validateContracts

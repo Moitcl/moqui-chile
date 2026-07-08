@@ -1,0 +1,68 @@
+# Data Contract — copy lives at MoquiChile/.agent-os/contracts/chile-holiday-workeffort.yml
+# See standards/backend/data-contracts.md.
+
+contract: chile-holiday-workeffort
+kind: domain-invariant
+status: enforced
+description: >
+  A Chilean holiday is persisted as a WorkEffort row keyed by workEffortId='CHL_<year>_<enumId>',
+  purposeEnumId='WepHoliday', workEffortTypeEnumId='WetEvent', allDayStart=the holiday date, and
+  categorized via WorkEffortCategoryAppl rows; read by all business-calendar arithmetic.
+
+invariant: >
+  Every persisted Chilean holiday row has purposeEnumId='WepHoliday', workEffortTypeEnumId='WetEvent',
+  workEffortId matching 'CHL_<year>_<enumId>' (enumId a member of EnumerationType 'HolidaysChile'),
+  and a non-null allDayStart whose date equals the holiday's date for that year. Business-calendar
+  reads MUST resolve "is <date> a holiday?" against (purposeEnumId='WepHoliday', allDayStart=<date>)
+  on mantle.work.effort.WorkEffortAndCategoryAppl, optionally narrowed by workEffortCategoryId
+  (HolidayChl / HolidayChlIrrenunciable / ...) and/or ownerPartyId.
+
+canonical_read:
+  type: finder-service
+  name: mchile.HolidayServices.find#HolidaysOnDate   # EXISTS (extracted 2026-06-22, HolidayServices.xml):
+                                                      # in holidayDate (+optional workEffortCategoryId, ownerPartyId)
+                                                      # -> holidayList, isHoliday. Encapsulates the
+                                                      # WorkEffortAndCategoryAppl purposeEnumId='WepHoliday'+allDayStart
+                                                      # lookup the business-hours services used to hand-roll.
+  consumers:                                          # routed through the canonical read (2026-06-22)
+    - service/mchile/BusinessHoursServices.xml   # is#BusinessTime (2 sites) + get#BusinessMinutesBetween now call find#HolidaysOnDate
+
+canonical_writers:                                    # the only services allowed to create the WorkEffort holiday rows
+    - mchile.HolidayServices.calculate#Holidays       # stores WorkEffort + WorkEffortCategoryAppl per HolidaysChile enum
+    - mchile.HolidayServices.create#YearHolidays      # idempotent backfill: finds CHL_<year>_% / WepHoliday, else delegates
+
+forbidden_writes: >
+  Callers must NOT create holiday WorkEffort rows inline with ad-hoc workEffortId/purposeEnumId
+  values, and business-calendar code must NOT hand-roll the holiday lookup econditions
+  (purposeEnumId='WepHoliday' + allDayStart) directly — go through create#YearHolidays (write)
+  and the canonical finder (read).
+
+invariants:
+  - id: holiday-row-shape
+    assert: calculate#Holidays persists each holiday as WorkEffort with purposeEnumId='WepHoliday', workEffortTypeEnumId='WetEvent', workEffortId='CHL_<year>_<enumId>', allDayStart set
+    test: ChileHolidayWorkEffortContractTests#holidayRowsHaveCanonicalShape
+  - id: enum-membership
+    assert: every CHL_<year>_<enumId> uses an enumId belonging to EnumerationType 'HolidaysChile'
+    test: ChileHolidayWorkEffortContractTests#holidayEnumIdIsHolidaysChileMember
+  - id: yearholidays-idempotent
+    assert: create#YearHolidays is a no-op when CHL_<year>_% WepHoliday/WetEvent rows already exist
+    test: ChileHolidayWorkEffortContractTests#createYearHolidaysIsIdempotent
+  - id: canonical-read-matches-allday
+    assert: find#HolidaysOnDate returns the holiday for its allDayStart date and nothing for a non-holiday business day
+    test: ChileHolidayWorkEffortContractTests#canonicalReadResolvesHolidayByDate
+
+findings:
+  - find#HolidaysOnDate was EXTRACTED 2026-06-22 from the inline holiday lookups in BusinessHoursServices.xml.
+    Previously is#BusinessTime (2 sites) and get#BusinessMinutesBetween hand-rolled the
+    WorkEffortAndCategoryAppl (purposeEnumId='WepHoliday' + allDayStart) lookup with TWO divergent OR-condition
+    builders (makeCondition vs .disjunction()); both were confirmed functionally equivalent (OR of ownerPartyId /
+    workEffortCategoryId) and routed through the new finder, eliminating the drift. Boolean isHoliday
+    (list non-empty) semantics preserved.
+  - calculate#Holidays / create#YearHolidays create a full year (~23 HolidaysChile members) of WorkEffort rows;
+    tests run per-test-transaction and roll back, so the year-sized fixture is created and discarded per test.
+    Concrete test data: year 2026; 2026-09-18 = CHL_2026_HChlINDE (Independencia); a non-holiday weekday for the
+    negative case.
+
+enforcement:
+  spock: ChileHolidayWorkEffortContractTests
+  gradle: validateContracts

@@ -1,0 +1,54 @@
+# Data Contract — copy verified against MoquiChile disk (refs checked 2026-06-17)
+contract: fiscal-tax-document-term-extension
+kind: domain-invariant
+status: enforced
+description: >
+  DTE key/value extensions (exchange-rate, export, transport and customs/aduana fields) are carried as
+  SettlementTerm rows linked to an Invoice via InvoiceTerm, then snapshotted onto a DTE as
+  FiscalTaxDocumentTerm (PK fiscalTaxDocumentId+settlementTermId). Each term's termTypeEnumId is a leaf
+  of the TermType enum hierarchy whose enumCode is the SII map key, grouped by the parent
+  FiscalTaxDocumentTermTypeGroup enum whose enumCode is the SII group-map name (guiaExportacionMap,
+  transporteMap, aduanaMap, totalesOtraMonedaMap, condicionesComercialesExportacionMap).
+
+invariant: >
+  Every FiscalTaxDocumentTerm references (a) a FiscalTaxDocument and (b) a SettlementTerm whose
+  termTypeEnumId is a TermType-typed Enumeration whose parentEnumId is a FiscalTaxDocumentTermTypeGroup
+  member. The leaf Enumeration.enumCode is the SII field key and the group Enumeration.enumCode is the
+  SII group-map key; a FiscalTaxDocumentTerm must never be created for a SettlementTerm whose
+  termTypeEnumId is not a TermType leaf under a FiscalTaxDocumentTermTypeGroup parent.
+
+canonical_read:
+  # A VIEW-ENTITY, not a finder. NO finder extraction was done (decided 2026-06-22): the grouping loop at
+  # DteGenerationServices.xml:427-467 is INLINE-BY-DESIGN — it mutates ec.context[groupEnumCode] in place (:446)
+  # so generaFactura.groovy can read guiaExportacionMap/aduanaMap/totalesOtraMonedaMap as context params.
+  # Extracting it into a finder would drop those context writes (silent breakage) or duplicate them — high
+  # risk, ~32 lines, low ROI (verified). Instead the canonical read is a pure-join view-entity that exposes
+  # each FiscalTaxDocumentTerm with its resolved leaf enumCode (SII field key) + group enumCode (SII group-map
+  # key) — zero behavior risk. The emit loop is NOT yet routed through it (drift — see findings).
+  type: view-entity
+  name: mchile.dte.FiscalTaxDocumentTermDetail   # EXISTS (entity/DteEntities.xml) — FTDT⋈SettlementTerm⋈leaf Enumeration⋈group Enumeration; aliases leafEnumCode/groupEnumCode
+  consumers:                        # readers that resolve the InvoiceTerm->SettlementTerm->Enumeration grouping (inline by design, not yet routed through the view)
+    - service/mchile/sii/dte/DteGenerationServices.xml          # generate#DteFromInvoice, lines 427-467 (build group maps in ec.context + persist FiscalTaxDocumentTerm)
+    - service/mchile/sii/dte/groovy/generaFactura.groovy        # reads guiaExportacionMap/aduanaMap/totalesOtraMonedaMap keys to emit SII XML (lines 217-222, 737-740)
+canonical_writers:                  # the only services allowed to create the structure
+    - mantle.account.invoice.InvoiceServices.create#EntireOrderPartInvoice   # MoquiChile override: service/mchile/InvoiceServices.xml:53,57 — writes SettlementTerm(FtddttomTipoCambio) + InvoiceTerm
+    - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice           # DteGenerationServices.xml:464 — snapshots SettlementTerm rows as FiscalTaxDocumentTerm
+forbidden_writes: >
+  Callers must NOT create#mchile.dte.FiscalTaxDocumentTerm for an arbitrary settlementTermId, nor invent
+  raw SII map keys; the leaf and group keys MUST come from Enumeration.enumCode (TermType leaf +
+  FiscalTaxDocumentTermTypeGroup parent), not from string literals scattered in groovy.
+
+invariants:
+  - id: ftdterm-links-settlementterm
+    assert: every FiscalTaxDocumentTerm row resolves to an existing FiscalTaxDocument and SettlementTerm
+    test: FiscalTaxDocumentTermContractTests#termRowsResolveBothParents
+  - id: termtype-leaf-under-group
+    assert: a snapshotted SettlementTerm.termTypeEnumId is a TermType-typed Enumeration whose parentEnumId is a FiscalTaxDocumentTermTypeGroup member
+    test: FiscalTaxDocumentTermContractTests#termTypeIsLeafUnderGroup
+  - id: enumcode-is-sii-key
+    assert: the leaf Enumeration.enumCode (e.g. tipoCambio, codigoTraslado, patente) and group enumCode (e.g. totalesOtraMonedaMap) are the keys used to assemble the SII payload
+    test: FiscalTaxDocumentTermContractTests#enumCodeDrivesSiiMapKeys
+
+enforcement:
+  spock: FiscalTaxDocumentTermContractTests
+  gradle: validateContracts

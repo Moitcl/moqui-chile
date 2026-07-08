@@ -115,7 +115,7 @@
         <entity-find entity-name="mchile.dte.FiscalTaxDocumentAndInvoice" list="dteList">
             <search-form-inputs default-order-by="-date"/>
             <econdition field-name="fiscalTaxDocumentTypeEnumId" operator="in"
-                        from="['Ftdt-30','Ftdt-32','Ftdt-33','Ftdt-34','Ftdt-60','Ftdt-61','Ftdt-56','Ftdt-52','Ftdt-39','PvtBoleta', 'PvtFactEl']"/>
+                        from="['Ftdt-30','Ftdt-32','Ftdt-33','Ftdt-34','Ftdt-60','Ftdt-61','Ftdt-56','Ftdt-52','Ftdt-39']"/>
             <econdition field-name="receiverPartyId" operator="in" from="filterOrgIds"/>
             <econdition field-name="receiverPartyId" operator="is-not-null"/>
             <econdition field-name="dteAmount" operator="not-equals" to-field-name="invoiceTotal" ignore="totalMismatch != 'true'"/>
@@ -134,6 +134,10 @@
                 <service-call name="mchile.sii.dte.DteContentServices.get#DteContent" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf']"
                               out-map="pdfContext"/>
                 <set field="pdfFilename" from="pdfContext.content"/>
+
+                <!-- Commercial-acceptance eligibility (data contract dte-cedible-eligibility) -->
+                <service-call name="mchile.sii.dte.DteContentServices.is#AcceptanceEligibleDteType"
+                              in-map="[fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="context"/>
 
                 <!-- Fecha Límite SII: usar valor almacenado o calcular a partir de la fecha de recepción -->
                 <set field="fechaLimiteDisplay" from="dteFechaLimiteAccionSii"/>
@@ -351,7 +355,7 @@
                     <link url="aceptarComercialmente" tooltip="Aceptar Comercialmente"
                           parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId, emisor:emisor, xml:xml]"
                           text="Aceptación Comercial" confirmation="Se aceptará y enviará Aceptación Comercial que faculta Cobro Ejecutivo por parte del emisor. ¿Desea continuar?"
-                          condition="(dteAmount == invoiceTotal) &amp;&amp; xmlFilename != null &amp;&amp; fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-43', 'Ftdt-46', 'Ftdt-52'] &amp;&amp; invoiceStatusId in ['InvoiceIncoming', 'InvoiceReceived', 'InvoiceInProcess']"/>
+                          condition="(dteAmount == invoiceTotal) &amp;&amp; xmlFilename != null &amp;&amp; isEligible &amp;&amp; invoiceStatusId in ['InvoiceIncoming', 'InvoiceReceived', 'InvoiceInProcess']"/>
                     <link url="aprobarInternamente" tooltip="Aprobación Interna"
                           parameter-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId, emisor:emisor, xml:xml]"
                           text="Aprobación Interna" confirmation="Se aceptará sin avisar al emisor. ¿Desea continuar?"

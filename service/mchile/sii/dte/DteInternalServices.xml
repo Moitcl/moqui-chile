@@ -14,6 +14,45 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
 
+    <service verb="resolve" noun="DteConfigParty">
+        <description>
+            Given any party (e.g. the receiver/issuer of a DTE, which may be a derived sub-unit with no
+            DTE config of its own), return the closest party in its org-rollup chain (self first, then
+            ancestors) that actually holds a mchile.dte.PartyDteParams row — i.e. the party whose
+            certificate/config should drive SII operations for that DTE. Falls back to the input partyId
+            when none is found.
+
+            Org-structure traversal is done with authz disabled on purpose: resolving which tenant/cert
+            party backs a DTE is infrastructure and must not depend on the calling user's org filter
+            (it is also invoked from cross-tenant admin screens and from system/job contexts).
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="dteConfigPartyId"/>
+        </out-parameters>
+        <actions>
+            <script><![CDATA[
+                dteConfigPartyId = partyId
+                def cur = partyId
+                def now = ec.user.nowTimestamp
+                def visited = new HashSet()
+                for (int i = 0; i < 20 && cur != null && !visited.contains(cur); i++) {
+                    visited.add(cur)
+                    boolean hasParams = ec.entity.find("mchile.dte.PartyDteParams")
+                            .condition("partyId", cur).disableAuthz().useCache(false).count() > 0
+                    if (hasParams) { dteConfigPartyId = cur; break }
+                    def rollups = ec.entity.find("mantle.party.PartyRelationship")
+                            .condition("fromPartyId", cur)
+                            .condition("relationshipTypeEnumId", "PrtOrgRollup")
+                            .disableAuthz().useCache(false).list()
+                    cur = rollups?.find { it.toPartyId != cur && (it.thruDate == null || it.thruDate > now) }?.toPartyId
+                }
+            ]]></script>
+        </actions>
+    </service>
+
     <service verb="load" noun="DteConfig">
         <description>Carga parametros desde BD</description>
         <in-parameters>
@@ -391,6 +430,67 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="DteItemTypeByCode">
+        <description>Canonical inbound resolver for the SII "Otros Impuestos" code -&gt; ItemType enumId (data contract dte-item-type-extensions); single-sources the parentEnumId='ItemTCChlDte' + enumCode lookup. Returns null enumId when not found (caller handles the miss).</description>
+        <in-parameters>
+            <!-- optional: an empty code must resolve to null (no match), NOT a service-validation error,
+                 to preserve the original inline lookup's behavior at the caller's miss/fallback path -->
+            <parameter name="impuestoCode"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="enumId"/>
+            <parameter name="enumCode"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="itemTypeList">
+                <econdition field-name="parentEnumId" value="ItemTCChlDte"/>
+                <econdition field-name="enumCode" from="impuestoCode"/>
+                <select-field field-name="enumId"/>
+                <select-field field-name="enumCode"/>
+            </entity-find>
+            <set field="enumId" from="itemTypeList ? itemTypeList.first?.enumId : null"/>
+            <set field="enumCode" from="itemTypeList ? itemTypeList.first?.enumCode : null"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FormaPagoEnumIdFromFmaPago">
+        <description>Canonical SII FmaPago code -&gt; FiscalTaxDocumentFormaPago enumId resolver (data contract ftd-forma-pago-enum). No silent default — returns null on miss; the caller keeps its own fallback.</description>
+        <in-parameters>
+            <!-- optional: a DTE/invoice with no FmaPago must resolve to null (caller falls back to
+                 Ftdfp-Credito), NOT a service-validation error — this is the generate->import round-trip
+                 path where FmaPago is frequently absent -->
+            <parameter name="fmaPago"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="formaPagoEnumId"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="formaPagoList">
+                <econdition field-name="enumTypeId" value="FiscalTaxDocumentFormaPago"/>
+                <econdition field-name="enumCode" from="fmaPago as String"/>
+                <select-field field-name="enumId"/>
+            </entity-find>
+            <set field="formaPagoEnumId" from="formaPagoList ? formaPagoList.first?.enumId : null"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="CodigoReferenciaForCodRef">
+        <description>Canonical CodRef numeric -&gt; FtdCodigoReferencia enumId read for the dte-codigo-referencia contract (inverse of the enumId-&gt;enumCode generation mapping).</description>
+        <in-parameters>
+            <parameter name="codRef" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="codigoReferenciaEnumId"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.basic.Enumeration" value-field="enumField">
+                <field-map field-name="enumTypeId" value="FtdCodigoReferencia"/>
+                <field-map field-name="enumCode" from="codRef"/>
+            </entity-find-one>
+            <set field="codigoReferenciaEnumId" from="enumField?.enumId"/>
+        </actions>
+    </service>
+
     <service verb="update" noun="ShipmentIndTraslado">
         <in-parameters>
             <parameter name="shipmentId" required="true"/>
@@ -424,9 +524,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-map field-name="isPrimary" value="Primario"/>
             </entity-find-one>
             <if condition="giroField == null"><then>
-                <entity-find-one entity-name="mchile.dte.PartyGiro" value-field="giroField">
-                    <field-map field-name="partyId" from="partyId"/>
-                </entity-find-one>
+                <entity-find entity-name="mchile.dte.PartyGiro" list="giroFallbackList" limit="1">
+                    <econdition field-name="partyId" from="partyId"/>
+                    <order-by field-name="giroId"/>
+                </entity-find>
+                <set field="giroField" from="giroFallbackList.first"/>
                 <if condition="!giroField &amp;&amp; failIfNotFound">
                     <return error="true" message="Sujeto ${partyId} no tiene giro primario o giro registrado"/>
                 </if>
@@ -470,18 +572,18 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="dteIsProductionByPartyId" from="[:]"/>
             <set field="boletaIsProductionByPartyId" from="[:]"/>
             <set field="bheIsProductionByPartyId" from="[:]"/>
-            <entity-find entity-name="mchile.dte.PartyDteParams" list="dteParamList">
+            <!-- Cert-bearing "DTE-generator" parties come from the canonical read (data contract
+                 party-dte-certificate-delegation); siiPass-only parties (BHE/boleta authenticate by SII
+                 password, no certificate) are NOT generator parties but still need production evaluation,
+                 so we union them in explicitly. partyIdListToCheck is null here -> system-wide. -->
+            <service-call name="mchile.sii.dte.DteInfoServices.get#DteGeneratorParties"
+                          in-map="[partyIdList:partyIdListToCheck]" out-map="genResult"/>
+            <entity-find entity-name="mchile.dte.PartyDteParams" list="siiPassPartyList">
                 <econdition field-name="partyId" operator="in" from="partyIdListToCheck" ignore-if-empty="true"/>
-                <econditions combine="or">
-                    <econditions>
-                        <econdition field-name="certData" operator="is-not-null"/>
-                        <econdition field-name="passCert" operator="is-not-null"/>
-                    </econditions>
-                    <econdition field-name="siiPass" operator="is-not-null"/>
-                    <econdition field-name="useCertificateFromPartyId" operator="is-not-null"/>
-                </econditions>
+                <econdition field-name="siiPass" operator="is-not-null"/>
+                <select-field field-name="partyId"/>
             </entity-find>
-            <set field="dteConfigPartyIdList" from="dteParamList.partyId"/>
+            <set field="dteConfigPartyIdList" from="((genResult.dteConfigPartyIdList ?: []) + siiPassPartyList.partyId).unique()"/>
             <entity-find-one entity-name="mantle.party.PartySettingType" value-field="defaultDteIsProductionSetting">
                 <field-map field-name="partySettingTypeId" value="moit.dte.DteIsProduction"/>
             </entity-find-one>
@@ -859,6 +961,62 @@ along with this software (see the LICENSE.md file). If not, see
                     cal.get(Calendar.DAY_OF_MONTH))
                 storagePath = "${baseUrlOut.baseUrl}/${documentType}/${datePath}"
             ]]></script>
+        </actions>
+    </service>
+
+    <service verb="get" noun="DteTypeClassification">
+        <description>Canonical classification read for dte-doc-type-business-classification-lists; electronic/paper/referenced are queried from Enumeration.parentEnumId (Ftdt-DTE/Ftdt-DT/Ftdt-Ref); boleta is the tight business sublist.</description>
+        <out-parameters>
+            <parameter name="classification" type="Map"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.basic.Enumeration" list="dteTypes">
+                <econdition field-name="enumTypeId" value="FiscalTaxDocumentType"/>
+                <select-field field-name="enumId"/>
+                <select-field field-name="parentEnumId"/>
+            </entity-find>
+            <set field="electronic" from="dteTypes.findAll{ it.parentEnumId == 'Ftdt-DTE' }.collect{ it.enumId }"/>
+            <set field="paper" from="dteTypes.findAll{ it.parentEnumId == 'Ftdt-DT' }.collect{ it.enumId }"/>
+            <set field="referenced" from="dteTypes.findAll{ it.parentEnumId == 'Ftdt-Ref' }.collect{ it.enumId }"/>
+            <set field="classification" from="[electronic:electronic, paper:paper, referenced:referenced, boleta:['Ftdt-39','Ftdt-41']]"/>
+        </actions>
+    </service>
+
+    <service verb="assert" noun="ElectronicDte">
+        <description>Server-side guard for the paper-read-only rule: errors when the given FiscalTaxDocument is
+            a paper (non-electronic, parentEnumId != 'Ftdt-DTE') document, so SII/issue/XML operations cannot be
+            performed on it. Reads the canonical classification (data contract
+            dte-doc-type-business-classification-lists). Read-only; no entity writes.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+        </in-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
+            <if condition="!dte"><return error="true" message="No existe el documento tributario ${fiscalTaxDocumentId}"/></if>
+            <service-call name="mchile.sii.dte.DteInternalServices.get#DteTypeClassification" out-map="classOut"/>
+            <if condition="!(dte.fiscalTaxDocumentTypeEnumId in classOut.classification.electronic)">
+                <return error="true" message="Operación no permitida para el documento ${dte.fiscalTaxDocumentNumber}: es un documento en papel (no electrónico). Solo es posible visualizarlo, descargar su PDF, eliminarlo o emitir notas asociadas."/>
+            </if>
+        </actions>
+    </service>
+
+    <service verb="validate" noun="GuiaDespachoTraslado">
+        <description>Validates Guía de Despacho (tipoDte 52) traslado semantics (data contract
+            guia-despacho-fiscal-document-extension): indTrasladoEnumId must be present, and a guía that
+            constitutes a SALE (IndTraslado-1 / IndTraslado-9) requires an invoiceId (the factura back-reference
+            target). Extracted from generaFactura.groovy so the sale-requires-invoice rule is unit-testable
+            without full DTE-generation (CAF/cert) fixtures.</description>
+        <in-parameters>
+            <parameter name="indTrasladoEnumId"/>
+            <parameter name="invoiceId"/>
+        </in-parameters>
+        <actions>
+            <if condition="!indTrasladoEnumId">
+                <return error="true" message="No indTrasladoEnumId for tipoDte 52 (Guía de Despacho)"/>
+            </if>
+            <if condition="indTrasladoEnumId in ['IndTraslado-1', 'IndTraslado-9'] &amp;&amp; !invoiceId">
+                <return error="true" message="No se puede generar una Guía de Despacho que constituye venta sin un invoiceId"/>
+            </if>
         </actions>
     </service>
 

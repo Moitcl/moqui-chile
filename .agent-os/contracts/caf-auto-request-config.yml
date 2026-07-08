@@ -1,0 +1,68 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# CAF auto-replenishment policy. mchile.dte.CafAutoRequest (entity/DteEntities.xml:1753-1790) holds the
+# per-(party, DTE-type) threshold/quantity/rate-limit policy that drives automatic CAF fetching;
+# mchile.dte.CafAutoRequestLog (DteEntities.xml:1792-1828) is its append-only audit trail. The scanner
+# run#CafAutoRequest reads active configs, enforces the minimumHoursBetweenFetches rate limit against
+# lastAutoFetchDate, and triggers a fetch when available folios < minimumThreshold. Distinct from
+# caf-available-folio-read (which is the computed folio-remaining read this policy *consumes*). All
+# confirmed in MoquiChile.
+
+contract: caf-auto-request-config
+kind: domain-invariant
+status: enforced
+description: >
+  Per-(partyId, fiscalTaxDocumentTypeEnumId) configuration governing automatic CAF (folio)
+  replenishment: minimumThreshold, fetchQuantity, minimumHoursBetweenFetches, lastAutoFetchDate and
+  isActive — plus the CafAutoRequestLog audit trail of every auto-fetch attempt (success or failure).
+invariant: >
+  Only mchile.dte.CafAutoRequest rows with isActive == 'Y' are scanned by run#CafAutoRequest. For each
+  active config, an auto-fetch is triggered iff (a) the rate limit is satisfied —
+  lastAutoFetchDate is null OR (now - lastAutoFetchDate) >= minimumHoursBetweenFetches hours — AND
+  (b) the current available folios (from caf-available-folio-read / check#FolioAvailability) <
+  minimumThreshold. Every triggered attempt MUST create exactly one mchile.dte.CafAutoRequestLog row
+  (with requestStartTime, availableFoliosBefore, thresholdAtRequest), and on success MUST advance the
+  config's lastAutoFetchDate. minimumThreshold, fetchQuantity and minimumHoursBetweenFetches are
+  not-null; minimumHoursBetweenFetches defaults to 6 and isActive defaults to 'Y'.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteCafAutoRequestServices.get#CafAutoRequestConfig   # single-config read by (partyId, fiscalTaxDocumentTypeEnumId); the canonical programmatic read point
+  consumers:
+    - mchile.sii.dte.DteCafAutoRequestServices   # programmatic single-config reads use get#CafAutoRequestConfig instead of a hand-rolled entity-find-one
+canonical_writers:
+  # the only services allowed to create/mutate the config and its log
+  - mchile.sii.dte.DteCafAutoRequestServices.create#CafAutoRequestConfig   # create#mchile.dte.CafAutoRequest (DteCafAutoRequestServices.xml:342)
+  - mchile.sii.dte.DteCafAutoRequestServices.update#CafAutoRequestConfig   # update#mchile.dte.CafAutoRequest incl. isActive (DteCafAutoRequestServices.xml:361)
+  - mchile.sii.dte.DteCafAutoRequestServices.delete#CafAutoRequestConfig   # delete#mchile.dte.CafAutoRequest (DteCafAutoRequestServices.xml:376)
+  - mchile.sii.dte.DteCafAutoRequestServices.process#CafAutoRequest        # advances CafAutoRequest.lastAutoFetchDate (DteCafAutoRequestServices.xml:290-291) and writes CafAutoRequestLog (DteCafAutoRequestServices.xml:276-278,303-318)
+forbidden_writes: >
+  No code outside the canonical writers may create/update mchile.dte.CafAutoRequest or write its
+  lastAutoFetchDate. CafAutoRequestLog rows are append-only audit records written ONLY by
+  process#CafAutoRequest — screens must not create or mutate log rows. The rate-limit and threshold
+  decision must not be re-implemented inline by callers; it lives in run#CafAutoRequest.
+invariants:
+  - id: only-active-configs-scanned
+    assert: run#CafAutoRequest only processes mchile.dte.CafAutoRequest rows with isActive == 'Y'.
+    test: CafAutoRequestConfigContractTests#onlyActiveConfigsScanned   # PROPOSED
+  - id: rate-limit-honored
+    assert: A config whose lastAutoFetchDate is within minimumHoursBetweenFetches of now is RATE_LIMITED and triggers no fetch; once the window elapses it becomes eligible.
+    test: CafAutoRequestConfigContractTests#rateLimitHonored   # PROPOSED
+  - id: threshold-triggers-fetch
+    assert: A fetch is triggered iff current available folios < minimumThreshold (FETCH_TRIGGERED) and skipped otherwise (NO_ACTION_NEEDED).
+    test: CafAutoRequestConfigContractTests#thresholdTriggersFetch   # PROPOSED
+  - id: every-attempt-logged
+    assert: Each triggered (non-dry-run) attempt creates exactly one CafAutoRequestLog with requestStartTime/availableFoliosBefore/thresholdAtRequest, and a successful fetch advances the config's lastAutoFetchDate.
+    test: CafAutoRequestConfigContractTests#everyAttemptLogged   # PROPOSED
+enforcement:
+  spock: CafAutoRequestConfigContractTests
+  gradle: validateContracts
+findings:
+  # The CafAutoRequest.xml admin screen reads the config via a form-list entity-find on
+  # mchile.dte.CafAutoRequest (and the log via a direct entity-find). That is the idiomatic Moqui
+  # list-screen read of the canonical entity, NOT drift — a form-list cannot call a finder service
+  # without losing search/pagination, so it is intentionally left as a direct read of the canonical
+  # entity (no hand-rolled multi-condition logic). get#CafAutoRequestConfig is the canonical read for
+  # PROGRAMMATIC single-config callers.
+  # Bug fixed while enforcing the audit invariant: process#CafAutoRequest's failure-path log update
+  # referenced an undefined `logId` (NPE on a failed SII fetch) — corrected to cafAutoRequestLog.logId
+  # so every attempt (success OR failure) is logged per the every-attempt-logged invariant.
+

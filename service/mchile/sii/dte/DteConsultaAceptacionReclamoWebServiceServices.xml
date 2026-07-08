@@ -236,22 +236,45 @@ along with this software (see the LICENSE.md file). If not, see
                 </parameter>
             </parameter>
             <parameter name="rutToken"/>
+            <parameter name="rutEnviador"/>
         </out-parameters>
         <actions>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
             <service-call name="mantle.party.PartyServices.setup#UserOrganizationInfo" out-map="context"/>
-            <if condition="dte.receiverPartyId in filterOrgIds">
+            <if condition="dte.receiverPartyId in filterOrgIds"><then>
                 <set field="organizationPartyId" from="dte.receiverPartyId"/>
-            </if>
-            <if condition="certificate == null &amp;&amp; dte.issuerPartyId in filterOrgIds">
+            </then><else-if condition="certificate == null &amp;&amp; dte.issuerPartyId in filterOrgIds">
                 <set field="organizationPartyId" from="dte.issuerPartyId"/>
-            </if>
-            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:organizationPartyId]" out-map="dteConfig"/>
+            </else-if><else>
+                <!-- No user filterOrgIds match (cross-tenant admin, or a job/system context with no user
+                     org filter): resolve the org from the DTE itself — the receiver consults events on a
+                     received DTE, falling back to the issuer. -->
+                <set field="organizationPartyId" from="dte.receiverPartyId ?: dte.issuerPartyId"/>
+            </else></if>
+            <!-- The receiver/issuer may be a derived sub-unit (e.g. a Mercado Público unidad) with NO
+                 DTE config of its own, so load#DteConfig on it would fail ("no tiene datos"). Resolve the
+                 closest ancestor that actually holds DTE config (authz-safe, so it also works for
+                 cross-tenant admins and job/system contexts). -->
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#DteConfigParty"
+                          in-map="[partyId:organizationPartyId]" out-map="cfgPartyMap"/>
+            <set field="certPartyId" from="cfgPartyMap.dteConfigPartyId ?: organizationPartyId"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:certPartyId]" out-map="dteConfig" disable-authz="true"/>
             <set field="dteIsProduction" from="dteConfig.dteIsProduction"/>
             <set field="systemIsProduction" from="dteConfig.dteSystemIsProduction"/>
-            <set field="organizationPartyId" value="PROVI"/>
+            <set field="organizationPartyId" from="dteConfig.partyId"/>
+            <set field="rutEnviador" from="dteConfig.rutEnviador"/>
+            <!-- DIAGNOSTIC OVERRIDE (read-only): listarEventosHistDoc only READS events, so a
+                 certification-configured environment can safely be pointed at the PRODUCTION SII to
+                 validate against real production DTEs. OFF by default (normal operation respects the
+                 tenant's config). Enable per-run with env var or -D system property
+                 moit_dte_force_prod_sii_events=true. -->
+            <script>forceProdSiiEvents = ((System.getProperty('moit_dte_force_prod_sii_events') ?: System.getenv('moit_dte_force_prod_sii_events')) == 'true')</script>
+            <if condition="forceProdSiiEvents">
+                <set field="dteIsProduction" from="true" type="Boolean"/>
+                <set field="systemIsProduction" from="true" type="Boolean"/>
+            </if>
             <script>if (!systemIsProduction) cl.moit.proxy.debug.TrustAllTrustManager.init()</script>
-            <service-call name="mchile.sii.dte.DteCommServices.get#Token" in-map="[dteIsProduction:dteIsProduction, partyId:organizationPartyId]" out-map="tokenMap"/>
+            <service-call name="mchile.sii.dte.DteCommServices.get#Token" in-map="[dteIsProduction:dteIsProduction, partyId:organizationPartyId]" out-map="tokenMap" disable-authz="true"/>
             <set field="token" value="TOKEN=${tokenMap.token}"/>
             <service-call name="mchile.GeneralServices.verify#Rut" in-map="[rut:dte.issuerPartyIdValue]" out-map="rutMap"/>
             <set field="rutEmisor" from="rutMap.rut"/>

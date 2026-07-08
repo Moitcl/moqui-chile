@@ -29,10 +29,14 @@ rutEmisor = dteMap.rutEmisor
 rutReceptor = dteMap.rutReceptor
 montoTotal = dteMap.montoTotal
 formaPago = dteMap.formaPago
-formaPagoEv = ec.entity.find("moqui.basic.Enumeration").condition([enumTypeId:"FiscalTaxDocumentFormaPago"]).condition([enumCode:(formaPago as String)]).one()
-formaPagoEnumId = formaPagoEv?.enumId
-if (formaPagoEnumId == null)
+formaPagoEnumId = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#FormaPagoEnumIdFromFmaPago").parameters([fmaPago: formaPago]).call()?.formaPagoEnumId
+if (formaPagoEnumId == null) {
+    // Absent FmaPago is expected (generate->import round-trip) and defaults silently; a PRESENT but
+    // unmapped code is drift worth surfacing — warn (do NOT raise: rejecting a DTE import over forma-pago
+    // would be disproportionate and would break the frequent absent-FmaPago case).
+    if (formaPago) ec.logger.warn("Unmapped SII FmaPago code '${formaPago}' on DTE import (folio ${folioDte}); defaulting formaPago to Ftdfp-Credito")
     formaPagoEnumId = 'Ftdfp-Credito'
+}
 
 reserved = ec.service.sync().name("mchile.sii.SIIServices.get#RutEspeciales").call()
 
@@ -60,8 +64,7 @@ if (rutEmisorCaratula != null && rutEmisor != rutEmisorCaratula) {
     discrepancyMessages.add("Rut mismatch: carátula indica Rut emisor ${rutEmisorCaratula}, pero documento ${i} indica ${rutEmisor}")
 }
 
-internalRole = ec.entity.find("mantle.party.PartyRole").condition([partyId:issuerPartyId, roleTypeId:'OrgInternal']).one()
-issuerIsInternalOrg = (internalRole != null)
+issuerIsInternalOrg = ec.service.sync().name("mchile.PartyServices.get#IsPartyOrgInternal").parameters([partyId:issuerPartyId]).call()?.isOrgInternal
 if (requireIssuerInternalOrg && !issuerIsInternalOrg) {
     ec.message.addError("Sujeto emisor de documento ${i} (${ec.resource.expand('PartyNameTemplate', null, issuer)}, rut ${rutEmisor}) no es organización interna")
 }
@@ -130,8 +133,7 @@ if (!skipReceiverRazonSocialCheck) {
     }
 }
 
-internalRole = ec.entity.find("mantle.party.PartyRole").condition([partyId:receiverPartyId, roleTypeId:'OrgInternal']).one()
-receiverIsInternalOrg = internalRole != null
+receiverIsInternalOrg = ec.service.sync().name("mchile.PartyServices.get#IsPartyOrgInternal").parameters([partyId:receiverPartyId]).call()?.isOrgInternal
 if (requireReceiverInternalOrg && !receiverIsInternalOrg) {
     errorMessages.add("Sujeto receptor de documento ${i} (${ec.resource.expand('PartyNameTemplate', null, receiver)}, rut ${rutReceptor}) no es organización interna")
 }
@@ -139,8 +141,9 @@ if (requireReceiverInternalOrg && !receiverIsInternalOrg) {
 if (existingDteList) {
     dte = existingDteList.first
     fiscalTaxDocumentId = dte.fiscalTaxDocumentId
-    if (dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] && issuerIsInternalOrg) {
-        if (dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] )
+    boolean tieneReclamos = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#TieneReclamos").parameter("sentRecStatusId", dte.sentRecStatusId).call()?.tieneReclamos
+    if (tieneReclamos && issuerIsInternalOrg) {
+        if (tieneReclamos)
             ec.logger.info("Existente tiene estado rechazado, eliminando para partir de cero")
         else
             ec.logger.info("Existente era obtenido desde SII (sólo metadata), eliminando para partir de cero")
@@ -236,7 +239,7 @@ if (existingDteList) {
             } finally {
                 xmlStream?.close()
             }
-            dbDoc = MoquiDTEUtils.parseDocument(xmlInDb)
+            dbDoc = MoquiDTEUtils.parseDocument(xmlInDb, defaultEncoding, (forceEncoding ?: false) as boolean)
             Element dbDocElem = dbDoc.getDocumentElement()
             String canonicalFromDb = MoquiDTEUtils.canonicalizeXmlToString(dbDocElem).replaceAll("\\s*xmlns=\"http://www.sii.cl/SiiDte\"\\s*", " ").replaceAll(">\\s+<", "><")
             String canonicalFromEnvio = MoquiDTEUtils.canonicalizeXmlToString(domNode).replaceAll("\\s*xmlns=\"http://www.sii.cl/SiiDte\"\\s*", " ").replaceAll(">\\s+<", "><")

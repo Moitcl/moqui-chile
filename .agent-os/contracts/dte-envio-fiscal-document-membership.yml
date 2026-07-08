@@ -1,0 +1,63 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-fiscal-document-membership
+kind: domain-invariant
+status: enforced
+description: >
+  DteEnvioFiscalTaxDocument (composite PK envioId+fiscalTaxDocumentId) is the many-to-many
+  membership association linking an envio (EnvioDTE, EnvioRecibo, RespuestaDTE, RespuestaEnvio)
+  to the FiscalTaxDocuments it carries. The set of member documents for an envio is the
+  authoritative roster used to enumerate documents to send/verify and to validate which DTEs a
+  RespuestaDTE/Resultado is allowed to acknowledge.
+invariant: >
+  Every row of DteEnvioFiscalTaxDocument references an existing DteEnvio (envioId) and an existing
+  FiscalTaxDocument (fiscalTaxDocumentId); the (envioId, fiscalTaxDocumentId) pair is unique. Both
+  guarantees are structural: the composite PK enforces uniqueness and the type="one" relationships
+  to DteEnvio and FiscalTaxDocument enforce referential integrity (see data-contracts.md
+  "When a structural constraint already enforces the invariant"). The membership set of an envio is
+  exactly the rows with that envioId, read through the canonical finder. A RespuestaDTE may only mark
+  a member document as processed when its fiscalTaxDocumentId is in the referenced EnvioDte's
+  membership set (validFiscalTaxDocumentIdList = envio member ids).
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#FiscalTaxDocumentListByEnvio   # in: envioId; out: fiscalTaxDocumentIdList. Single-sources the membership enumeration that consumers below hand-roll today.
+  consumers:
+    # These sites currently hand-roll the membership entity-find. Per the dte-envio-status precedent
+    # the contract single-sources the read + tests it; existing inline reads are tolerated/documented,
+    # not mass-refactored (the structural PK/FK make them safe).
+    - screen/MChileAdmin/DTEAdmin/EnviosAndDtes.xml          # reads via DteEnvioAndFiscalTaxDocument view-entity (lines 10, 16)
+    - service/mchile/sii/dte/DteCommServices.xml             # send/verify enumeration: lines 100, 189, 875
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml  # validFiscalTaxDocumentIdList membership check: lines 193-196, 357
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy   # line 119 envioFtdList
+    - service/mchile/sii/dte/groovy/enviaSiiEnvioBoleta.groovy # line 117 envioFtdList
+canonical_writers:
+  # Membership uniqueness is PK-structural, so writers are tolerated + documented rather than routed
+  # through a single smart-constructor (data-contracts.md structural-constraint exception). The declared
+  # services that author membership rows:
+  - mchile.sii.dte.DteEnvioProcessingServices.process#DteInRespuestaDte   # idempotent store#mchile.dte.DteEnvioFiscalTaxDocument upsert (DteEnvioProcessingServices.xml:357-366)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#EnvioRecibo         # store# at :433
+  - mchile.sii.dte.DteEnvioProcessingServices.process#ResultadoEnvio      # store# at :505
+  # Envelope generators also create rows via auto-CRUD create#mchile.dte.DteEnvioFiscalTaxDocument
+  # (generaEnvioDte.groovy:150, generaEnvioBoleta.groovy:147, generaEnvioAceptacionComercial.groovy:139,
+  # loadDteFromDom.groovy:412,423) — safe because the composite PK rejects duplicates.
+forbidden_writes: >
+  Callers must not create a DteEnvioFiscalTaxDocument row for a fiscalTaxDocumentId/envioId pair that
+  does not reference a persisted FiscalTaxDocument and DteEnvio (the type="one" relationships block
+  this), and must not bypass the membership set when deciding which documents a RespuestaDTE may
+  acknowledge — that decision must go through the membership roster (validFiscalTaxDocumentIdList).
+  NOTE: the cascade purge at loadDteFromDom.groovy:153 (delete#DteEnvioFiscalTaxDocument with
+  envioId="*") is NOT a violation — it is the standard Moqui partial-PK delete idiom that clears one
+  document's membership rows immediately before that FiscalTaxDocument is itself deleted on line 154
+  (see framework-guide.md "delete# Wildcard PK Deletes").
+invariants:
+  - id: membership-refs-exist
+    assert: Every DteEnvioFiscalTaxDocument row references an existing DteEnvio and an existing FiscalTaxDocument (FK backstop; vacuous-safe if no rows loaded).
+    test: DteEnvioFiscalDocumentMembershipContractTests#rowsReferenceExistingEnvioAndDocument
+  - id: membership-pair-unique
+    assert: The composite PK rejects a duplicate (envioId, fiscalTaxDocumentId); a second create of the same pair does not produce a second row.
+    test: DteEnvioFiscalDocumentMembershipContractTests#duplicateMembershipPairIsRejected
+  - id: finder-returns-roster
+    assert: get#FiscalTaxDocumentListByEnvio returns exactly the fiscalTaxDocumentIds of the rows for that envioId (canonical read == direct entity-find).
+    test: DteEnvioFiscalDocumentMembershipContractTests#finderReturnsEnvioRoster
+enforcement:
+  spock: DteEnvioFiscalDocumentMembershipContractTests
+  gradle: validateContracts

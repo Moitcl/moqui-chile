@@ -335,10 +335,8 @@ if (tipoDte in ['33', '46', '43']) {
     totalDescuentos = detMap.totalDescuentos
 } else if (tipoDte == '52') {
     // Guía de Despacho Electrónica
-    if (indTrasladoEnumId == null)
-        ec.message.addError("No indTrasladoEnumId for tipoDte 52 (Guía de Despacho)")
-    if (indTrasladoEnumId in ['IndTraslado-1', 'IndTraslado-9'] && !invoiceId)
-        ec.message.addError("No se puede generar una Guía de Despacho que constituye venta sin un invoiceId")
+    ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
+        .parameters([indTrasladoEnumId: indTrasladoEnumId, invoiceId: invoiceId]).call()
     indicadorTraslado = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
     if (tipoDespachoEnumId == null)
         ec.message.addError("No tipoDespachoEnumId for tipoDte 52 (Guía de Despacho)")
@@ -683,7 +681,7 @@ xmlBuilder.Encabezado() {
         if (formaPago)
             FmaPago(formaPago)
         if (condicionesComercialesExportacionMap?.formaPagoExportacion)
-            FmaPagoExp(condicionesComercialesExportacionMap?.formaPagoExportacion)
+            FmaPagExp(condicionesComercialesExportacionMap?.formaPagoExportacion)
         if (fechaCancelacion)
             FchCancel(ec.l10n.format(fechaCancelacion, 'yyyy-MM-dd'))
         if (montoCancelacion)
@@ -1406,7 +1404,12 @@ if (draft) {
     ec.service.sync().name("create#mchile.dte.FiscalTaxDocumentContent").parameters(createMapBase+[fiscalTaxDocumentContentTypeEnumId:'Ftdct-Pdf', contentLocation:pdfContentLocation]).call()
     ec.resource.getLocationReference(pdfContentLocation).putBytes(pdfBytes)
 
-    if ((fiscalTaxDocumentTypeEnumId as String) in dteConstituyeVentaTypeList) {
+    // Cedible-PDF eligibility follows the canonical is#CedibleDte read (data contract dte-cedible-eligibility):
+    // only credit facturas (33/34/43/46 con formaPago=Credito) and referenced guías (52) are cedible — NOT
+    // export (110/111/112), contado/gratuita facturas, nor boletas. Mirrors regenerate#Pdf's generateCedible gate.
+    boolean generateCedible = ec.service.sync().name("mchile.sii.dte.DteContentServices.is#CedibleDte")
+            .parameters([fiscalTaxDocumentId:dteEv.fiscalTaxDocumentId]).call().isCedible
+    if (generateCedible) {
         pdfCedibleBytes = ec.service.sync().name("mchile.sii.dte.DteContentServices.generate#Pdf").parameters(
                 [xmlLocation:xmlContentLocation, templatePartyId:issuerPartyId, invoiceMessage:invoiceMessage, draft:draft, formatoPdf:formatoPdf, cedible:true]).call().pdfBytes
         pdfCedibleContentLocation = "${storageBaseUrl}/dte/${rutOrganizacion}/DTE-${tipoDte}-${folio}-cedible.pdf"

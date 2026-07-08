@@ -1,0 +1,53 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: caf-folio-reservation-key
+kind: domain-invariant
+status: enforced
+description: >
+  Each pre-reserved SII folio is a placeholder mchile.dte.FiscalTaxDocument row whose primary key is the
+  constructed string "${enumCode}-${rutNoDv}-${folio}" (DteFolioServices.xml:116), carrying the issuer
+  identity-tuple (issuerPartyIdTypeEnumId='PtidNationalTaxId', issuerPartyIdValue=<issuer RUT>,
+  fiscalTaxDocumentTypeEnumId='Ftdt-NN', fiscalTaxDocumentNumber=folio). Folio consumption picks the
+  lowest Ftd-NotIssued placeholder within an active CAF's range.
+invariant: >
+  A folio placeholder is identified by the unique identity-tuple (issuerPartyIdValue,
+  fiscalTaxDocumentTypeEnumId, fiscalTaxDocumentNumber) — enforced by the unique index
+  FiscalTaxDocumentIssuerNumber (entity/DteEntities.xml:73-77) — and its fiscalTaxDocumentId is exactly
+  "${enumCode}-${rutNoDv}-${folio}". load#CafInternal is idempotent (skip-if-id-exists,
+  DteFolioServices.xml:118-119), so it never re-creates an existing placeholder. get#Folio consumes the
+  lowest-numbered Ftd-NotIssued placeholder in the active (activo='true') CAF range; block#/unblock#Folio
+  toggle Ftd-NotIssued<->Ftd-Blocked for a placeholder selected by the same identity-tuple. Callers read
+  the placeholder through the canonical finder rather than hand-rolling the econdition / id-string.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteFolioServices.get#FolioPlaceholder   # in: (fiscalTaxDocumentTypeEnumId, issuerPartyIdValue, fiscalTaxDocumentNumber); out: fiscalTaxDocumentId + constructed placeholderId. Single-sources the identity-tuple lookup + id construction.
+  consumers:
+    - service/mchile/sii/dte/DteFolioServices.xml          # block#Folio / unblock#Folio hand-roll (type+number+issuerPartyId+issuerPartyIdValue)
+    - service/mchile/sii/dte/groovy/generaFactura.groovy   # :1364 re-find by (type, number, issuerPartyId) — relies on the unique index
+    - service/mchile/test/TestCertificateServices.xml      # :258 rebuilds id '33-' + rutSinDv + '-' + docNum (drift)
+canonical_writers:
+  - mchile.sii.dte.DteFolioServices.load#CafInternal   # the ONLY creator of folio-placeholder rows (DteFolioServices.xml:109-129); idempotent skip-if-id-exists at :118-119
+  - mchile.sii.dte.DteFolioServices.block#Folio        # Ftd-NotIssued -> Ftd-Blocked on the identity-tuple (:318-342)
+  - mchile.sii.dte.DteFolioServices.unblock#Folio      # Ftd-Blocked -> Ftd-NotIssued (:344-368)
+  - mchile.sii.dte.DteFolioServices.get#Folio          # consumes the lowest Ftd-NotIssued placeholder + advances Caf.lastFolioUsed (:174-278)
+forbidden_writes: >
+  Callers must NOT hand-construct the fiscalTaxDocumentId string ("${enumCode}-${rutNoDv}-${folio}") nor
+  create folio-placeholder FiscalTaxDocument rows directly — placeholder creation is owned by
+  load#CafInternal, consumption/blocking by get#Folio / block#Folio / unblock#Folio. Reads of a
+  placeholder go through get#FolioPlaceholder. Test fixtures that rebuild the id inline
+  (TestCertificateServices.xml:258) are drift, not a sanctioned writer.
+invariants:
+  - id: placeholder-id-matches-constructed-key
+    assert: get#FolioPlaceholder finds the placeholder by the identity-tuple and its constructed placeholderId == the row's fiscalTaxDocumentId == "${enumCode}-${rutNoDv}-${folio}".
+    test: CafFolioReservationKeyContractTests#placeholderIdMatchesConstructedKey
+  - id: getfolio-consumes-lowest-notissued
+    assert: get#Folio returns the lowest fiscalTaxDocumentNumber whose placeholder is Ftd-NotIssued within the active CAF range.
+    test: CafFolioReservationKeyContractTests#getFolioConsumesLowestNotIssuedPlaceholder
+  - id: identity-tuple-unique
+    assert: The unique index FiscalTaxDocumentIssuerNumber rejects a second placeholder with the same (issuerPartyIdValue, fiscalTaxDocumentTypeEnumId, fiscalTaxDocumentNumber).
+    test: CafFolioReservationKeyContractTests#identityTupleIsUnique
+findings:
+  - "load-idempotent (load#CafInternal skip-if-id-exists, :118-119) is verified by code inspection but not exercised as a runtime invariant: load#CafInternal parses a real SII CAF XML (crypto), so it is not cleanly unit-testable. The structural guarantee is backstopped by the fiscalTaxDocumentId PK + the FiscalTaxDocumentIssuerNumber unique index — a duplicate create IS rejected (identity-tuple-unique)."
+  - "get#Folio does NOT require Caf crypto fields (cafData/privateKey/keyType) to select a folio — it needs activo='true' + Ftd-NotIssued placeholders; crypto is only read to return signing materials (DteFolioServices.xml:251-253). This makes getfolio-consumes-lowest unit-testable with a crypto-less Caf."
+enforcement:
+  spock: CafFolioReservationKeyContractTests
+  gradle: validateContracts

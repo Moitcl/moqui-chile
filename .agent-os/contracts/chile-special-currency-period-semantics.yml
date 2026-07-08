@@ -1,0 +1,81 @@
+contract: chile-special-currency-period-semantics
+kind: domain-invariant
+status: enforced
+description: >
+  Special Chilean currency series have fixed validity-period rules — CLF (UF) is daily
+  effective from the 10th, CLM (UTM) is monthly effective from the 1st, and CLA (UTA)
+  is the annual series derived as CLM * 12 — and every stored Exchangerate.fromDate/thruDate
+  window plus every on-the-fly period computation must follow these rules.
+
+invariant: >
+  For any mchile.currency.Exchangerate row (and any computed exchange-rate period):
+  (a) if fromCurrencyUomId == 'CLM' (or 'CLA' as a period), fromDate is the 1st day of the
+      month at 00:00 and thruDate is the last millisecond of that month (monthly window);
+  (b) if fromCurrencyUomId == 'CLF', the period is anchored on the 10th-rule (a date with
+      day-of-month <= 9 belongs to the prior month's series and snaps to that month's 10th;
+      day > 9 snaps to the current month's 10th), with fromDate = the anchored 10th 00:00 and
+      thruDate = the day before the next 10th (i.e. anchored-10th + 1 month - 1 ms);
+  (c) the CLA (UTA) rate is never stored independently — it is always derived as the CLM
+      (UTM) rate for the same period multiplied by 12.
+  Two distinct period operations exist and are NOT interchangeable (see findings): the WRITER
+  set#ExchangerateValue stamps a stored rate's per-observation validity window (CLF/UF = a 1-day window
+  at the observation date, CLM/UTM = the observation month), while the canonical finder
+  get#ExchangeratePeriodDates computes rate-range ITERATION period boundaries (month-stepped, 10th-anchored)
+  for the lookup/iterator path. Iteration/lookup callers MUST use the finder; the writer legitimately
+  computes its own per-observation window.
+
+canonical_read:
+  type: finder-service
+  name: mchile.CurrencyServices.get#ExchangeratePeriodDates   # EXISTS (CurrencyServices.xml:442-476): in fromCurrencyUomId/toCurrencyUomId/date -> fromDate/thruDate; implements the CLF day-10 anchor + CLM monthly window (the canonical period authority). get#ExchangerateValues already routes through it (:365).
+  consumers:                        # callers that currently hand-roll the same period math and SHOULD route through the canonical read
+    - service/mchile/CurrencyServices.xml   # fetch#ExchangerateValues snapping (CLF day-10 / else day-1)  — lines 155-187
+    - service/mchile/CurrencyServices.xml   # get#ExchangerateValues rate-range iterator (per CLF/CLM step) — lines 331-381
+    - service/mchile/CurrencyServices.xml   # get#ExchangeRate CLA = CLM*12 derivation                     — lines 52-56
+
+canonical_writers:                  # the only service allowed to create/mutate an Exchangerate row's period window
+    - mchile.CurrencyServices.set#ExchangerateValue
+
+forbidden_writes: >
+  Callers must NOT create or update mchile.currency.Exchangerate rows with hand-computed
+  fromDate/thruDate windows that bypass the per-series snapping in set#ExchangerateValue,
+  and must NOT persist a CLA (UTA) Exchangerate row as an independent factor — CLA is a
+  derived (CLM * 12) value, not a stored series.
+
+invariants:
+  - id: clm-monthly-window
+    assert: A CLM-sourced Exchangerate row has fromDate on the 1st of the month and thruDate at the month's last millisecond.
+    test: CurrencyPeriodContractTests#clmStoresMonthlyWindow
+  - id: clf-daily-tenth-anchor
+    assert: The canonical finder get#ExchangeratePeriodDates applies the CLF day-10 anchor — a CLF date with day-of-month <= 9 maps to the prior month's series and snaps to the 10th, with a daily thruDate window.
+    test: CurrencyPeriodContractTests#clfFinderAppliesDayTenAnchor
+  - id: cla-derived-times-twelve
+    assert: get#ExchangeRate for CLA returns the CLM rate for the same period multiplied by 12, never a separately stored factor.
+    test: CurrencyPeriodContractTests#claIsClmTimesTwelve
+  - id: period-dates-match-writer
+    assert: For CLM, get#ExchangeratePeriodDates returns the same monthly fromDate/thruDate window that set#ExchangerateValue persists for that date+currency (finder and writer agree on the monthly window).
+    test: CurrencyPeriodContractTests#periodFinderMatchesWriterWindow
+
+findings:
+  - CORRECTED 2026-06-22 (supersedes an earlier "duplication gap, route the writer through the finder"
+    recommendation, which was based on an incomplete read and would have been HARMFUL). The writer
+    set#ExchangerateValue and the finder get#ExchangeratePeriodDates are INTENTIONALLY distinct, serving
+    different roles — they must NOT be unified:
+      * set#ExchangerateValue (writer) stamps the per-observation validity window of a STORED rate. It is
+        called by fetch#ExchangerateValues once per DataSeriesValue observation (CurrencyServices.xml:206,
+        passing the observation's own date), by the REST re-store (:233), and by the moit-erp manual
+        currency-entry screen. For CLF/UF (a DAILY series) it correctly stores a 1-day window at each
+        observation date; for CLM/UTM it stores the observation month. Anchoring CLF to the 10th or widening
+        it to a month here would CORRUPT the daily-UF model and manual entries — so there is NO writer bug.
+      * get#ExchangeratePeriodDates (finder) computes rate-range ITERATION period boundaries (month-stepped,
+        10th-anchored). It is used ONLY by the get#ExchangerateValues range iterator (:365) and the
+        last-period bound get#LastAvailableExchangeratePeriodDates (:438) — never by the writer or
+        get#ExchangeRate. Its CLM "day>9 -> following month" behavior is iterator-stepping logic, not a
+        validity window.
+    Because the roles differ, periodFinderMatchesWriterWindow is asserted only where the two incidentally
+    coincide (CLM day<=9). This is correct and expected, NOT a gap to close.
+  - The CLA (UTA) = CLM*12 derivation (get#ExchangeRate:52-56) and the CLM monthly stored window remain the
+    enforced behavioral invariants; CLF/USD store daily windows by design.
+
+enforcement:
+  spock: CurrencyPeriodContractTests
+  gradle: validateContracts

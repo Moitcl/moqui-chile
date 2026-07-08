@@ -121,7 +121,7 @@ if (estado == 'REC') {
 } else {
     ec.message.addMessage("Error "+ status + " al enviar DTE", "danger")
     ec.logger.info("response: ${respSII}")
-    if (attemptCount <= maxFail)
+    if (attemptCount < maxFail)
         statusId = envio.statusId
     else
         statusId = 'Ftde-Failed'

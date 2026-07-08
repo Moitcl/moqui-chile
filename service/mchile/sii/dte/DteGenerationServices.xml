@@ -99,6 +99,18 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="medioPago"/>
             <parameter name="referenciaList" type="List"/>
             <parameter name="glosaPagos"/>
+            <parameter name="terminoPagoCodigo">
+                <description>Se emite como &lt;TermPagoCdg&gt; en el DTE (IdDoc). Código del término de pago acordado (máximo 4 caracteres).</description>
+                <text-length max="4"/>
+            </parameter>
+            <parameter name="terminoPagoGlosa">
+                <description>Se emite como &lt;TermPagoGlosa&gt; en el DTE (IdDoc). Glosa de los términos de pago (máximo 100 caracteres).</description>
+                <text-length max="100"/>
+            </parameter>
+            <parameter name="terminoPagoDias" type="Integer">
+                <description>Se emite como &lt;TermPagoDias&gt; en el DTE (IdDoc). Días según el código de término de pago (entero positivo, 1 a 999).</description>
+                <number-range min="1" max="999"/>
+            </parameter>
             <parameter name="indTrasladoEnumId"/>
             <parameter name="tipoDespachoEnumId"/>
             <parameter name="settlementTermId"/>
@@ -267,10 +279,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <econdition field-name="fiscalTaxDocumentNumber" from="preCheckRef.folio as Integer"/>
                     </entity-find>
                     <if condition="refDteList &amp;&amp; refDteList.first.invoiceId">
-                        <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="refInvoice"
-                            auto-field-map="[invoiceId:refDteList.first.invoiceId]"/>
-                        <!-- Use montosBrutos field, with type-based fallback for existing data without the field -->
-                        <if condition="refInvoice?.montosBrutos == 'Y' || (refInvoice?.montosBrutos == null &amp;&amp; preCheckRef.fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
+                        <!-- Inherit gross/net mode from the referenced invoice via the canonical read
+                             (data contract: invoice-gross-net-mode) -->
+                        <service-call name="mchile.sii.dte.DteGenerationServices.get#InvoiceGrossNetMode"
+                            in-map="[invoiceId:refDteList.first.invoiceId, fallbackFiscalTaxDocumentTypeEnumId:preCheckRef.fiscalTaxDocumentTypeEnumId]"
+                            out-map="grossModeMap"/>
+                        <if condition="grossModeMap.useGrossMode">
                             <set field="useGrossMode" from="true"/>
                             <set field="generarXmlMontosBrutos" from="true"/>
                             <set field="preciosIncluyenIva" from="false"/>
@@ -474,6 +488,34 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="InvoiceGrossNetMode">
+        <description>Canonical read for the gross-vs-net amount mode of an invoice/DTE (data contract:
+            invoice-gross-net-mode). Reads the persisted Invoice.montosBrutos flag — the single source of
+            truth. For legacy rows where the flag is null, falls back to type-based inference from the
+            optional fallbackFiscalTaxDocumentTypeEnumId (Boletas Ftdt-39 / Ftdt-41 are gross). No caller
+            may re-derive mode from DTE type when montosBrutos is set; type inference is the legacy
+            fallback only.</description>
+        <in-parameters>
+            <parameter name="invoiceId" required="true"/>
+            <parameter name="fallbackFiscalTaxDocumentTypeEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="montosBrutos"/>
+            <parameter name="useGrossMode" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
+            <if condition="invoice?.montosBrutos == 'Y'"><then>
+                <set field="useGrossMode" from="true"/>
+            </then><else-if condition="invoice?.montosBrutos == 'N'">
+                <set field="useGrossMode" from="false"/>
+            </else-if><else>
+                <set field="useGrossMode" from="fallbackFiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41']"/>
+            </else></if>
+            <set field="montosBrutos" from="useGrossMode ? 'Y' : 'N'"/>
+        </actions>
+    </service>
+
     <service verb="get" noun="ReceiverInfo">
         <in-parameters>
             <parameter name="receiverPartyId" required="true"/>
@@ -601,6 +643,37 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="BillableInvoiceStatusList">
+        <description>Canonical set of Invoice.statusId values eligible for DTE issuance, by direction.
+            Single source of truth shared by the issuance gate (get#InvoiceIssuingInfo) and the
+            invoice-selection screens (LoadDte). 'sales' = outgoing/receivable statuses, 'purchase'
+            = incoming/payable statuses. When direction is not given it is derived from the DTE type
+            using the same grouping as the gate. Returns an empty list for an unmapped type.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+            <parameter name="direction"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <if condition="!direction &amp;&amp; fiscalTaxDocumentTypeEnumId">
+                <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']">
+                    <set field="direction" value="sales"/>
+                <else-if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-46', 'Ftdt-61', 'Ftdt-112', 'Ftdt-43']">
+                    <set field="direction" value="purchase"/>
+                </else-if></if>
+            </if>
+            <if condition="direction == 'sales'">
+                <set field="statusIdList" from="['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"/>
+            <else-if condition="direction == 'purchase'">
+                <set field="statusIdList" from="['InvoiceIncoming', 'InvoiceReceived', 'InvoiceApproved', 'InvoicePmtSent', 'InvoiceBilledThrough']"/>
+            </else-if><else>
+                <set field="statusIdList" from="[]"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="get" noun="InvoiceIssuingInfo">
         <in-parameters>
             <parameter name="invoiceId" required="true"/>
@@ -619,50 +692,45 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
             <if condition="!invoice"><return error="true" message="Could not find invoice ${invoiceId]"/></if>
+            <service-call name="mchile.sii.dte.DteGenerationServices.get#BillableInvoiceStatusList" in-map="[fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="context"/>
+            <set field="validStatusIdList" from="statusIdList"/>
             <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-33', 'Ftdt-34', 'Ftdt-39', 'Ftdt-41', 'Ftdt-52', 'Ftdt-56', 'Ftdt-110', 'Ftdt-111']"><then>
                 <!-- DTEs de venta -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </then><else-if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-56', 'Ftdt-111']">
                 <set field="validInvoiceTypeList" from="['InvoiceSales', 'InvoiceDebitMemo']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-111'">
                 <set field="validInvoiceTypeList" from="['InvoiceSales', 'InvoiceDebitMemoExport']"/>
-                <set field="validStatusIdList" from="['InvoiceInProcess','InvoiceFinalized','InvoiceSent','InvoiceSent','InvoiceAcked','InvoicePmtRecvd','InvoiceWriteOff']"/>
                 <set field="issuerPartyId" from="invoice.fromPartyId"/>
                 <set field="receiverPartyId" from="invoice.toPartyId"/>
                 <if condition="invoice.statusId == 'InvoiceInProcess'"><set field="invoiceToStatusId" value="InvoiceFinalized"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-46'">
                 <!-- Factura de Compra Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-61'">
                 <!-- Nota de Crédito Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceReturn', 'InvoiceCreditMemo']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-112'">
                 <!-- Nota de Crédito Exportación Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceReturn', 'InvoiceCreditMemoExport']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
             </else-if><else-if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-43'">
                 <!-- Liquidación Factura Electrónica -->
                 <set field="validInvoiceTypeList" from="['InvoiceSales']"/>
-                <set field="validStatusIdList" from="['InvoiceIncoming','InvoiceReceived','InvoiceApproved','InvoicePmtSent','InvoiceBilledThrough']"/>
                 <set field="issuerPartyId" from="invoice.toPartyId"/>
                 <set field="receiverPartyId" from="invoice.fromPartyId"/>
                 <if condition="invoice.statusId in ['InvoiceIncoming', 'InvoiceReceived']"><set field="invoiceToStatusId" value="InvoiceApproved"/></if>
@@ -914,6 +982,16 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="SiiAcceptedStatusList">
+        <description>Canonical "accepted by SII" status set for the dte-sent-auth-status contract (the NC/ND eligibility gate).</description>
+        <out-parameters>
+            <parameter name="statusIdList" type="List"/>
+        </out-parameters>
+        <actions>
+            <set field="statusIdList" from="['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies']"/>
+        </actions>
+    </service>
+
     <service verb="create" noun="DebitMemoFromExistingDte">
         <description>
             Crea un invoice que se usa para generar Nota de Débito.
@@ -1105,8 +1183,8 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-delete-by-condition>
 
             <!-- Se verifica si la DTE es de un tercero -->
-            <entity-find-one entity-name="mantle.party.PartyRole" value-field="issuerInternalOrgRole" auto-field-map="[partyId:dteEv.issuerPartyId, roleTypeId:'OrgInternal']"/>
-            <if condition="issuerInternalOrgRole"><then>
+            <service-call name="mchile.PartyServices.get#IsPartyOrgInternal" in-map="[partyId:dteEv.issuerPartyId]" out-map="issuerOrgCheck"/>
+            <if condition="issuerOrgCheck.isOrgInternal"><then>
                 <if condition="dteEv.invoiceId">
                     <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice" auto-field-map="[invoiceId:dteEv.invoiceId]" for-update="true"/>
                     <if condition="invoice.statusId in ['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"><then>
@@ -1159,6 +1237,63 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="PaymentMethodInfoForInstrument">
+        <description>
+            Canonical map from a PaymentInstrument enumId to the SII (medioPago, formaPago) pair used on the DTE
+            forma-de-pago line. Defaults to the generic OT/3 fallback for a present-but-unmapped (or null)
+            instrument; known instruments override. (The "no payment at all" case maps to PE/2 in the calling
+            get#PaymentMethodInfo, not here — this finder is keyed on the instrument itself.)
+        </description>
+        <in-parameters>
+            <parameter name="paymentInstrumentEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="medioPago"/>
+            <parameter name="formaPago"/>
+        </out-parameters>
+        <actions>
+            <!-- Ajuste de forma de pago -->
+            <set field="medioPago" value="OT"/>
+            <set field="formaPago" value="3"/>
+            <if condition="paymentInstrumentEnumId == 'PiCreditCard'">
+                <set field="medioPago" value="TC"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCompanyCheck'">
+                <set field="medioPago" value="CH"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiPersonalCheck'">
+                <set field="medioPago" value="CH"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCompanyCheckDate'">
+                <set field="medioPago" value="CF"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiPersonalCheckDate'">
+                <set field="medioPago" value="CF"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiCash'">
+                <set field="medioPago" value="EF"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiLetra'">
+                <set field="medioPago" value="LT"/>
+                <set field="formaPago" value="2"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiBillingAccount'">
+                <set field="medioPago" value="PE"/>
+                <set field="formaPago" value="1"/>
+            </if>
+            <if condition="paymentInstrumentEnumId == 'PiDebitCard'">
+                <set field="medioPago" value="TD"/>
+                <set field="formaPago" value="1"/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="get" noun="PaymentMethodInfo">
         <description>
             Obtains payment method and means for an invoice
@@ -1176,42 +1311,10 @@ along with this software (see the LICENSE.md file). If not, see
 
             <if condition="paymentId"><then>
                 <entity-find-one entity-name="mantle.account.payment.Payment" value-field="payment"/>
-                <!-- Ajuste de forma de pago -->
-                <set field="medioPago" value="OT"/>
-                <set field="formaPago" value="3"/>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCreditCard'">
-                    <set field="medioPago" value="TC"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCompanyCheck'">
-                    <set field="medioPago" value="CH"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiPersonalCheck'">
-                    <set field="medioPago" value="CH"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCompanyCheckDate'">
-                    <set field="medioPago" value="CF"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiPersonalCheckDate'">
-                    <set field="medioPago" value="CF"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiCash'">
-                    <set field="medioPago" value="EF"/>
-                    <set field="formaPago" value="1"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiLetra'">
-                    <set field="medioPago" value="LT"/>
-                    <set field="formaPago" value="2"/>
-                </if>
-                <if condition="payment.paymentInstrumentEnumId == 'PiBillingAccount'">
-                    <set field="medioPago" value="PE"/>
-                    <set field="formaPago" value="1"/>
-                </if>
+                <service-call name="mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfoForInstrument"
+                              in-map="[paymentInstrumentEnumId: payment.paymentInstrumentEnumId]" out-map="context"/>
             </then><else>
+                <!-- No payment applied: PE/2 (this is the original no-payment behavior; not an instrument case) -->
                 <set field="medioPago" value="PE"/>
                 <set field="formaPago" value="2"/>
             </else></if>
@@ -1253,6 +1356,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="retencionMontoAcumulado" from="0" type="BigDecimal"/>
             <set field="numeroLineaDescuentoORecargoGlobal" from="0"/>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
+            <service-call name="mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences" out-map="prefs"/>
             <iterate list="invoiceItemEVList" entry="invoiceItemEV">
                 <if condition="invoiceItemEV.itemTypeEnumId == 'ItemVatRetention'"><then>
                     <!-- Aggregate buyer-retained IVA for Ftdt-46 (cambio de sujeto, TipoImp=15). -->
@@ -1341,7 +1445,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </else></if>
                                 </if>
                             </then><else>
-                                <set field="hide" from="ec.user.getPreference('mchile.dte.PreferHiddenDiscountInParent') == 'true' &amp;&amp; (first || hide)"/>
+                                <set field="hide" from="prefs.preferHiddenDiscountInParent &amp;&amp; (first || hide)"/>
                                 <set field="invoiceItem.porcentajeDescuento" from="null"/>
                             </else></if>
                         </if>
@@ -1381,7 +1485,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="first" from="false"/>
                     </iterate>
                     <if condition="hide"><then>
-                        <if condition="ec.user.getPreference('mchile.dte.AddDiscountSubitemDescription') == 'true'">
+                        <if condition="prefs.addDiscountSubitemDescription">
                             <set field="invoiceItem.detailedDescription" value="${invoiceItem.detailedDescription ? (invoiceItem.detailedDescription + '; '): ''}Incluye ${subitem.description ?: 'descuento'} por ${ec.l10n.formatCurrency((-1*subitem.amount*subitem.quantity/invoiceItem.quantity as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP), currencyUomId)}${subitem.quantity > 1? ' (unitario)': ''}"/>
                         </if>
                         <set field="invoiceItem.amount" from="invoiceItem.amount + (totalDiscount/invoiceItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP)
@@ -1448,6 +1552,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="descuentoORecargoGlobalList" from="[]"/>
             <set field="numeroLineaDescuentoORecargoGlobal" from="0"/>
             <service-call name="mchile.TaxServices.get#VatTaxRate" out-map="vatTaxMap"/>
+            <service-call name="mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences" out-map="prefs"/>
             <iterate list="orderItemEVList" entry="orderItemEV">
                 <if condition="orderItemEV.itemTypeEnumId in ['ItemDiscount', 'ItemPromoDiscount']"><then>
                     <set field="numeroLineaDescuentoORecargoGlobal" from="numeroLineaDescuentoORecargoGlobal+1"/>
@@ -1492,7 +1597,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="totalSurcharge" from="0" type="BigDecimal"/>
                     <iterate list="subitemList" entry="subitem">
                         <if condition="subitem?.hideInParent == null"><then>
-                            <set field="hide" from="(first || hide) &amp;&amp; ec.user.getPreference('mchile.dte.PreferHiddenDiscountInParent') == 'true'"/>
+                            <set field="hide" from="(first || hide) &amp;&amp; prefs.preferHiddenDiscountInParent"/>
                         </then><else>
                             <set field="hide" from="subitem.hideInParent == 'Y'"/>
                         </else></if>
@@ -1550,7 +1655,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="totalNeto" from="(totalNeto ?: 0.0) + ((orderItem.amount ?: 0.0) * (orderItem.quantity ?: 1.0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
                     </if>
                     <if condition="hide"><then>
-                        <if condition="ec.user.getPreference('mchile.dte.AddDiscountSubitemDescription') == 'true'">
+                        <if condition="prefs.addDiscountSubitemDescription">
                             <set field="orderItem.detailedDescription" value="${orderItem.detailedDescription ? (orderItem.detailedDescription + '; '): ''}Incluye ${subitem.itemDescription ?: 'descuento'} por ${ec.l10n.formatCurrency((-1*(subitem.unitAmount*subitem.quantity*exchangeRate)/subitem.quantity as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP), currencyUomId)}${subitem.quantity > 1? ' (unitario)': ''}"/>
                         </if>
                     </then><else>
@@ -1664,10 +1769,11 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!originalDte.invoiceId"><return error="true" message="El DTE no tiene una Nota de Cobro asociada"/></if>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="originalInvoice" auto-field-map="originalDte"/>
 
-            <!-- Check if already cancelled or modified -->
-            <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAttributes" value-field="originalDteAttrs"/>
-            <if condition="originalDteAttrs?.modificationStatusId == 'FtdmsRevoked'"><return error="true" message="El DTE ya ha sido anulado previamente"/></if>
-            <if condition="originalDteAttrs?.modificationStatusId == 'FtdmsModified'"><return error="true" message="El DTE ya ha sido modificado y no puede ser anulado directamente"/></if>
+            <!-- Check if already cancelled or modified (canonical read) -->
+            <service-call name="mchile.sii.dte.DteInfoServices.get#FiscalTaxDocumentModificationState"
+                          in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]" out-map="modState"/>
+            <if condition="modState.isRevoked"><return error="true" message="El DTE ya ha sido anulado previamente"/></if>
+            <if condition="modState.modificationStatusId == 'FtdmsModified'"><return error="true" message="El DTE ya ha sido modificado y no puede ser anulado directamente"/></if>
 
             <!-- Determine cancellation document type -->
             <set field="isExportDte" from="originalDte.fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112']"/>

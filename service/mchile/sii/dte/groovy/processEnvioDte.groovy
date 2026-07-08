@@ -94,7 +94,7 @@ receptor = setDte.DTE[0].Documento.Encabezado.Receptor
 if (rutReceptorCaratula != receptor.RUTRecep.text()) {
     if (rutReceptorCaratula in ['60803000-K', '60803000-k']) {
         ec.logger.warn("Rut receptor de carátula es del SII en lugar del receptor")
-        receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:receptor.RUTRecep.text(), createUnknown:false]).call()
+        receiverRutResult = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRut").parameters([idValue:receptor.RUTRecep.text(), createUnknown:false, roleTypeId:'OrgInternal']).call()
         receiverPartyId = receiverRutResult.partyId
         // get#PartyIdProcessingDetailForEnvio computed organizationPartyIdAsOwnerWhenCreating from the carátula's RutReceptor
         // (the SII), so the owner ended up null. Recompute from the real receiver so loadDteFromDom can scope its
@@ -178,8 +178,10 @@ dteNodeList.each { org.w3c.dom.Node domNode ->
     if (!recepcion.isDuplicated)
         allDuplicated = false
     recepcionList.add(recepcion)
-    if (recepcion.estadoRecepDte == 2) rejectionCount++
-    if (recepcion.estadoRecepDte == 1) discrepancyCount++
+    def reclCls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
+            .parameters([estadoRecepDte: recepcion.estadoRecepDte]).call()
+    if (reclCls.isRejected) rejectionCount++
+    if (reclCls.isDiscrepancy) discrepancyCount++
     if (recepcion.internalErrors == null || recepcion.internalErrors.size() == 0)
         processedItems++
 }
@@ -196,7 +198,7 @@ if (allDuplicated) {
 if (sendResponse) {
     envioRespuestaId = ec.service.sync().name("create#mchile.dte.DteEnvio").parameters(
             [envioTypeEnumId: 'Ftde-RespuestaDte', statusId: 'Ftde-Created', rutEmisor: rutReceptorCaratula, rutReceptor: rutEmisorCaratula, issuerPartyId: receiverPartyId,
-             receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, internalId: idRecepcionDte, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
+             receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
     withResponse = envioRespuestaId != null
 
     estadoGlosaMap = [0 : 'Envio Recibido Conforme', 1: 'Envio Rechazado - Error de Schema', 2: 'Envio Rechazado - Error de Firma', 3: 'Envio Rechazado - RUT Receptor No Corresponde', 90: 'Envio Rechazado - Archivo Repetido',

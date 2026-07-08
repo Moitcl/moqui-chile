@@ -15,6 +15,8 @@
  *       validateContracts gate via /contract-bootstrap) before flipping the contract to enforced.
  */
 
+package contracts
+
 import spock.lang.Specification
 import spock.lang.Shared
 
@@ -26,6 +28,7 @@ import java.sql.Timestamp
 class DteSiiEventEligibilityContractTests extends Specification {
 
     @Shared ExecutionContext ec
+    @Shared int folioSeq = 1000   // unique folio per makeDte — FiscalTaxDocument has a UNIQUE index on (issuerPartyIdValue, type, number)
 
     def setupSpec() {
         ec = Moqui.getExecutionContext()
@@ -33,30 +36,40 @@ class DteSiiEventEligibilityContractTests extends Specification {
     }
     def cleanupSpec() { /* MoquiChileSuite owns ECF teardown */ }
 
-    def setup() { ec.transaction.begin(null) }
+    def setup() { ec.artifactExecution.disableAuthz(); ec.transaction.begin(null) }
     def cleanup() {
         if (ec.message.hasError()) ec.message.clearErrors()
         ec.transaction.rollback("DteSiiEventEligibilityContractTests cleanup", null)
+        ec.artifactExecution.enableAuthz()
     }
 
     // Create a received FiscalTaxDocument (+ Attributes) fixture; returns its id. Rolled back in cleanup.
     private String makeDte(Map opts) {
+        // FiscalTaxDocument.issuerPartyId is NOT-NULL (FK to Party); the eligibility read only needs a
+        // valid party to satisfy the FK, so ensure a bare issuer Party exists (created inside the
+        // per-test transaction, rolled back in cleanup).
+        String issuerPartyId = 'DTE_ELIG_TEST_ISSUER'
+        if (ec.entity.find("mantle.party.Party").condition("partyId", issuerPartyId).disableAuthz().one() == null) {
+            ec.entity.makeValue("mantle.party.Party").setAll([partyId: issuerPartyId, partyTypeEnumId: 'PtyOrganization']).create()
+        }
         def dte = ec.entity.makeValue("mchile.dte.FiscalTaxDocument").setAll([
                 statusId                   : 'Ftd-Issued',
+                issuerPartyId              : issuerPartyId,
+                issuerPartyIdTypeEnumId    : 'PtidNationalTaxId',
                 issuerPartyIdValue         : '76000000-0',
                 fiscalTaxDocumentTypeEnumId: opts.type ?: 'Ftdt-33',
-                fiscalTaxDocumentNumber    : (opts.folio ?: 1) as Long,
+                fiscalTaxDocumentNumber    : (opts.folio ?: (++folioSeq)) as Long,
                 date                       : ec.user.nowTimestamp,
                 formaPagoEnumId            : opts.formaPago ?: 'Ftdfp-Credito',
                 sentRecStatusId            : opts.sentRec ?: 'Ftd-SentRec'
         ]).setSequencedIdPrimary()
-        dte.disableAuthz(); dte.create()
+        dte.create()
         // Attributes carry fechaRecepcionSii; the FechaLimiteAccionSii EECA derives fechaLimiteAccionSii.
         if (opts.containsKey('recepcion')) {
             ec.entity.makeValue("mchile.dte.FiscalTaxDocumentAttributes").setAll([
                     fiscalTaxDocumentId: dte.fiscalTaxDocumentId,
                     fechaRecepcionSii  : opts.recepcion
-            ]).disableAuthz().create()
+            ]).create()
         }
         return dte.fiscalTaxDocumentId
     }
@@ -118,10 +131,13 @@ class DteSiiEventEligibilityContractTests extends Specification {
         ec.service.sync().name("mchile.sii.dte.DteCommServices.enviar#ReclamoAcuse")
                 .parameters([fiscalTaxDocumentId: id, eventTypeEnumId: 'Siidterc-ReclamoContDoc']).disableAuthz().call()
 
-        then: "the writer errored (eligibility guard blocked it BEFORE any SII call) and did not flip the status"
+        then: "the writer errored via the eligibility guard — proving it routed through get#DteSiiEventEligibility"
+        // enviar#ReclamoAcuse calls get#DteSiiEventEligibility first and `return error` BEFORE any SII call
+        // or sentRecStatusId write, so the status is unchanged by construction. That `return error` marks the
+        // ambient tx rollback-only, so we assert on the guard's error message rather than re-reading the DB
+        // (a same-tx read would fail with "transaction not in operable status").
         ec.message.hasError()
-        ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", id)
-                .disableAuthz().one().sentRecStatusId == 'Ftd-SentRec'
+        ec.message.getErrors().any { it.contains('No es posible enviar el evento') }
 
         cleanup: "swallow the expected service error so it doesn't fail the spec"
         ec.message.clearErrors()

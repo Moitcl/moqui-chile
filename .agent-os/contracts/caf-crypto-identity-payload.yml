@@ -1,0 +1,60 @@
+contract: caf-crypto-identity-payload
+kind: payload
+status: enforced
+description: >
+  The SII CAF authorization crypto/identity payload (cafFragment XML, privateKey,
+  keyType RSA/DSA, rut) parsed from the CAF file, persisted on the Caf row, and
+  embedded into each DTE's TED/timbre (CAF fragment + FRMT signature) at issuance.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: payload — the CAF crypto/identity payload carried from CAF XML -> Caf row
+#                 -> get#Folio out-params -> TED/timbre at issuance
+# ─────────────────────────────────────────────────────────────────────────────
+schema:
+  # Fields parsed from the SII CAF XML by load#CafInternal and stored on mchile.dte.Caf.
+  # cafFragment is the verbatim <CAF>…</CAF> node (incl. RSAPK/RSAPUBK + FRMA);
+  # privateKey is the RSASK/DSASK; keyType records which algorithm family applies.
+  required: [cafFragment, privateKey, keyType, rut]
+  fields:
+    cafFragment: { type: string, maps_to: mchile.dte.Caf.cafFragment }   # verbatim <CAF> node, yieldUnescaped into <DD>
+    privateKey:  { type: string, maps_to: mchile.dte.Caf.privateKey }    # RSASK/DSASK, encrypt="true"; used by MoquiDTEUtils.firmaTimbre
+    keyType:     { type: string, maps_to: mchile.dte.Caf.keyType }       # 'RSA' (RSASK present) | 'DSA' (DSASK present)
+    publicKey:   { type: string, maps_to: mchile.dte.Caf.publicKey }     # RSAPUBK/DSAPUBK; parsed/stored, not re-emitted into TED
+    rut:         { type: string, maps_to: mchile.dte.Caf.rut }           # RE (emisor RUT); cross-checked vs get#RutForParty at load
+    razonSocial: { type: string, maps_to: mchile.dte.Caf.razonSocial }   # issuer name field on Caf (read internally in get#Folio)
+
+# Producer: parses the CAF XML and persists the payload onto the Caf row.
+producers:
+  - mchile.sii.dte.DteFolioServices.load#CafInternal   # parse RSASK/RSAPUBK/DSASK/RE + build cafFragment, create#mchile.dte.Caf
+
+# Consumers: the finder that re-emits the payload, and the TED builders that embed it.
+consumers:
+  - mchile.sii.dte.DteFolioServices.get#Folio          # out-params cafFragment/keyType/privateKey (+folio, cafOwnerPartyId)
+  - service/mchile/sii/dte/groovy/generaFactura.groovy  # cafFragment -> <DD>; privateKey -> firmaTimbre(datosTed, privateKey)
+  - service/mchile/sii/dte/groovy/generaBoleta.groovy   # cafFragment -> <DD>; privateKey -> firmaTimbre(datosTed, privateKey)
+
+# Canonical read for the payload (so callers do NOT hand-roll a Caf entity-find for the keys/fragment).
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteFolioServices.get#Folio       # returns cafFragment/keyType/privateKey for the consumed folio
+
+invariants:
+  - id: caf-payload-parsed-on-load
+    assert: >
+      load#CafInternal persists cafFragment, privateKey, keyType and rut onto the Caf
+      row; keyType is 'RSA' when RSASK is present and 'DSA' when only DSASK is present.
+    test: CafCryptoIdentityPayloadContractTests#payloadParsedAndStoredOnLoad   # PROPOSED
+  - id: caf-payload-returned-by-getfolio
+    assert: >
+      get#Folio returns the consumed folio's cafFragment, keyType and privateKey from
+      the same active Caf row (no separate hand-rolled Caf lookup by consumers).
+    test: CafCryptoIdentityPayloadContractTests#getFolioReturnsCryptoPayload    # PROPOSED
+  - id: caf-payload-embedded-in-ted
+    assert: >
+      generaFactura/generaBoleta embed folioResult.cafFragment into the <DD> TED and
+      sign datosTed with folioResult.privateKey via MoquiDTEUtils.firmaTimbre.
+    test: CafCryptoIdentityPayloadContractTests#payloadEmbeddedInTimbre          # PROPOSED
+
+enforcement:
+  spock: CafCryptoIdentityPayloadContractTests   # PROPOSED — *ContractTests Spock class to be authored
+  gradle: validateContracts

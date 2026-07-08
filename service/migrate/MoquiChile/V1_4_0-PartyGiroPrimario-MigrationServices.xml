@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="migrate" noun="ConformPartyGiroPrimario">
+        <description>Migration: conform legacy mchile.dte.PartyGiro.isPrimary token 'Y' to the canonical 'Primario'.
+            Commit 35a122ca (2026-06-20, contract party-business-activity-giro) fixed a writer/reader token
+            mismatch: the reader mchile.sii.dte.DteInternalServices.get#GiroPrimario exact-matches
+            isPrimary='Primario', but the production writer (create#UnknownOrganization) and 5 seed rows
+            previously wrote isPrimary='Y'. Writers and seed files were corrected in that commit, but
+            already-deployed / production-copy databases still hold PartyGiro rows with isPrimary='Y'.
+            On a party with more than one giro, get#GiroPrimario would then miss the intended primary
+            and fall through to the deterministic order-by-giroId fallback, potentially resolving the
+            wrong giro.
+            This re-values every PartyGiro row with isPrimary='Y' to isPrimary='Primario'. Idempotent
+            (re-running finds zero 'Y' rows) and a no-op on databases that never carried the legacy token.
+            NOTE: non-production test/demo fixtures may intentionally carry isPrimary='true' as a
+            non-primary marker; those are deliberately left untouched (only exact 'Y' is migrated).</description>
+        <actions>
+            <script><![CDATA[
+                // The migration framework runs inside a disableAuthz frame; the explicit disableAuthz()
+                // on the find keeps the read robust regardless of the calling context. Value updates
+                // below rely on that same frame (matching the HolidayReligiousCategoryId migration).
+                def legacyList = ec.entity.find("mchile.dte.PartyGiro")
+                        .condition("isPrimary", "Y")
+                        .disableAuthz().list()
+
+                int updatedCount = 0
+                for (giro in legacyList) {
+                    giro.set("isPrimary", "Primario")
+                    giro.update()
+                    updatedCount++
+                }
+
+                if (updatedCount > 0) {
+                    ec.logger.info("Migration ConformPartyGiroPrimario: re-valued ${updatedCount} mchile.dte.PartyGiro row(s) from isPrimary='Y' to 'Primario'")
+                } else {
+                    ec.logger.info("Migration ConformPartyGiroPrimario: no legacy isPrimary='Y' PartyGiro rows found (no-op)")
+                }
+            ]]></script>
+        </actions>
+    </service>
+
+</services>

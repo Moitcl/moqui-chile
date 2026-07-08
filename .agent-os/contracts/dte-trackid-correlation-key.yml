@@ -1,0 +1,39 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-trackid-correlation-key
+kind: domain-invariant
+status: enforced
+description: >
+  trackId is the SII sync-id returned on envelope upload, written to DteEnvio.trackId (text-medium) and
+  propagated to every member FiscalTaxDocument.trackId (id) via the DteEnvioFiscalTaxDocument membership;
+  it is the hand-coded join key used for accept/reject reconciliation after SII verification.
+invariant: >
+  After a successful SII upload, DteEnvio.trackId is non-null and every FiscalTaxDocument linked to that
+  envio via DteEnvioFiscalTaxDocument carries the identical trackId (propagated by marcarEnviados#Documentos,
+  which also stamps sentAuthStatusId=Ftd-SentAuthUnverified). The reconciliation read selects exactly the
+  FiscalTaxDocument rows with that trackId, single-sourced by the canonical read.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteCommServices.get#FiscalTaxDocumentListByTrackId   # in: trackId; out: fiscalTaxDocumentIdList. Single-sources the inline reconciliation reads.
+  consumers:
+    - service/mchile/sii/dte/DteCommServices.xml   # verifica#EnvioEnSii reconciliation: inline find FiscalTaxDocument by trackId at :891, :899, :919
+canonical_writers:
+  - mchile.sii.dte.DteCommServices.marcarEnviados#Documentos   # sets dteEv.trackId + sentAuthStatusId=Ftd-SentAuthUnverified on each member FiscalTaxDocument (DteCommServices.xml:1217-1237, :1233)
+  # DteEnvio.trackId is written by the SII-upload scripts immediately before propagation:
+  #   groovy/enviaSiiEnvioDte.groovy:117 (update#mchile.dte.DteEnvio trackId) -> :121 marcarEnviados#Documentos(trackId, envioFtdList.fiscalTaxDocumentId)
+  #   groovy/enviaSiiEnvioBoleta.groovy:115 -> :119 same
+forbidden_writes: >
+  trackId is assigned only by the SII upload path (enviaSiiEnvioDte/Boleta -> marcarEnviados#Documentos).
+  No other service may write or overwrite DteEnvio.trackId or FiscalTaxDocument.trackId once a successful
+  upload has assigned it, and no writer may set the envio's trackId and its members' trackId to divergent
+  values. The reconciliation read must go through get#FiscalTaxDocumentListByTrackId, not a fresh inline
+  econdition.
+invariants:
+  - id: trackid-propagated
+    assert: marcarEnviados#Documentos sets trackId (and sentAuthStatusId=Ftd-SentAuthUnverified) on every FiscalTaxDocument id it is given, so all members of an envio carry the envio's trackId.
+    test: DteTrackidCorrelationKeyContractTests#trackIdPropagatesToAllMemberDtes
+  - id: trackid-reconcile
+    assert: get#FiscalTaxDocumentListByTrackId(trackId) returns exactly the FiscalTaxDocuments carrying that trackId (and excludes others).
+    test: DteTrackidCorrelationKeyContractTests#reconcileFindsExactlyEnvioMembers
+enforcement:
+  spock: DteTrackidCorrelationKeyContractTests
+  gradle: validateContracts

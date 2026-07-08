@@ -748,12 +748,18 @@ class CafAutoRequestTests extends Specification {
 
     def "020 Test CAF expiration edge cases"() {
         given:
-        // Create CAF that expires exactly 6 months ago (boundary condition)
-        def sixMonthsAgo = new Date(System.currentTimeMillis() - (6L * 30L * 24L * 60L * 60L * 1000L))
-        def almostExpired = new Date(System.currentTimeMillis() - (6L * 30L * 24L * 60L * 60L * 1000L) + (24L * 60L * 60L * 1000L)) // 6 months minus 1 day
+        // The 6-month validity boundary is the CANONICAL calendar value (today@00:00 - 6 calendar
+        // months + 1 day), not a fixed 180-day offset. Build the edge dates relative to it so the
+        // intent (one expired CAF, one active CAF straddling the boundary) holds under the canonical
+        // formula. (Data contract: caf-validity-6month-window.)
+        def boundary = ec.service.sync().name("mchile.sii.dte.DteFolioServices.get#MaximaFechaAutorizacion")
+                .call().maximaFechaAutorizacion
+        def oneDayMs = 24L * 60L * 60L * 1000L
+        def beforeBoundary = new Date(boundary.time - oneDayMs) // 1 day before boundary -> expired
+        def onBoundary = new Date(boundary.time)               // exactly on boundary -> still valid
 
-        createTestCaf(1, 50, true, sixMonthsAgo)    // Exactly 6 months old (should be expired)
-        createTestCaf(51, 100, true, almostExpired) // Almost 6 months old (should be active)
+        createTestCaf(1, 50, true, beforeBoundary)  // before boundary (should be expired)
+        createTestCaf(51, 100, true, onBoundary)    // on boundary (should be active)
 
         when:
         def result = ec.service.sync().name("mchile.sii.dte.DteCafAutoRequestServices.check#FolioAvailability")

@@ -1,0 +1,77 @@
+contract: dte-acuse-recep-estado-code
+kind: payload
+status: enforced
+description: >
+  The per-DTE reception verdict produced when importing/validating a received DTE — an integer
+  estadoRecepDte (0 = ACEPTADO OK, 1 = ACEPTADO CON DISCREPANCIAS, 2 = RECHAZADO) — that is both
+  accumulated into import counts and serialized verbatim into the SII RespuestaDTE / EstadoRecepDTE wire
+  element. Distinct vocabulary from the SII envio/document ESTADO strings and from Ftd-* statusIds.
+
+# --- VERIFIED (2026-06-22) ---
+# Producers: groovy/loadDteFromDom.groovy sets estadoRecepDte to 0 / 1 / 2 across ~9 context-sensitive
+#   sites (reserved-RUT, duplicate detection, error vs discrepancy accumulation).
+# load#DteFromDom (DteLoadServices.xml:44) declares estadoRecepDte as a required out-parameter.
+# Consumers hand-roll the SAME 0/1/2 partition with an open "no reconocido" else, in 3 places:
+#   DteLoadServices.xml:242-249 (DTE branch), :261-268 (SetDTE branch — re-coded identically),
+#   processEnvioDte.groovy:181-182 (==2 rejectionCount++, ==1 discrepancyCount++) and :240 (serialized
+#   into the EstadoRecepDTE response element).
+# NO canonical read/finder pins the {0,1,2} set or its label/branch — a producer emitting any other
+# integer, or a consumer missing a value, silently mis-buckets a received DTE.
+#
+# RELATION to sii-reception-estado-codes (ENFORCED): that contract's get#SiiEstadoMapping centralizes the
+# SII *wire* ESTADO strings (DOK/EPR/...) and EXPLICITLY leaves the estadoRecepDte 0/1/2 verdict inline
+# (its findings call out "estadoRecepDte verdict is NOT centralized in get#SiiEstadoMapping — a separate
+# verdict-producer contract if needed"). THIS is that follow-up contract — a different axis (per-DTE acuse
+# verdict) from a different vocabulary (integer, not wire string).
+
+schema:
+  required: [estadoRecepDte]
+  fields:
+    estadoRecepDte: { type: integer, enum_values: [0, 1, 2], maps_to: "RespuestaDTE/SetRecepEnvio/RecepDTE/EstadoRecepDTE (SII RespuestaDTE_v10) + import counts (amountImportedOk/amountImportedWithDiscrepancies/amountRejected)" }
+    # 0 = ACEPTADO OK → amountImportedOk;  1 = ACEPTADO CON DISCREPANCIAS → amountImportedWithDiscrepancies;
+    # 2 = RECHAZADO → amountRejected.  (glosa text for the keys lives in processEnvioDte.groovy.)
+producers:
+  - mchile.sii.dte.DteLoadServices.load#DteFromDom   # via groovy/loadDteFromDom.groovy (the only verdict author)
+consumers:
+  - service/mchile/sii/dte/DteLoadServices.xml                      # DTE + SetDTE branches ROUTED through classify#EstadoRecepDte
+  - service/mchile/sii/dte/groovy/processEnvioDte.groovy            # rejection/discrepancy counts ROUTED through classify#EstadoRecepDte (line 240 wire serialization unchanged)
+
+# Canonical single-source (IMPLEMENTED 2026-06-23): mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte
+#   in: estadoRecepDte (Integer, nullable) → out: bucket (ACCEPTED_OK|ACCEPTED_DISCREPANCIES|REJECTED|UNKNOWN),
+#   isAccepted/isDiscrepancy/isRejected/isUnknown. Pure (no DB, no call). Both DteLoadServices if/else chains
+#   and the processEnvioDte count logic now route through it instead of re-coding the 0/1/2 → branch map.
+#   (kind: payload ⇒ validateContracts does not resolve a canonical_read; the finder is the de-dup mechanism,
+#   enforced by the Spock methods below.)
+
+invariants:
+  - id: every-verdict-maps-to-one-bucket
+    assert: >
+      classify#EstadoRecepDte maps each verdict to exactly one bucket+predicate (0→ACCEPTED_OK/isAccepted,
+      1→ACCEPTED_DISCREPANCIES/isDiscrepancy, 2→REJECTED/isRejected), with exactly one positive predicate
+      and isUnknown=false — the single 0/1/2 translation every consumer now routes through.
+    test: DteAcuseRecepEstadoCodeContractTests#everyVerdictMapsToOneBucket
+  - id: producer-verdict-set-is-closed
+    assert: >
+      The producer (loadDteFromDom.groovy) emits ONLY {0,1,2}; classify#EstadoRecepDte recognizes each of
+      those (isUnknown=false) and flags every out-of-set value (3, 99, null, -1) isUnknown=true / bucket=UNKNOWN,
+      so any drift to a 4th value is routed to the consumer "no reconocido" error branch, never mis-bucketed.
+    test: DteAcuseRecepEstadoCodeContractTests#producerVerdictSetIsClosed
+
+findings:
+  - >
+    RESOLVED (2026-06-23). The re-coded 0/1/2 partition (DteLoadServices DTE+SetDTE branches +
+    processEnvioDte counts) now routes through the new pure finder classify#EstadoRecepDte; the
+    context-sensitive producer logic in loadDteFromDom.groovy stays inline (mirroring
+    sii-reception-estado-codes' decision to NOT pull verdict authorship into a pure finder).
+  - >
+    RESOLVED (2026-06-23) — the latent log bug is fixed: both consumer else-branches now interpolate
+    ${outMap.estadoRecepDte} (the produced value), not the unbound input ${estadoRecepDte}.
+  - >
+    SEPARATE concept — the envelope-level estadoGlosaMap {0,1,2,3,90,91,99} / estadoRecepEnv in
+    processEnvioDte.groovy is the EstadoRecepEnv (envelope) vocabulary, NOT this per-DTE estadoRecepDte;
+    left untouched. Keys 3/90/91/99 there are never assigned by a producer (pre-existing design gap noted
+    in sii-reception-estado-codes).
+
+enforcement:
+  spock: DteAcuseRecepEstadoCodeContractTests
+  gradle: validateContracts

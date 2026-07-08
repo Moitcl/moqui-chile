@@ -96,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="fiscalTaxDocumentContentTypeEnumId" value="Ftdct-Xml"/>
             </entity-find>
             <set field="xmlContent" from="xmlList.first"/>
-            <set field="tieneReclamos" from="dte.sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject'] "/>
+            <service-call name="mchile.sii.dte.DteInfoServices.get#TieneReclamos" in-map="[sentRecStatusId:dte.sentRecStatusId]" out-map="context"/>
             <set field="esPagadoContado" from="dte.formaPagoEnumId == 'Ftdfp-Contado'"/>
             <script>
                 Calendar cal = Calendar.instance
@@ -129,6 +129,51 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="get" noun="TieneReclamos">
+        <description>
+            Canonical predicate for "DTE has commercial-rejection claims" (tieneReclamos).
+            Single source of truth for the reject-status list. Pass sentRecStatusId directly when
+            already loaded, otherwise pass fiscalTaxDocumentId to have it resolved.
+        </description>
+        <in-parameters>
+            <parameter name="sentRecStatusId"/>
+            <parameter name="fiscalTaxDocumentId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="tieneReclamos" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <if condition="!sentRecStatusId &amp;&amp; fiscalTaxDocumentId">
+                <entity-find-one entity-name="moit.erp.sii.DteDetail" value-field="dteEv"/>
+                <set field="sentRecStatusId" from="dteEv?.sentRecStatusId"/>
+            </if>
+            <set field="tieneReclamos" from="sentRecStatusId in ['Ftd-ReceiverToReject', 'Ftd-ReceiverReject']"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FiscalTaxDocumentModificationState">
+        <description>
+            Canonical read for the cumulative NC/ND modification state of a referenced DTE
+            (modificationStatusId / modificationAmount on FiscalTaxDocumentAttributes).
+        </description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="modificationStatusId"/>
+            <parameter name="modificationAmount" type="number-decimal"/>
+            <parameter name="isModified" type="Boolean"/>
+            <parameter name="isRevoked" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAttributes" value-field="attrs"/>
+            <set field="modificationStatusId" from="attrs?.modificationStatusId"/>
+            <set field="modificationAmount" from="attrs?.modificationAmount"/>
+            <set field="isModified" from="modificationStatusId in ['FtdmsModified', 'FtdmsRevoked']"/>
+            <set field="isRevoked" from="modificationStatusId == 'FtdmsRevoked'"/>
+        </actions>
+    </service>
+
     <service verb="get" noun="CurrencyUomMap">
         <out-parameters>
             <parameter name="uomToSiiCurrencyMap" type="Map"/>
@@ -155,21 +200,34 @@ along with this software (see the LICENSE.md file). If not, see
         </description>
         <in-parameters>
             <parameter name="rootOrganizationPartyId"/>
+            <parameter name="partyIdList" type="List">
+                <description>Explicit candidate party ids to filter against the generator predicate; takes precedence over rootOrganizationPartyId (no child-org expansion).</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="dteConfigPartyIdList" type="List"/>
         </out-parameters>
         <actions>
-            <if condition="rootOrganizationPartyId"><then>
+            <if condition="partyIdList != null"><then>
+                <!-- Explicit candidate list takes precedence; no child-org expansion -->
+                <set field="partyIdListToCheck" from="partyIdList"/>
+            </then><else-if condition="rootOrganizationPartyId">
                 <!-- Get all child organizations of the root organization -->
                 <service-call name="mantle.ledger.LedgerServices.expand#ChildOrganizationList"
                               in-map="[organizationPartyId:rootOrganizationPartyId]"
                               out-map="childOrgResult"/>
                 <set field="partyIdListToCheck" from="childOrgResult.orgPartyIdList"/>
-            </then><else>
+            </else-if><else>
                 <!-- Check all parties in the system -->
                 <set field="partyIdListToCheck" from="null"/>
             </else></if>
+
+            <!-- A non-null but empty explicit list must yield an empty result, NOT a full
+                 scan (ignore-if-empty would otherwise drop the filter and return ALL parties). -->
+            <if condition="partyIdList != null &amp;&amp; partyIdList.isEmpty()">
+                <set field="dteConfigPartyIdList" from="[]"/>
+                <return/>
+            </if>
 
             <!-- Find parties with DTE configuration -->
             <entity-find entity-name="mchile.dte.PartyDteParams" list="dteParamList">
@@ -183,6 +241,29 @@ along with this software (see the LICENSE.md file). If not, see
                 </econditions>
             </entity-find>
             <set field="dteConfigPartyIdList" from="dteParamList.partyId"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="IssuedFiscalTaxDocumentStatusGroups">
+        <description>Canonical status-set read for the fiscal-tax-document-issued-status contract; ISSUED = the single send/validate/content gate, LIBRO = the libro/RCOF inclusion set.</description>
+        <out-parameters>
+            <parameter name="statusGroups" type="Map"/>
+        </out-parameters>
+        <actions>
+            <set field="statusGroups" from="[ISSUED:['Ftd-Issued'], LIBRO:['Ftd-Issued','Ftd-Cancelled']]"/>
+        </actions>
+    </service>
+
+    <service verb="get" noun="DteTenantFilterContext">
+        <description>Thin MoquiChile-local wrapper single-sourcing the DTE tenant filter context (filterOrgIds/filterOrgRuts) for the entity-filter-dte-tenant-scope contract; delegates to moit-utils UserOrgInfoServices. (Local wrapper so validateContracts resolves the canonical_read component-locally.)</description>
+        <out-parameters>
+            <parameter name="filterOrgIds" type="List"/>
+            <parameter name="filterOrgRuts" type="List"/>
+        </out-parameters>
+        <actions>
+            <service-call name="moitutils.tenant.UserOrgInfoServices.get#UserOrganizationInfo" out-map="userOrgInfo"/>
+            <set field="filterOrgIds" from="userOrgInfo.filterOrgIds"/>
+            <set field="filterOrgRuts" from="userOrgInfo.filterOrgRuts"/>
         </actions>
     </service>
 

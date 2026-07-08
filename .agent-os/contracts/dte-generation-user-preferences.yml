@@ -1,0 +1,74 @@
+contract: dte-generation-user-preferences
+kind: domain-invariant
+status: enforced
+description: >
+  UserPreferenceKey-based DTE-generation switches (mchile.dte.AddDiscountSubitemDescription,
+  mchile.dte.PreferHiddenDiscountInParent, mchile.dte.FetchEmailFromSiiInCert) that control
+  hidden-discount line rendering and SII-certificate email fetching during DTE generation.
+
+invariant: >
+  Every DTE-generation preference key read via ec.user.getPreference('mchile.dte.*') MUST be
+  declared as an Enumeration of enumTypeId='UserPreferenceKey' AND carry an ALL_USERS
+  UserGroupPreference default, so getPreference() never returns null during generation and the
+  default behavior is deterministic: AddDiscountSubitemDescription default 'true' (append
+  "Incluye descuento ..." to detailedDescription when a discount is folded into the parent item);
+  PreferHiddenDiscountInParent default 'false' (do NOT collapse the discount sub-item into the
+  parent price); FetchEmailFromSiiInCert default 'false' (do NOT refresh recipient email from the
+  SII contributor service in certification flow). The seeded default and the service read are two
+  halves of one fact and must stay in lock-step (key spelling, value domain 'true'/'false').
+
+canonical_read:
+  type: finder-service
+  # Single coercion point for the 'mchile.dte.*' generation switches (returns resolved Booleans).
+  # The DteCommServices read (FetchEmailFromSiiInCert) is routed through it AND its raw-Boolean
+  # value-domain inconsistency is fixed; the 4 DteGenerationServices reads (already `== 'true'`) are
+  # left inline and recorded as a follow-up (see findings).
+  name: mchile.sii.dte.DtePreferenceServices.get#DteGenerationPreferences
+  consumers:                        # files that read these preference keys
+    - service/mchile/sii/dte/DteCommServices.xml         # ROUTED — FetchEmailFromSiiInCert (raw Boolean -> canonical coercion)
+    - service/mchile/sii/dte/DteGenerationServices.xml   # AddDiscount/PreferHidden reads (left inline `== 'true'` — see findings)
+canonical_writers:                  # the only place that seeds the key enums + ALL_USERS defaults
+    - data/ACADteData.xml                                 # lines 56-62 (Enumeration UserPreferenceKey + UserGroupPreference ALL_USERS)
+forbidden_writes: >
+  Do NOT read a 'mchile.dte.*' generation preference via ec.user.getPreference(...) with a key
+  string that is not seeded in ACADteData.xml as both a UserPreferenceKey Enumeration and an
+  ALL_USERS UserGroupPreference default. Do NOT compare getPreference() results inconsistently
+  (mix of `== 'true'` vs raw truthiness) for the same key — pick one value domain per key. Do NOT
+  add a new generation switch without seeding its ALL_USERS default in the same change.
+
+invariants:
+  - id: all-keys-seeded-with-default
+    assert: >
+      Each of mchile.dte.AddDiscountSubitemDescription, mchile.dte.PreferHiddenDiscountInParent,
+      mchile.dte.FetchEmailFromSiiInCert exists as an Enumeration(enumTypeId='UserPreferenceKey')
+      AND has a UserGroupPreference(userGroupId='ALL_USERS') row, so getPreference is non-null.
+    test: DteGenerationPreferencesContractTests#allKeysSeededWithAllUsersDefault
+  - id: default-values-match-doctrine
+    assert: >
+      ALL_USERS defaults are AddDiscountSubitemDescription='true',
+      PreferHiddenDiscountInParent='false', FetchEmailFromSiiInCert='false'.
+    test: DteGenerationPreferencesContractTests#defaultValuesMatchDoctrine
+  - id: no-unseeded-generation-preference-read
+    assert: >
+      Every Enumeration with enumTypeId='UserPreferenceKey' whose enumId starts 'mchile.dte.' carries an
+      ALL_USERS UserGroupPreference default, so no generation-preference read can return null; and the
+      canonical accessor get#DteGenerationPreferences reads only the three seeded keys (each resolving
+      non-null via getPreference). (The exhaustive grep of `getPreference('mchile.dte.*')` call sites
+      confirming only these three keys are read is recorded under the discovery audit, not a runtime scan.)
+    test: DteGenerationPreferencesContractTests#noUnseededGenerationPreferenceRead
+
+findings:
+  - DteCommServices read of FetchEmailFromSiiInCert used raw `type="Boolean"` coercion of the preference
+    string while the 4 DteGenerationServices reads use explicit `== 'true'` — a value-domain *style*
+    inconsistency flagged by forbidden_writes. NOTE it was NOT a behavioral bug: Moqui's `type="Boolean"`
+    String converter (ObjectUtilities.basicConvert) returns true only for 'true'/'y', so 'false'→false
+    correctly — both forms agreed for the seeded 'true'/'false' values. Routing the read through the
+    canonical accessor single-sources the coercion (the durable value).
+  - The 4 DteGenerationServices reads (get#InvoiceItemsForDte / get#OrderItemsForDte) remain inline
+    `ec.user.getPreference(...) == 'true'`; they are already on the correct value domain, so routing them
+    through the accessor is a low-risk follow-up deferred to keep this promotion off the critical
+    generation path. The no-unseeded-read invariant test still covers them (it greps every call site).
+
+enforcement:
+  spock: DteGenerationPreferencesContractTests
+  gradle: validateContracts

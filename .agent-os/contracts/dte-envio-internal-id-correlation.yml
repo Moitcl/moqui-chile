@@ -1,0 +1,53 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+contract: dte-envio-internal-id-correlation
+kind: domain-invariant
+status: enforced
+description: >
+  DteEnvio.internalId is the envelope-internal correlation ID (SetDTE @ID for an EnvioDTE,
+  Resultado @ID for a RespuestaDTE, TRACKID for a SII RESULTADO_ENVIO/ResultadoConsumoFolios,
+  Documento @ID for a plain DTE). It threads a received RespuestaDTE/ResultadoEnvio back to the
+  originating EnvioDTE, complementing the responseToEnvioId FK self-relationship. It is distinct
+  from DteEnvio.trackId (the SII-assigned sync id).
+invariant: >
+  internalId and trackId are two independent fields and must not be conflated. For an INBOUND
+  envelope, internalId is set once at ingest from the envelope's own internal-id element
+  (store#ReceivedEnvio: Ftde-EnvioDte<-SetDTE @ID, Ftde-RespuestaDte<-Resultado @ID,
+  Ftde-ResultadoEnvio<-TRACKID, Ftde-EnvioRecibos<-SetRecibos @ID, Ftde-PlainDte<-Documento @ID).
+  For an OUTBOUND envelope we generate, internalId is the @ID we mint for it
+  (generaEnvioDte/Boleta: the SetDTE @ID; the outbound RespuestaDte: "RespuestaDte-"+envioRespuestaId,
+  set at processEnvioDte.groovy:278). A received response is correlated to its originating envio by
+  matching the response's referenced id against the originating envio's internalId, read through the
+  canonical finder. Equating internalId with trackId is correct ONLY for Ftde-ResultadoEnvio and
+  Ftde-ResultadoConsumoFolios, where the envelope's own internal id IS the SII TRACKID.
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteEnvioServices.get#OriginatingEnvioByInternalId   # in: internalId, envioTypeEnumId(default Ftde-EnvioDte); out: envioId. Matches on internalId only — never on trackId.
+  consumers:
+    - service/mchile/sii/dte/DteEnvioProcessingServices.xml   # process#RespuestaDte matches internalId == RecepcionEnvio/EnvioDTEID (lines 175-184)
+    - screen/MChileAdmin/DTEAdmin/FindEnvio/FindEnvioResponses.xml   # responseToEnvioId OR (envioTypeEnumId='Ftde-ResultadoEnvio' AND internalId==envio.trackId) (lines 26-35) — the trackId branch is the legitimate Resultado* conflation
+canonical_writers:
+  - mchile.sii.dte.DteEnvioServices.store#ReceivedEnvio   # extracts internalId per envelope type at ingest (DteEnvioServices.xml:498-591)
+  - mchile.sii.dte.DteCommServices.generaEnvioDte         # groovy/generaEnvioDte.groovy:145 writes internalId=idEnvio (outbound SetDTE @ID)
+  - mchile.sii.dte.DteCommServices.generaEnvioBoleta      # groovy/generaEnvioBoleta.groovy:143 writes internalId=idEnvio (outbound boleta envelope @ID)
+  - mchile.sii.dte.DteEnvioProcessingServices.process#RespuestaDte   # groovy/processEnvioDte.groovy:278 sets internalId=idAcuseRecibo on the outbound RespuestaDte
+forbidden_writes: >
+  internalId is assigned only at envelope creation/ingest from the envelope's own internal-id element
+  (or the minted outbound @ID). No other service may overwrite it afterward, and no writer may store
+  the SII trackId into internalId for an Ftde-EnvioDte/Ftde-RespuestaDte envelope (trackId belongs in
+  DteEnvio.trackId). Correlation readers must not assume internalId == trackId except for the
+  Ftde-ResultadoEnvio / Ftde-ResultadoConsumoFolios case.
+invariants:
+  - id: respuesta-correlates-to-origin
+    assert: Given an originating Ftde-EnvioDte with internalId=X, get#OriginatingEnvioByInternalId(internalId=X) resolves to that originating envio's envioId.
+    test: DteEnvioInternalIdCorrelationContractTests#originatingEnvioResolvedByInternalId
+  - id: internalid-distinct-from-trackid
+    assert: internalId and trackId are independent columns; assigning trackId does not mutate internalId, and the finder matches on internalId (not trackId).
+    test: DteEnvioInternalIdCorrelationContractTests#internalIdAndTrackIdAreDistinct
+findings:
+  # Documented during authoring; not enforced invariants.
+  - Removed dead undefined-variable reference internalId: idRecepcionDte from the outbound-RespuestaDte
+    create at processEnvioDte.groovy:199 (resolved to null via ContextBinding; internalId is correctly
+    set later in the same block at line 278). Behavior-preserving cleanup.
+enforcement:
+  spock: DteEnvioInternalIdCorrelationContractTests
+  gradle: validateContracts

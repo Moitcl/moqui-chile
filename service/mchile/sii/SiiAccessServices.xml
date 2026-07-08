@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="get" noun="SiiAccessStatusByPurpose">
+        <description>
+            Returns the per-(party, purpose) SII access status, centralizing the SiiartSuccess
+            success-vs-failure partition over mchile.sii.SiiAccessLog for the audit-reporting
+            screen. This is the canonical read for the sii-access-log-audit data contract:
+            it reports the first and last successful access, the count of failures since the
+            last success (all failures when there has never been a success), and the most
+            recent unsuccessful access date and message.
+        </description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="purposeEnumId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="firstSuccessfulDate"/>
+            <parameter name="lastSuccessfulDate"/>
+            <parameter name="failCountSinceSuccess"/>
+            <parameter name="lastUnsuccessfulDate"/>
+            <parameter name="lastUnsuccessfulMessage"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.sii.SiiAccessLog" list="firstSuccessfulList" limit="1">
+                <econdition field-name="partyId"/>
+                <econdition field-name="purposeEnumId"/>
+                <econdition field-name="resultEnumId" value="SiiartSuccess"/>
+                <select-field field-name="date"/>
+                <order-by field-name="date"/>
+            </entity-find>
+            <set field="firstSuccessfulDate" from="firstSuccessfulList ? firstSuccessfulList.first?.date : null"/>
+
+            <entity-find entity-name="mchile.sii.SiiAccessLog" list="lastSuccessfulList" limit="1">
+                <econdition field-name="partyId"/>
+                <econdition field-name="purposeEnumId"/>
+                <econdition field-name="resultEnumId" value="SiiartSuccess"/>
+                <select-field field-name="date"/>
+                <order-by field-name="-date"/>
+            </entity-find>
+            <set field="lastSuccessfulDate" from="lastSuccessfulList ? lastSuccessfulList.first?.date : null"/>
+
+            <entity-find-count entity-name="mchile.sii.SiiAccessLog" count-field="failCountSinceSuccess">
+                <econdition field-name="partyId"/>
+                <econdition field-name="purposeEnumId"/>
+                <econdition field-name="resultEnumId" operator="not-equals" value="SiiartSuccess"/>
+                <econdition field-name="date" operator="greater" from="lastSuccessfulDate" ignore-if-empty="true"/>
+            </entity-find-count>
+
+            <entity-find entity-name="mchile.sii.SiiAccessLog" list="lastUnsuccessfulList" limit="1">
+                <econdition field-name="partyId"/>
+                <econdition field-name="purposeEnumId"/>
+                <econdition field-name="resultEnumId" operator="not-equals" value="SiiartSuccess"/>
+                <select-field field-name="date"/>
+                <select-field field-name="errorMessage"/>
+                <order-by field-name="-date"/>
+            </entity-find>
+            <set field="lastUnsuccessfulDate" from="lastUnsuccessfulList ? lastUnsuccessfulList.first?.date : null"/>
+            <set field="lastUnsuccessfulMessage" from="lastUnsuccessfulList ? lastUnsuccessfulList.first?.errorMessage : null"/>
+        </actions>
+    </service>
+
+</services>

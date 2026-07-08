@@ -1,0 +1,69 @@
+# Data Contract — copy to MoquiChile/.agent-os/contracts/guia-despacho-fiscal-document-extension.yml
+# See standards/backend/data-contracts.md.
+
+contract: guia-despacho-fiscal-document-extension
+kind: domain-invariant
+status: enforced
+description: >
+  GuiaDespacho 1:1-extends FiscalTaxDocument (shared fiscalTaxDocumentId PK) carrying
+  Guía-de-Despacho dispatch semantics: indTrasladoEnumId (IndTraslado enum), anulacionEnumId
+  (AnulacionGuiaDespachoType enum) and a facturaFiscalTaxDocumentId back-reference to the
+  invoicing DTE.
+
+invariant: >
+  Every GuiaDespacho row's fiscalTaxDocumentId references a FiscalTaxDocument of a guía-de-despacho
+  type (Ftdt-52, or legacy Ftdt-50 manual book rows); its indTrasladoEnumId, when set, is an
+  IndTraslado enum (IndTraslado-1..9) and its anulacionEnumId, when set, is an
+  AnulacionGuiaDespachoType enum. A guía that constitutes a sale (indTraslado IndTraslado-1 / -9)
+  may only be generated together with an invoiceId (the factura back-reference target).
+
+canonical_read:
+  type: view-entity
+  # UNQUALIFIED name — the gate resolves a view by entity-name="GuiaDespachoDetails" (package separate).
+  name: GuiaDespachoDetails                    # joins FiscalTaxDocument + GuiaDespacho (+ attributes); DteEntities.xml:281
+  consumers:
+    # service-side reader of the GuiaDespacho row + traslado/anulacion semantics
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy
+    # screen-side: GuiaDespacho generation UI reads Shipment.indTrasladoEnumId feeding the row
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/GuiaDespacho.xml
+
+canonical_writers:
+  # the ONLY services allowed to create/mutate the GuiaDespacho extension row
+  - store#mchile.dte.GuiaDespacho            # auto entity-store, invoked from generaFactura.groovy:1382 and loadDteFromDom.groovy:309
+
+forbidden_writes: >
+  Callers must not create a GuiaDespacho row inline (entity-create) detached from its
+  FiscalTaxDocument, nor set indTrasladoEnumId / anulacionEnumId to a value outside the
+  IndTraslado / AnulacionGuiaDespachoType enum domains. The factura linkage
+  (facturaFiscalTaxDocumentId) and anulacion state, once wired, must be set through the
+  guía-generation / anulación service path — never hand-rolled.
+
+invariants:
+  - id: ind-traslado-enum-domain
+    assert: GuiaDespacho.indTrasladoEnumId, when non-null, resolves to an Enumeration of enumTypeId IndTraslado
+    test: GuiaDespachoContractTests#indTrasladoEnumIdIsIndTrasladoEnum
+  - id: anulacion-enum-domain
+    assert: GuiaDespacho.anulacionEnumId, when non-null, resolves to an Enumeration of enumTypeId AnulacionGuiaDespachoType
+    test: GuiaDespachoContractTests#anulacionEnumIdIsAnulacionType
+  - id: sale-guia-requires-invoice
+    assert: every loaded GuiaDespacho row whose indTrasladoEnumId is a sale (IndTraslado-1 / IndTraslado-9) carries a non-null facturaFiscalTaxDocumentId back-reference (data-invariant over loaded rows; vacuously holds when none exist)
+    test: GuiaDespachoContractTests#saleGuiaRequiresInvoiceId
+  - id: one-to-one-with-ftd
+    assert: every GuiaDespacho.fiscalTaxDocumentId references exactly one FiscalTaxDocument (shared PK) of a guía type (Ftdt-52/Ftdt-50), resolvable via the GuiaDespachoDetails view
+    test: GuiaDespachoContractTests#guiaDespachoExtendsFiscalTaxDocument
+  - id: sale-guia-guard-service-enforced
+    assert: the extracted validator validate#GuiaDespachoTraslado rejects a guía with no indTrasladoEnumId and a SALE traslado (IndTraslado-1 / IndTraslado-9) with no invoiceId, and accepts a sale traslado WITH an invoiceId and a non-sale traslado without one — the sale-requires-invoice rule is now independently unit-testable (no DTE-generation fixtures needed)
+    test: GuiaDespachoContractTests#saleGuiaTrasladoGuardRejectsAndAccepts
+
+findings:
+  - "F9 RESOLVED 2026-06-22: extracted the inline guía traslado guard from generaFactura.groovy (the
+    `tipoDte=='52'` branch) into the dedicated service validate#GuiaDespachoTraslado (DteInternalServices.xml)
+    — indTrasladoEnumId required + sale traslado (IndTraslado-1/-9) requires invoiceId. generaFactura now routes
+    through it (behavior-preserving: return error='true' propagates into ec.message exactly as the old addError
+    did; the two checks are mutually exclusive on the error path). The rule is now independently unit-testable
+    without CAF/cert fixtures (sale-guia-guard-service-enforced). The data-invariant over loaded rows
+    (sale-guia-requires-invoice) and the end-to-end DTE-generation suite coverage remain."
+
+enforcement:
+  spock: GuiaDespachoContractTests
+  gradle: validateContracts

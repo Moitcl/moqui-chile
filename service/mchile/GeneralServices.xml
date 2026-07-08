@@ -440,7 +440,18 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="mantle.party.PartyServices.create#Organization" in-map="context" out-map="context"/>
             <service-call name="create#mantle.party.PartyIdentification" in-map="context"/>
             <if condition="giro != null &amp;&amp; giro != ''">
-                <service-call name="create#mchile.dte.PartyGiro" in-map="[partyId:partyId, description:giro, isPrimary:'Y']"/>
+                <service-call name="create#mchile.dte.PartyGiro" in-map="[partyId:partyId, description:giro, isPrimary:'Primario']"/>
+            </if>
+            <if condition="roleTypeId">
+                <!-- create#UnknownOrganization is find-or-create, so the resolved party may already carry the
+                     role (e.g. a re-imported counterpart). Stamp idempotently to avoid a duplicate-PK error. -->
+                <entity-find-one entity-name="mantle.party.PartyRole" value-field="existingRole">
+                    <field-map field-name="partyId" from="partyId"/>
+                    <field-map field-name="roleTypeId" from="roleTypeId"/>
+                </entity-find-one>
+                <if condition="!existingRole">
+                    <service-call name="create#mantle.party.PartyRole" in-map="[partyId:partyId, roleTypeId:roleTypeId]"/>
+                </if>
             </if>
             <if condition="comuna">
                 <service-call name="mchile.GeoServices.find#Comuna" in-map="[comunaName:comuna, errorWhenNotFound:false]" out-map="comunaMap"/>

@@ -1,0 +1,41 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Relocated from moit-dte (which only READS RUTs) — MoquiChile owns RUT/RUN creation,
+# the verify#Rut validator, and the check#Rut DV-validation EECA, so this is its home.
+
+contract: rut-check-digit-validity
+kind: domain-invariant
+status: enforced
+description: >
+  Every Chilean RUT/RUN stored as a PartyIdentification has a valid check digit (dígito verificador).
+invariant: >
+  For every PartyIdentification whose partyIdTypeEnumId is a RUT/RUN type
+  (PtidNationalTaxId, PtidUniqueNationalId), the check digit computed from the numeric body equals
+  the stored check digit. Creation/update of an invalid RUT must be rejected: the check#Rut EECA
+  (run-before, on-create + on-update of mantle.party.PartyIdentification) marks the transaction
+  rollback-only. Prefer valid RUTs in tests/seed over disabling the EECA.
+canonical_read:
+  type: finder-service
+  name: mchile.GeneralServices.verify#Rut    # validates a RUT string, returns normalized rut + dv
+  consumers:
+    - service/mchile/GeneralServices.xml                                  # normalize#PartyIdentification, validate#RutForWeb
+    - service/mchile/sii/dte/DteConsultaAceptacionReclamoWebServiceServices.xml
+canonical_writers:
+  # The structure (a RUT PartyIdentification row) is created via mantle's generic
+  # create#mantle.party.PartyIdentification; correctness is enforced by the EECA below, which is
+  # the single validation entry point. No component may bypass it.
+  - mchile.GeneralServices.check#Rut         # EECA-bound DV enforcer on PartyIdentification create/update
+forbidden_writes: >
+  No component may persist a RUT PartyIdentification with an unverified/invalid check digit, nor
+  reimplement DV validation inline (mercadopublico has historically duplicated this); route through
+  mchile.GeneralServices.verify#Rut / the check#Rut EECA. Reserve disableEntityEca() for genuine
+  collision scenarios only.
+invariants:
+  - id: rejects-invalid-dv
+    assert: Creating a PartyIdentification with a wrong check digit is rejected (transaction rolled back by check#Rut).
+    test: RutCheckDigitValidityContractTests#rejectsInvalidDv
+  - id: seed-ruts-are-valid
+    assert: Every RUT/RUN PartyIdentification in the loaded seed data has a valid check digit.
+    test: RutCheckDigitValidityContractTests#seedRutsAreValid
+enforcement:
+  spock: RutCheckDigitValidityContractTests
+  gradle: validateContracts

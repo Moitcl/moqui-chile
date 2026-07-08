@@ -1,0 +1,60 @@
+# Data Contract — copy to MoquiChile/.agent-os/contracts/chile-currency-exchange-rate.yml
+# See standards/backend/data-contracts.md.
+
+contract: chile-currency-exchange-rate
+kind: payload
+status: enforced
+description: >
+  The canonical CLP conversion factor — mchile.currency.Exchangerate rows
+  (fromCurrencyUomId -> CLP, exchangerateTypeEnumId=MchXrtDefault, fromDate/thruDate
+  validity window, factor) — written by the Banco Central / Moit data-series collector
+  via set#/fetch#ExchangerateValue, surfaced as the get#ExchangerateValues rate-range
+  REST payload and the get#ExchangeRate scalar read, and consumed by DTE/OC currency
+  conversion (originAmount * factor) across MoquiChile, mercadopublico, moit-dte,
+  moit-erp and moit-utils.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# kind: payload  (the get#ExchangerateValues rate-range payload — produced locally
+#   and consumed remotely via https://moqui.moit.cl/.../exchangerateValues, then
+#   re-stored verbatim into mchile.currency.Exchangerate by set#ExchangerateValue)
+# ─────────────────────────────────────────────────────────────────────────────
+schema:
+  required: [fromCurrencyUomId, toCurrencyUomId, fromDate, thruDate, factor]
+  fields:
+    fromCurrencyUomId:        { type: string, maps_to: mchile.currency.Exchangerate.fromCurrencyUomId } # e.g. CLF, CLM, USD, CHF
+    toCurrencyUomId:          { type: string, maps_to: mchile.currency.Exchangerate.toCurrencyUomId }   # only 'CLP' supported as target
+    exchangerateTypeEnumId:   { type: string, maps_to: mchile.currency.Exchangerate.exchangerateTypeEnumId } # defaults MchXrtDefault
+    fromDate:                 { type: string, maps_to: mchile.currency.Exchangerate.fromDate }   # validity-window start (period-aligned)
+    thruDate:                 { type: string, maps_to: mchile.currency.Exchangerate.thruDate }   # validity-window end
+    factor:                  { type: number, maps_to: mchile.currency.Exchangerate.factor }     # CLP per 1 fromCurrency unit; not-null
+producers:
+  - mchile.CurrencyServices.get#ExchangerateValues            # service/mchile/CurrencyServices.xml:290-405 (REST: service/mchile.rest.xml:23-26)
+  - mchile.CurrencyServices.set#ExchangerateValue            # service/mchile/CurrencyServices.xml:106-137 (store#mchile.currency.Exchangerate, exchangerateTypeEnumId=MchXrtDefault @135)
+consumers:
+  - mchile.CurrencyServices.fetch#ExchangerateValuesFromMoit  # service/mchile/CurrencyServices.xml:263-288 (parses remote payload, re-feeds set#ExchangerateValue)
+  - mchile.CurrencyServices.get#ExchangeRate                  # service/mchile/CurrencyServices.xml:18-104 (date-filtered Exchangerate read @60-65 / @89-94)  # canonical scalar read
+  - mchile.sii.dte.DteGenerationServices                      # service/mchile/sii/dte/DteGenerationServices.xml:1443 (exchangeRate = get#ExchangeRate.value; itemAmount = qty*unit*exchangeRate)
+  - mchile.InvoiceServices.create#EntireOrderPartInvoice      # service/mchile/InvoiceServices.xml:53,60-65 (SettlementTerm FtddttomTipoCambio; originAmount*exchangeRate)
+  # Components that depend on MoquiChile also call get#ExchangeRate; they record that on their own side.
+invariants:
+  - id: factor-not-null
+    assert: every Exchangerate row produced/stored has a non-null factor (entity declares factor not-null="true")
+    test: ExchangerateContractTests#factorIsNotNull   # PROPOSED
+  - id: clp-target-only
+    assert: get#ExchangerateValues rejects toCurrencyUomId != 'CLP'; stored canonical rows target CLP
+    test: ExchangerateContractTests#onlyClpTargetSupported   # PROPOSED
+  - id: default-rate-type
+    assert: set#ExchangerateValue stores exchangerateTypeEnumId=MchXrtDefault (PK default), and get#ExchangeRate resolves it via date-filter
+    test: ExchangerateContractTests#defaultRateTypeStored   # PROPOSED
+  - id: payload-roundtrip
+    assert: the canonical payload round-trips LOCALLY — set#ExchangerateValue stores a row that get#ExchangeRate reads back with the same factor (the persisted-shape round-trip the remote fetch ultimately feeds).
+    test: ExchangerateContractTests#payloadRoundTrips
+
+findings:
+  - The full remote round-trip get#ExchangerateValues -> fetch#ExchangerateValuesFromMoit -> set#ExchangerateValue
+    crosses an external HTTP boundary (fetch#ExchangerateValuesFromMoit GETs https://moqui.moit.cl/.../exchangerateValues,
+    CurrencyServices.xml:263-288) and is NOT unit-testable. The contract instead pins the LOCAL persisted-shape
+    round-trip (set -> get) that the remote feed terminates in; the remote leg is an integration boundary.
+  - Cross-component consumer mercadopublico/.../CrcDetail.xml is referenced via the component:// form so the
+    validateContracts gate (which existence-checks .xml consumers for every enforced kind, payload included)
+    resolves it. The remaining consumers are service refs (skipped by the gate).

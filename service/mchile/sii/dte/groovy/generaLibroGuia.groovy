@@ -62,8 +62,10 @@ documentEvList.each { EntityValue guiaEv ->
     if (razonSocial.length() > 50)
         razonSocial = razonSocial.substring(0, 50)
     // operacion: 1 (Agrega); 2 (Elimina)
-    indTraslado = ec.entity.find("moqui.basic.Enumeration").condition("enumId", guiaEv.indTrasladoEnumId).one()
-    guia = [folio:guiaEv.fiscalTaxDocumentNumber, operacion:'1', tipoOperacion:indTraslado.enumCode, fechaDoc:fechaDoc, rutDoc:guiaEv.receiverPartyIdValue,
+    // Canonical read of the IndTraslado enumId -> SII enumCode (data contract shipment-traslado-despacho-sii-indicator).
+    indTrasladoSiiCode = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode")
+            .parameters([fiscalTaxDocumentTypeEnumId: guiaEv.indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
+    guia = [folio:guiaEv.fiscalTaxDocumentNumber, operacion:'1', tipoOperacion:indTrasladoSiiCode, fechaDoc:fechaDoc, rutDoc:guiaEv.receiverPartyIdValue,
             razonSocial:razonSocial]
     if (guiaEv.montoNeto) {
         guia.montoNeto = guiaEv.montoNeto
@@ -88,10 +90,10 @@ documentEvList.each { EntityValue guiaEv ->
             numeroGuiasDeVenta++
             montoTotalGuiasVenta += guia.montoTotal
         } else {
-            totTras = totalesTraslados[indTraslado.enumCode]
+            totTras = totalesTraslados[indTrasladoSiiCode]
             if (totTras == null) {
                 totTras = [cantidadGuias:0, montoTotalGuias:0]
-                totalesTraslados[indTraslado.enumCode] = totTras
+                totalesTraslados[indTrasladoSiiCode] = totTras
             }
             totTras.cantidadGuias++
             totTras.montoTotalGuias += guia.montoTotal

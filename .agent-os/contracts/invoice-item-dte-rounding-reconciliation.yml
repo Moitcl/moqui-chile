@@ -1,0 +1,82 @@
+contract: invoice-item-dte-rounding-reconciliation
+kind: payload
+status: enforced
+description: >
+  CLP DTE detail lines carry a rounded integer MontoItem (= round(qty*price)). To preserve
+  the exact qty/unit-price received from the SII XML while the persisted InvoiceItem/OrderItem
+  total is rounded, InvoiceItem.dteQuantity / InvoiceItem.dteAmount store the as-received
+  DTE quantity and unit amount, and the per-line rounding remainder is carried as an
+  ItemDteRoundingAdjust child item so that the sum of item lines reconciles to the document total.
+
+# This is a DTE rounding-reconciliation payload, not an external REST payload.
+# The "schema" is the in-process detail map produced by the DTE-XML parser (parseDte.groovy:
+# detalleMap with dteQuantity / dteAmount / amount / roundingAdjustmentItemAmount) plus the
+# two persisted InvoiceItem extension fields and the ItemDteRoundingAdjust child item.
+
+schema:
+  required: [quantity, amount]
+  fields:
+    dteQuantity: { type: number-decimal,   maps_to: mantle.account.invoice.InvoiceItem.dteQuantity }   # qty as declared in DTE detail (may differ from persisted quantity when collapsed to qty=1)
+    dteAmount:   { type: currency-precise,  maps_to: mantle.account.invoice.InvoiceItem.dteAmount }      # unit price as declared in DTE detail
+    quantity:    { type: number-decimal,    maps_to: mantle.account.invoice.InvoiceItem.quantity }
+    amount:      { type: currency-precise,  maps_to: mantle.account.invoice.InvoiceItem.amount }
+    roundingAdjustmentItemAmount: { type: currency-precise, maps_to: mantle.account.invoice.InvoiceItem.amount }  # remainder carried on an ItemDteRoundingAdjust child line
+
+# The remainder seed value (the ItemType) lives in seed data:
+seed:
+  - data/ACADteData.xml   # moqui.basic.Enumeration enumId="ItemDteRoundingAdjust" (ItemType)
+
+producers:                 # who writes dteQuantity/dteAmount and/or the ItemDteRoundingAdjust line
+  - service/mchile/sii/dte/groovy/parseDte.groovy                                   # parses DTE XML -> detalleMap.dteQuantity/dteAmount (parseDte.groovy:211,239,299-313)
+  - mchile.sii.dte.DteLoadServices.create#InvoiceFromDte                            # DteLoadServices.xml:642 (InvoiceItem dteQuantity/dteAmount) + :656,660,742 (ItemDteRoundingAdjust)
+  - mchile.sii.dte.DteInternalServices.enforce#RoundedTotalOrderItem               # DteInternalServices.xml:566-583 (OrderItem variant; sets dteQuantity/dteAmount, creates ItemDteRoundingAdjust)
+  - mchile.sii.dte.DteInternalServices.enforce#RoundedTotalInvoiceItem             # DteInternalServices.xml:587-639 (InvoiceItem variant; rebuilds ItemDteRoundingAdjust)
+
+consumers:                 # who reads the dte* fields / ItemDteRoundingAdjust to reconcile or generate
+  - mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice                   # DteGenerationServices.xml:1519-1520,1478,1538 (ItemDteRoundingAdjust -> ajusteDecimal; skip re-round)
+  - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml                                # :118 dteAmount != invoiceTotal mismatch filter; :311,315 reconciled-only actions
+
+# Canonical read for the document-level reconciliation status (DTE header total vs computed invoice total):
+canonical_read:
+  type: view-entity
+  name: mchile.dte.FiscalTaxDocumentAndInvoice    # exposes dteAmount (DTEATTR.amount, prefix="dte") alongside invoiceTotal; DteEntities.xml:1594-1611
+  consumers:
+    - screen/MChileAdmin/DTEAdmin/FindDTETerceros.xml
+
+forbidden_writes: >
+  Callers must NOT hand-create ItemDteRoundingAdjust lines or mutate item amount/quantity to
+  force a rounded total outside the enforce#RoundedTotal{Order,Invoice}Item services / the
+  create#InvoiceFromDte import path. Per-line DTE values must be preserved in dteQuantity/dteAmount
+  whenever quantity is collapsed to 1 (qty*price rounded into a single unit amount), so the
+  original declared qty/price remains recoverable.
+
+invariants:
+  - id: rounding-adjust-reconciles-total
+    assert: >
+      After enforce#RoundedTotalInvoiceItem on a CLP invoice whose item lines do not sum cleanly to the
+      target document total, the sum of item amounts (incl. the ItemDteRoundingAdjust child line)
+      reconciles to that total.
+    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustReconcilesTotal
+  - id: rounding-adjust-itemtype-seeded
+    assert: ItemType enum ItemDteRoundingAdjust exists so the child line FK resolves.
+    test: InvoiceItemDteRoundingReconciliationContractTests#roundingAdjustItemTypeSeeded
+
+findings:
+  - dteQuantity/dteAmount preservation on quantity-collapse is set ONLY on the import path
+    (parseDte.groovy -> create#InvoiceFromDte writes the InvoiceItem dteQuantity/dteAmount). The
+    enforce#RoundedTotal{Order,Invoice}Item services compute these locals but do NOT persist them on the
+    parent item, and mantle OrderItem is NOT extended with dteQuantity/dteAmount at all (only InvoiceItem is,
+    DteEntities.xml:1653-1660). REVIEWED 2026-06-22 as a follow-up: NO consumer reads these item-level fields
+    outside the import path itself (InvoiceItem.dteQuantity is read only at DteLoadServices.xml:719, where the
+    import just set it; generate#DteFromInvoice round-trips via the ItemDteRoundingAdjust child line, not the
+    dte* fields; the FindDTETerceros/DteComm 'dteAmount' is the document-level FiscalTaxDocumentAndInvoice view
+    field, not the item field). Persisting them in the enforce services (and extending OrderItem) would be
+    dead storage with no reader — deliberately NOT done. The "values preserved on collapse" invariant stays an
+    import-path integration property; revisit only if a real reader of enforce-path item dte* fields appears.
+  - canonical_read is the existing view-entity mchile.dte.FiscalTaxDocumentAndInvoice (DteEntities.xml:1604-1621)
+    exposing dteAmount (DTEATTR, prefix 'dte') alongside invoiceTotal; payload kind so the gate does not resolve
+    it by noun. Consumer screen FindDTETerceros.xml uses the dteAmount != invoiceTotal mismatch filter.
+
+enforcement:
+  spock: InvoiceItemDteRoundingReconciliationContractTests   # PROPOSED *ContractTests Spock class
+  gradle: validateContracts

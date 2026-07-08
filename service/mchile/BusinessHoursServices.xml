@@ -58,20 +58,10 @@ warranty.
             boolean isHoliday = false
             if (isBizDay && (holidayCategoryId || organizationPartyId)) {
                 java.sql.Date dayDate = java.sql.Date.valueOf(zdt.toLocalDate())
-                org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
-                        .condition('purposeEnumId', 'WepHoliday')
-                        .condition('allDayStart', dayDate)
-                if (holidayCategoryId && organizationPartyId) {
-                    hFind = hFind.condition(ec.entity.conditionFactory.makeCondition(
-                            [ownerPartyId: organizationPartyId, workEffortCategoryId: holidayCategoryId],
-                            org.moqui.entity.EntityCondition.ComparisonOperator.EQUALS,
-                            org.moqui.entity.EntityCondition.JoinOperator.OR))
-                } else if (holidayCategoryId) {
-                    hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
-                } else if (organizationPartyId) {
-                    hFind = hFind.condition('ownerPartyId', organizationPartyId)
-                }
-                isHoliday = hFind.count() > 0
+                Map hRes = ec.service.sync().name('mchile.HolidayServices.find#HolidaysOnDate')
+                        .parameters([holidayDate: dayDate, workEffortCategoryId: holidayCategoryId,
+                                     ownerPartyId: organizationPartyId]).call()
+                isHoliday = hRes.isHoliday
             }
 
             LocalTime t = zdt.toLocalTime()
@@ -93,20 +83,10 @@ warranty.
                     boolean hd = false
                     if (bd && (holidayCategoryId || organizationPartyId)) {
                         java.sql.Date cd = java.sql.Date.valueOf(candidate.toLocalDate())
-                        org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
-                                .condition('purposeEnumId', 'WepHoliday')
-                                .condition('allDayStart', cd)
-                        if (holidayCategoryId && organizationPartyId) {
-                            hFind = hFind.condition(ec.entity.conditionFactory.makeCondition(
-                                    [ownerPartyId: organizationPartyId, workEffortCategoryId: holidayCategoryId],
-                                    org.moqui.entity.EntityCondition.ComparisonOperator.EQUALS,
-                                    org.moqui.entity.EntityCondition.JoinOperator.OR))
-                        } else if (holidayCategoryId) {
-                            hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
-                        } else {
-                            hFind = hFind.condition('ownerPartyId', organizationPartyId)
-                        }
-                        hd = hFind.count() > 0
+                        Map hRes = ec.service.sync().name('mchile.HolidayServices.find#HolidaysOnDate')
+                                .parameters([holidayDate: cd, workEffortCategoryId: holidayCategoryId,
+                                             ownerPartyId: organizationPartyId]).call()
+                        hd = hRes.isHoliday
                     }
                     if (bd && !hd) {
                         nextOpening = java.sql.Timestamp.from(candidate.toInstant())
@@ -251,20 +231,10 @@ warranty.
                 boolean hd = false
                 if (bd && (holidayCategoryId || organizationPartyId)) {
                     java.sql.Date cd = java.sql.Date.valueOf(day)
-                    org.moqui.entity.EntityFind hFind = ec.entity.find('mantle.work.effort.WorkEffortAndCategoryAppl')
-                            .condition('purposeEnumId', 'WepHoliday')
-                            .condition('allDayStart', cd)
-                    if (holidayCategoryId && organizationPartyId) {
-                        hFind = hFind.disjunction()
-                                .condition('ownerPartyId', organizationPartyId)
-                                .condition('workEffortCategoryId', holidayCategoryId)
-                                .endCondition()
-                    } else if (holidayCategoryId) {
-                        hFind = hFind.condition('workEffortCategoryId', holidayCategoryId)
-                    } else {
-                        hFind = hFind.condition('ownerPartyId', organizationPartyId)
-                    }
-                    hd = hFind.count() > 0
+                    Map hRes = ec.service.sync().name('mchile.HolidayServices.find#HolidaysOnDate')
+                            .parameters([holidayDate: cd, workEffortCategoryId: holidayCategoryId,
+                                         ownerPartyId: organizationPartyId]).call()
+                    hd = hRes.isHoliday
                 }
                 if (bd && !hd) {
                     ZonedDateTime dayWinStart = day.atTime(winStart).atZone(zone)

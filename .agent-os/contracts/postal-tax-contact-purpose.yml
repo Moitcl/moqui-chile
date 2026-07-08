@@ -1,0 +1,43 @@
+contract: postal-tax-contact-purpose
+kind: domain-invariant
+status: enforced
+description: The tax/billing address of a DTE party is a PostalAddress carrying contactMechPurposeId=PostalTax; it is the only address the DTE receiver-info path reads, and it is mandatory when requireTaxAddress applies (all doc types except Ftdt-39/41/56/61).
+
+invariant: >
+  A party's tributary (tax/billing) postal address is the PartyContactMech whose
+  contactMechPurposeId = 'PostalTax'. DTE receiver-info (get#ReceiverInfo) resolves
+  direccion/comuna/ciudad ONLY from the active PostalTax address, and REQUIRES one to
+  exist when requireTaxAddress is true — i.e. fiscalTaxDocumentTypeEnumId is NOT in
+  [Ftdt-39, Ftdt-41, Ftdt-56, Ftdt-61]. Any service that records a party's billing
+  address for DTE purposes must write it under purpose 'PostalTax' (never a bare
+  PostalAddress without that purpose).
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteGenerationServices.get#ReceiverInfo   # PROPOSED as the canonical read; currently the de-facto sole reader of the PostalTax address for DTE
+  consumers:                        # callers that MUST go through get#ReceiverInfo, not hand-roll a PostalTax lookup
+    - service/mchile/sii/dte/DteGenerationServices.xml          # generate#DteFromInvoice (line 348) and the Guia 52 path (line 770)
+canonical_writers:                  # services allowed to create/mutate the PostalTax-purpose address
+    - mchile.GeneralServices.create#UnknownOrganization          # service/mchile/GeneralServices.xml:449-450 (store#PartyContactInfo postalContactMechPurposeId='PostalTax')
+    - mchile.sii.dte.DteInternalServices (loadDteFromDom.groovy) # findOrCreate#PartyPostalAddress contactMechPurposeId='PostalTax', line 117-119
+forbidden_writes: >
+  Do not persist a party's tax/billing address as a bare PostalAddress (or under any
+  other purpose such as PostalGeneralServices) and expect DTE generation to find it —
+  get#ReceiverInfo reads ONLY purpose 'PostalTax'. create#Counterpart
+  (service/mchile/SaleServices.xml:668-674) currently creates a PostalAddress and
+  defers the purpose to store#PartyContactInfo's default — it does NOT set PostalTax,
+  so a counterpart created there will not satisfy requireTaxAddress until a PostalTax
+  address is added.
+invariants:
+  - id: require-tax-address-doc-types
+    assert: requireTaxAddress is false exactly for Ftdt-39/41/56/61 and true for all other doc types; an active PostalTax address must exist (else errorMessages contains the missing-address message).
+    test: PostalTaxContactPurposeContractTests#requireTaxAddressDocTypes   # PROPOSED
+  - id: receiver-info-reads-postaltax-only
+    assert: get#ReceiverInfo populates direccionReceptor/comunaReceptor/ciudadReceptor from the PostalTax-purpose address and from no other purpose.
+    test: PostalTaxContactPurposeContractTests#receiverInfoReadsPostalTaxOnly   # PROPOSED
+  - id: unknown-org-writes-postaltax
+    assert: create#UnknownOrganization stores the supplied address under contactMechPurposeId 'PostalTax'.
+    test: PostalTaxContactPurposeContractTests#unknownOrgWritesPostalTax   # PROPOSED
+
+enforcement:
+  spock: PostalTaxContactPurposeContractTests   # PROPOSED *ContractTests Spock class
+  gradle: validateContracts

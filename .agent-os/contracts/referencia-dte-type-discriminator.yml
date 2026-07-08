@@ -1,0 +1,98 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# DRAFT — authored from a candidate re-verified against MoquiChile code on disk.
+# Scope correction vs. the candidate proposal:
+#   * The discriminator FIELD is mchile.dte.ReferenciaDte.referenciaTypeEnumId (enumTypeId
+#     ReferenciaDteType: RefDteTypeInvoice/Factura/FiscalTaxDocument/Shipment/Order). This contract
+#     governs ONLY that discriminator and which *Id field it selects.
+#   * The candidate's "referenciaTipoDteEnumId" is a Groovy LOCAL var in loadDteFromDom.groovy; the
+#     persisted referenced-doc-type field is fiscalTaxDocumentTypeEnumId (FiscalTaxDocumentType).
+#     That doc-type enum is already governed by contract fiscal-tax-document-type-sii-code (#10) and
+#     is therefore OUT OF SCOPE here (referenced only as the type the discriminator coexists with).
+#   * RefDteTypeFactura is an IN-MEMORY-ONLY enum (never persisted — see seed-data description at
+#     DteEntities.xml:452-454); the invariant excludes it from the persisted-row rule.
+#   * No shared finder/view-entity exists yet — canonical_read is PROPOSED.
+
+contract: referencia-dte-type-discriminator
+kind: domain-invariant
+status: enforced
+description: >
+  mchile.dte.ReferenciaDte.referenciaTypeEnumId (Enumeration enumTypeId=ReferenciaDteType) is the
+  discriminator that selects which referenced-document FK is populated on the row:
+  RefDteTypeInvoice->invoiceId, RefDteTypeFiscalTaxDocument->fiscalTaxDocumentId,
+  RefDteTypeShipment->shipmentId, RefDteTypeOrder->orderId(+orderPartSeqId). RefDteTypeFactura is an
+  in-memory-only value used during DTE generation and is never persisted.
+
+invariant: >
+  For every PERSISTED ReferenciaDte row, referenciaTypeEnumId is one of {RefDteTypeInvoice,
+  RefDteTypeFiscalTaxDocument, RefDteTypeShipment, RefDteTypeOrder} (RefDteTypeFactura is in-memory
+  only) and resolves under enumTypeId ReferenciaDteType, AND the matching FK is the populated one:
+  RefDteTypeInvoice <=> invoiceId set; RefDteTypeFiscalTaxDocument <=> fiscalTaxDocumentId set;
+  RefDteTypeShipment <=> shipmentId set; RefDteTypeOrder <=> orderId set. Every reader that resolves
+  the referenced document MUST branch on referenciaTypeEnumId (or condition on it) rather than guess
+  by inspecting which *Id is non-null.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DteReferenceServices.get#ReferencesForDocument   # EXISTS (DteReferenceServices.xml:176-191): in fiscalTaxDocumentId (the owning DTE) → referenceList. Single-sources the owner-keyed query DteInfoServices/generaLibroCV hand-roll. (Readers not yet routed — drift, see findings.)
+  consumers:                        # files that resolve / filter ReferenciaDte by the discriminator
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy                       # line 101: find ReferenciaDte where referenciaTypeEnumId=RefDteTypeFiscalTaxDocument (libro CV)
+    - service/mchile/sii/dte/DteInfoServices.xml                               # line 86: econdition referenciaTypeEnumId=RefDteTypeFiscalTaxDocument
+    - service/mchile/sii/dte/DteReferenceServices.xml                          # lines 159-171: delete#Reference dispatches on referenciaTypeEnumId to pick the FK entity to verify
+    - screen/MChileAdmin/DTEAdmin/Facturacion/VerReferenciasFact.xml           # line 25: econdition referenciaTypeEnumId=RefDteTypeInvoice
+    - screen/MChileAdmin/DTEAdmin/NotaDebito/VerRefNotaDebito.xml              # line 22: econdition referenciaTypeEnumId=RefDteTypeFiscalTaxDocument
+    - screen/MChileAdmin/DTEAdmin/NotaCredito/VerReferencias.xml               # per-type econdition
+    - screen/MChileAdmin/DTEAdmin/GuiaDespacho/VerReferenciasShipment.xml      # per-type econdition (RefDteTypeShipment)
+    - screen/MChileAdmin/DTEAdmin/Boletas/VerReferenciasBoleta.xml             # per-type econdition
+
+canonical_writers:                  # the services that create ReferenciaDte rows + set the discriminator (each verifiable by noun)
+    - mchile.sii.dte.DteReferenceServices.add#InvoiceReference        # hardcodes referenciaTypeEnumId='RefDteTypeInvoice' (DteReferenceServices.xml:57)
+    - mchile.sii.dte.DteReferenceServices.add#NotaDebitoReference     # 'RefDteTypeFiscalTaxDocument' (DteReferenceServices.xml:86) — NOTE: noun is NotaDebitoReference, not the draft's add#FiscalTaxDocReference
+    - mchile.sii.dte.DteReferenceServices.add#ShipmentReference       # 'RefDteTypeShipment' (DteReferenceServices.xml:119)
+    - mchile.sii.dte.DteReferenceServices.add#OrderReference          # 'RefDteTypeOrder' (DteReferenceServices.xml:146)
+    # loadDteFromDom.groovy (import path) also create#ReferenciaDte with RefDteTypeInvoice (:389) and
+    # RefDteTypeFiscalTaxDocument (:396) — a groovy script, not a noun-resolvable service (finding).
+
+forbidden_writes: >
+  No code may create a ReferenciaDte row whose referenciaTypeEnumId is unset, outside the
+  ReferenciaDteType set, or inconsistent with the populated FK (e.g. referenciaTypeEnumId=
+  RefDteTypeInvoice with invoiceId null, or fiscalTaxDocumentId set under RefDteTypeInvoice).
+  Persisting RefDteTypeFactura is forbidden (in-memory only). Callers MUST NOT pass a misspelled or
+  undeclared discriminator parameter (e.g. 'referenceTypeEnumId') expecting it to take effect —
+  wrapper services strip undeclared params and hardcode the discriminator (see gap report drift).
+
+invariants:
+  - id: refdte-discriminator-enumtype
+    assert: Every persisted ReferenciaDte.referenciaTypeEnumId resolves to an Enumeration under enumTypeId 'ReferenciaDteType' and is not RefDteTypeFactura.
+    test: ReferenciaDteTypeContractTests#discriminatorResolvesUnderReferenciaDteType
+  - id: refdte-fk-matches-discriminator
+    assert: The populated *Id field matches the discriminator (Invoice->invoiceId, FiscalTaxDocument->fiscalTaxDocumentId, Shipment->shipmentId, Order->orderId).
+    test: ReferenciaDteTypeContractTests#populatedFkMatchesDiscriminator
+  - id: refdte-writers-set-discriminator
+    assert: Each add#*Reference writer sets the discriminator matching its noun, and no writer leaves referenciaTypeEnumId null.
+    test: ReferenciaDteTypeContractTests#writersSetCorrectDiscriminator
+
+findings:
+  - The FiscalTaxDocument-referencing writer is mchile.sii.dte.DteReferenceServices.add#NotaDebitoReference
+    (sets RefDteTypeFiscalTaxDocument, :86) — the earlier draft's name 'add#FiscalTaxDocReference' does not
+    exist. Corrected.
+  - RESOLVED (2026-06-22, domain decision: the Returns→NC reference flow is DEAD): the defunct Returns-based
+    NC reference model (queries of mchile.dte.ReferenciaDte by a non-existent `returnId` field +
+    non-seeded `RefDteTypeReturn` enum) was deleted, not restored. Removed: NotaCredito/VerReferencias.xml
+    (whole screen — pure dead view), the orphaned `verReferencias` transition + its link in
+    NotaCredito/NotaCredito.xml, the orphaned `verRefNotaDebito` transition in NotaDebito/NotaDebito.xml, and
+    the dead `codRef` lookup in NotaCredito/DetalleFacturaNotaCredito.xml (which errored on every render). The
+    NC/ND GENERATION flows and the live fiscalTaxDocumentId-keyed reference views (VerReferenciasFact,
+    VerRefNotaDebito, add#InvoiceReference/add#NotaDebitoReference) were left intact. `RefDteTypeReturn` now has
+    zero references in the codebase.
+  - ReferenciaDte.fiscalTaxDocumentId is OVERLOADED: it is both the owning-document key the readers query
+    (DteInfoServices.get#DteInfo:86, generaLibroCV.groovy:101, and the new get#ReferencesForDocument) AND the
+    target FK selected by the RefDteTypeFiscalTaxDocument discriminator. The fk-matches-discriminator invariant
+    is asserted on rows created via the add#*Reference writers (where the owner is distinct from the target),
+    not over the whole table, to avoid conflating the two roles.
+  - The import path loadDteFromDom.groovy (:389/:396) also creates ReferenciaDte rows directly (RefDteTypeInvoice
+    / RefDteTypeFiscalTaxDocument) — a groovy script, not a noun-resolvable canonical writer; governed by the
+    same discriminator/FK rule, documented here rather than gate-enforced as a writer.
+
+enforcement:
+  spock: ReferenciaDteTypeContractTests
+  gradle: validateContracts
