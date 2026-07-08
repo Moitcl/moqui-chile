@@ -239,7 +239,7 @@ if (existingDteList) {
             } finally {
                 xmlStream?.close()
             }
-            dbDoc = MoquiDTEUtils.parseDocument(xmlInDb)
+            dbDoc = MoquiDTEUtils.parseDocument(xmlInDb, defaultEncoding, (forceEncoding ?: false) as boolean)
             Element dbDocElem = dbDoc.getDocumentElement()
             String canonicalFromDb = MoquiDTEUtils.canonicalizeXmlToString(dbDocElem).replaceAll("\\s*xmlns=\"http://www.sii.cl/SiiDte\"\\s*", " ").replaceAll(">\\s+<", "><")
             String canonicalFromEnvio = MoquiDTEUtils.canonicalizeXmlToString(domNode).replaceAll("\\s*xmlns=\"http://www.sii.cl/SiiDte\"\\s*", " ").replaceAll(">\\s+<", "><")
