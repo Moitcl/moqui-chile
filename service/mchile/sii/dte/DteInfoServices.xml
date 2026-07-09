@@ -197,11 +197,29 @@ along with this software (see the LICENSE.md file). If not, see
             A party is considered configured if it has either:
             - Certificate data (certData and passCert not null), or
             - Uses certificate from another party (useCertificateFromPartyId not null)
+
+            With distinctRutOnly=true the result is collapsed to one config party per distinct RESOLVED
+            RUT (see the flag's description). Use it ONLY for received-DTE, per-RUT operations (the SII
+            Consulta/PortalMipyme fetch and its status/remediation), never for issuing/CAF/envío flows,
+            which need every same-RUT sub-unit's own configuration.
         </description>
         <in-parameters>
             <parameter name="rootOrganizationPartyId"/>
             <parameter name="partyIdList" type="List">
                 <description>Explicit candidate party ids to filter against the generator predicate; takes precedence over rootOrganizationPartyId (no child-org expansion).</description>
+            </parameter>
+            <parameter name="distinctRutOnly" type="Boolean" default="false">
+                <description>
+                    When true, collapse the result to one config party per distinct resolved RUT
+                    (mchile.GeneralServices.get#RutForParty, which walks the PrtOrgRollup ancestry when a
+                    party has no RUT of its own). For each RUT the party that OWNS it directly (has its own
+                    PtidNationalTaxId) is kept — so a tenant is retained and its sub-units that merely
+                    inherit its RUT are dropped, while descendants with a DIFFERENT RUT are preserved.
+                    This matches the documented "tenant y descendientes con RUT diferente" scope of the
+                    received-DTE fetch: the SII query is per-RUT, so same-RUT sub-units would otherwise
+                    re-fetch and re-process the identical documents. Default false leaves every configured
+                    party in place (required by issuing/CAF/envío/per-party-config callers).
+                </description>
             </parameter>
         </in-parameters>
         <out-parameters>
@@ -241,6 +259,39 @@ along with this software (see the LICENSE.md file). If not, see
                 </econditions>
             </entity-find>
             <set field="dteConfigPartyIdList" from="dteParamList.partyId"/>
+
+            <!-- Optional: collapse to one config party per distinct resolved RUT. The received-DTE SII
+                 fetch keys its query on the party's resolved RUT (get#RutForParty walks PrtOrgRollup
+                 ancestors), so same-RUT sub-units would re-query the identical documents. Keep the RUT
+                 owner (own PtidNationalTaxId); preserve distinct-RUT descendants. -->
+            <if condition="distinctRutOnly &amp;&amp; dteConfigPartyIdList">
+                <set field="rutOwnerByRut" from="[:]"/>
+                <set field="firstSeenByRut" from="[:]"/>
+                <iterate list="dteConfigPartyIdList" entry="cfgPartyId">
+                    <service-call name="mchile.GeneralServices.get#RutForParty" out-map="resolvedRutMap"
+                                  in-map="[partyId:cfgPartyId, failIfNotFound:false]"/>
+                    <if condition="resolvedRutMap.rutSinFormato == null"><then>
+                        <!-- No resolvable RUT: give it its own bucket so it is never silently dropped. -->
+                        <set field="rutKey" value="__norut__:${cfgPartyId}"/>
+                    </then><else>
+                        <set field="rutKey" from="resolvedRutMap.rutSinFormato"/>
+                        <!-- Owns the RUT itself (not inherited from an ancestor)? Prefer it as canonical. -->
+                        <service-call name="mchile.GeneralServices.get#RutForParty" out-map="ownRutMap"
+                                      in-map="[partyId:cfgPartyId, inheritFromParent:false, failIfNotFound:false]"/>
+                        <if condition="ownRutMap.rutSinFormato != null &amp;&amp; rutOwnerByRut[rutKey] == null">
+                            <set field="rutOwnerByRut[rutKey]" from="cfgPartyId"/>
+                        </if>
+                    </else></if>
+                    <if condition="firstSeenByRut[rutKey] == null">
+                        <set field="firstSeenByRut[rutKey]" from="cfgPartyId"/>
+                    </if>
+                </iterate>
+                <set field="dedupedList" from="[]"/>
+                <iterate list="firstSeenByRut" key="rutKey" entry="firstSeenPartyId">
+                    <script>dedupedList.add(rutOwnerByRut[rutKey] ?: firstSeenPartyId)</script>
+                </iterate>
+                <set field="dteConfigPartyIdList" from="dedupedList.unique()"/>
+            </if>
         </actions>
     </service>
 
