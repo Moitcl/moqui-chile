@@ -83,7 +83,7 @@ class DteSiiEventEligibilityContractTests extends Specification {
     def "coreInvariant"() {
         when: "we collect the vocabularies the rule set and the receiver-response mapping depend on"
         def reclamoEvents = ec.entity.find("moqui.basic.Enumeration")
-                .condition("enumTypeId", "SiiDte-Aceptacion_Reclamo").disableAuthz().list()*.enumId as Set
+                .condition("enumTypeId", "SiiDte-Aceptacion_Reclamo").disableAuthz().useCache(false).list()*.enumId as Set
         def statusItems = ec.entity.find("moqui.basic.StatusItem")
                 .condition("statusId", "in", ['Ftd-ReceiverAccept', 'Ftd-ReceiverReject']).disableAuthz().list()*.statusId as Set
         def docTypes = ec.entity.find("moqui.basic.Enumeration")
