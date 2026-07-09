@@ -112,6 +112,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="amountRejected" type="Integer"/>
             <parameter name="filesSkipped" type="Integer"/>
             <parameter name="importedEnvios" type="Integer"/>
+            <parameter name="failedList" type="List"><description>Per-document hard failures (validation errors / exceptions) collected during a ZIP load,
+                each entry a map [fileName, reason]. DATA ONLY — this service never writes an event log (MoquiChile cannot call moit-utils
+                due to the depends-on direction); a caller that can (e.g. moit-dte) reads this list and records the events.</description></parameter>
         </out-parameters>
         <actions>
             <script>
@@ -140,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="filesSkipped" from="0" type="Integer"/>
                 <set field="importedEnvios" from="0" type="Integer"/>
                 <set field="envioIdList" from="[]"/>
+                <set field="failedList" from="[]"/>
                 <if condition="pdf != null"><return error="true" message="No se soporta PDF cuando XML es un archivo ZIP"/></if>
                 <set field="zipInputStream" from="new ZipInputStream(is)" type="ZipInputStream"/>
                 <while condition="(xmlFileEntry = zipInputStream.nextEntry) != null">
@@ -164,9 +168,11 @@ along with this software (see the LICENSE.md file). If not, see
                                 def fileResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromXmlFile")
                                         .parameters(context).requireNewTransaction(true).call()
                                 if (ec.message.hasError()) {
-                                    ec.logger.error("DTE rechazada (errores) ${xmlFileEntry.name}: ${ec.message.errors}")
+                                    String failReason = ec.message.errors.join('; ')
+                                    ec.logger.error("DTE rechazada (errores) ${xmlFileEntry.name}: ${failReason}")
                                     ec.message.clearErrors()
                                     amountRejected = (amountRejected ?: 0) + 1
+                                    failedList.add([fileName: xmlFileEntry.name, reason: failReason])
                                 } else {
                                     amountImportedOk = (amountImportedOk ?: 0) + (fileResult.amountImportedOk ?: 0)
                                     amountImportedWithDiscrepancies = (amountImportedWithDiscrepancies ?: 0) + (fileResult.amountImportedWithDiscrepancies ?: 0)
@@ -178,6 +184,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 ec.logger.error("DTE rechazada (excepción) ${xmlFileEntry.name}: ${t.message}")
                                 ec.message.clearErrors()
                                 amountRejected = (amountRejected ?: 0) + 1
+                                failedList.add([fileName: xmlFileEntry.name, reason: (t.message ?: t.toString())])
                             }
                         ]]></script>
                     </else-if><else>
