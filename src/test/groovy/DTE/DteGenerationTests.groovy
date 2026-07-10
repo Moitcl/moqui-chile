@@ -3079,4 +3079,98 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         !ec.service.sync().name("mchile.sii.dte.DteContentServices.is#CedibleDte")
                 .parameters([fiscalTaxDocumentId: facturaId]).call().isCedible
     }
+
+    // ========== Códigos de Actividad Económica (Acteco) wiring and validation ==========
+
+    private Map callFacturaInternalWithActeco(String codigosActividadEconomica) {
+        Map params = [
+            fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+            detailList: [
+                [description: "Acteco test product", quantity: 1, amount: 100000, itemTypeEnumId: "ItemProduct"],
+                [itemTypeEnumId: "ItemVatTax", quantity: 1, amount: 19000]
+            ],
+            issuerPartyId: testIssuerPartyId,
+            rutReceptor: "87654321-4",
+            razonSocialReceptor: "Test DTE Receiver Organization",
+            giroReceptor: "Test Business Activity",
+            direccionReceptor: "Receiver Street 456",
+            comunaReceptor: "Valparaiso"
+        ]
+        if (codigosActividadEconomica != null) params.codigosActividadEconomica = codigosActividadEconomica
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#FacturaInternal")
+            .parameters(params).call()
+        if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        return result
+    }
+
+    private List<String> getEmisorActecoValues(String fiscalTaxDocumentId) {
+        if (!fiscalTaxDocumentId) return []
+        Map contentResult = ec.service.sync().name("mchile.sii.dte.DteContentServices.get#DteContent")
+            .parameters([fiscalTaxDocumentId: fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId: "Ftdct-Xml"]).call()
+        if (!contentResult.contentRef) return []
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance()
+        factory.setNamespaceAware(false)
+        InputStream xmlStream = contentResult.contentRef.openStream()
+        Document doc = factory.newDocumentBuilder().parse(xmlStream)
+        xmlStream.close()
+        XPath xpath = XPathFactory.newInstance().newXPath()
+        org.w3c.dom.NodeList nodes = (org.w3c.dom.NodeList) xpath.evaluate("//Emisor/Acteco", doc, XPathConstants.NODESET)
+        List<String> values = []
+        for (int i = 0; i < nodes.length; i++) values.add(nodes.item(i).textContent)
+        return values
+    }
+
+    def "ACTECO-1 - caller-provided codigosActividadEconomica wins over configured PartyDteParams value"() {
+        when: "a factura is generated passing per-DTE activity codes (with whitespace to prove trimming)"
+        Map result = callFacturaInternalWithActeco("620100, 631100")
+
+        then: "the emitted XML carries exactly the caller's codes, not the configured 999999"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        getEmisorActecoValues(result.fiscalTaxDocumentId) == ["620100", "631100"]
+
+        cleanup:
+        if (ec.message.hasError()) ec.message.clearErrors()
+    }
+
+    def "ACTECO-2 - without caller codes the configured PartyDteParams value is still used"() {
+        when: "a factura is generated without codigosActividadEconomica"
+        Map result = callFacturaInternalWithActeco(null)
+
+        then: "the emitted XML carries the configured code"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        getEmisorActecoValues(result.fiscalTaxDocumentId) == ["999999"]
+
+        cleanup:
+        if (ec.message.hasError()) ec.message.clearErrors()
+    }
+
+    def "ACTECO-3 - more than 4 activity codes is rejected (SII schema maxOccurs=4)"() {
+        when:
+        callFacturaInternalWithActeco("111111,222222,333333,444444,555555")
+
+        then:
+        ec.message.hasError()
+        ec.message.getErrorsString().contains("Máximo 4 códigos de Actividad Económica")
+
+        cleanup:
+        ec.message.clearErrors()
+    }
+
+    @Unroll
+    def "ACTECO-4 - invalid activity code '#invalidCodes' is rejected"() {
+        when:
+        callFacturaInternalWithActeco(invalidCodes)
+
+        then:
+        ec.message.hasError()
+        ec.message.getErrorsString().contains("Código de Actividad Económica inválido")
+
+        cleanup:
+        ec.message.clearErrors()
+
+        where:
+        invalidCodes << ["62A100", "1234567", "0", "620100,-1"]
+    }
 }
