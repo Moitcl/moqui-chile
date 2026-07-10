@@ -44,15 +44,32 @@ if (invoiceId != null && fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeLi
     }
 }
 
+// load#DteConfig siempre retorna codigosActividadEconomica (desde PartyDteParams), pisando el valor
+// entregado por el llamador; se preserva antes del putAll para que el valor del llamador tenga prioridad
+codigosActividadEconomicaLlamador = codigosActividadEconomica
+
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", issuerPartyId).call())
+
+if (codigosActividadEconomicaLlamador)
+    codigosActividadEconomica = codigosActividadEconomicaLlamador
 
 // Get document storage base URL (includes tenant prefix when override is active)
 storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", issuerPartyId).call()
 storageBaseUrl = storageUrlOut.baseUrl
 
-if (codigosActividadEconomica == '')
+codigosActividadEconomicaList = codigosActividadEconomica ? codigosActividadEconomica.split(',')*.trim().findAll() : []
+if (!codigosActividadEconomicaList) {
     ec.message.addError("Emisor no define códigos de Actividad Económica")
+} else {
+    // Esquema SII (DTE_v10.xsd): Acteco maxOccurs=4, entero positivo de máximo 6 dígitos
+    if (codigosActividadEconomicaList.size() > 4)
+        ec.message.addError("Máximo 4 códigos de Actividad Económica por DTE, se recibieron ${codigosActividadEconomicaList.size()} (${codigosActividadEconomica})")
+    codigosActividadEconomicaList.each { codigo ->
+        if (!(codigo ==~ /[0-9]{1,6}/) || codigo.toInteger() == 0)
+            ec.message.addError("Código de Actividad Económica inválido: '${codigo}' (debe ser entero positivo de máximo 6 dígitos)")
+    }
+}
 
 telefonosEmisor = [fonoContacto]
 
@@ -729,7 +746,7 @@ xmlBuilder.Encabezado() {
         }
         if (mailContacto)
             CorreoEmisor(mailContacto)
-        codigosActividadEconomica.split(',').each { codigoActividad ->
+        codigosActividadEconomicaList.each { codigoActividad ->
             Acteco(codigoActividad)
         }
         if (guiaExportacionMap)
