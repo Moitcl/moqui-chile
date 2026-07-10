@@ -335,14 +335,16 @@ if (invoiceId == null) {
 invoice = ec.entity.find("mantle.account.invoice.Invoice").condition("invoiceId", invoiceId).forUpdate(true).one()
 
 if (errorMessages.size() > 0) {
-    estadoRecepDte = 2
-    recepDteGlosa = 'A Reclamar, Errores: ' + errorMessages.join(', ') + ((discrepancyMessages.size() > 0) ? (', Discrepancias: ' + discrepancyMessages.join(', ')) : '')
-    sentRecStatusId = 'Ftd-ReceiverToReject'
-    ec.logger.error(recepDteGlosa)
-    if (recepDteGlosa.length() > 255) recepDteGlosa = recepDteGlosa.substring(0, 256)
+    // Technical validation errors are recorded as observations, not grounds for rejection: accept the
+    // document with a discrepancy verdict, keep the invoice, and note the reasons in the glosa.
+    estadoRecepDte = 1
+    recepDteGlosa = 'ACEPTADO CON OBSERVACIONES; motivos que podrían justificar un reclamo (no rechazado por razones técnicas): ' + errorMessages.join(', ') + ((discrepancyMessages.size() > 0) ? (', Discrepancias: ' + discrepancyMessages.join(', ')) : '')
+    ec.logger.warn(recepDteGlosa)
+    if (recepDteGlosa.length() > 256) recepDteGlosa = recepDteGlosa.substring(0, 256)
+    sentRecStatusId = 'Ftd-ReceiverAck'
     if (invoice) {
-        invoice.statusId = 'InvoiceCancelled'
         invoice.invoiceMessage = recepDteGlosa
+        if (newInvoiceStatusId) invoice.statusId = newInvoiceStatusId
         invoice.update()
     }
 } else if (discrepancyMessages.size() > 0) {
