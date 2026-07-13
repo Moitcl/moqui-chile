@@ -170,7 +170,8 @@ along with this software (see the LICENSE.md file). If not, see
                 </if>
             </if>
             <set field="logo" from="dteParams?.logo ?: ''"/>
-            <set field="fechaResolucionSii" from="dteParams?.fechaResolucionSii ?: ''"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.normalize#SiiDate" in-map="[value:(dteParams?.fechaResolucionSii ?: '')]" out-map="fechaResNorm"/>
+            <set field="fechaResolucionSii" from="fechaResNorm.valid ? fechaResNorm.value : (dteParams?.fechaResolucionSii ?: '')"/>
             <set field="numeroResolucionSii" from="dteParams?.numeroResolucionSii ?: ''"/>
             <set field="dteParamsMap" from="dteParams?.getMap()"/>
             <set field="razonSocialOrganizacion" from="dteParamsMap?.razonSocialOrganizacion"/>
@@ -538,12 +539,41 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="normalize" noun="SiiDate">
+        <description>Normaliza una fecha SII a ISO AAAA-MM-DD. Acepta ya-ISO o dd-MM-yyyy / dd/MM/yyyy; marca valid=false si no reconoce el formato.</description>
+        <in-parameters><parameter name="value"/></in-parameters>
+        <out-parameters>
+            <parameter name="value"/>
+            <parameter name="valid" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <script><![CDATA[
+                valid = true
+                String v = value?.toString()?.trim()
+                if (!v) { value = v; return }
+                if (v ==~ /\d{4}-\d{2}-\d{2}/) { value = v; return }
+                def m = (v =~ /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/)
+                if (m.matches()) {
+                    value = String.format('%04d-%02d-%02d', m.group(3) as int, m.group(2) as int, m.group(1) as int)
+                    return
+                }
+                valid = false
+            ]]></script>
+        </actions>
+    </service>
+
     <service verb="update" noun="PartyDteParameters">
         <in-parameters>
             <auto-parameters entity-name="mchile.dte.PartyDteParams"/>
             <parameter name="partyId" required="true"/>
         </in-parameters>
         <actions>
+            <service-call name="mchile.sii.dte.DteInternalServices.normalize#SiiDate" in-map="[value:fechaResolucionSii]" out-map="fechaResNorm"/>
+            <if condition="!fechaResNorm.valid">
+                <return error="true" message="Formato de Fecha Resolución SII inválido: '${fechaResolucionSii}'. Use AAAA-MM-DD."/>
+            </if>
+            <set field="fechaResolucionSii" from="fechaResNorm.value"/>
+
             <entity-find entity-name="mchile.dte.PartyDteParams" list="paramsList">
                 <econdition field-name="partyId"/>
             </entity-find>
@@ -552,7 +582,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="update#mchile.dte.PartyDteParams" in-map="context"/>
             </then><else>
                 <service-call name="create#mchile.dte.PartyDteParams" in-map="[partyId:partyId, templatePdf:templatePdf, templatePdfBoleta:templatePdfBoleta,
-                                  templatePdfBoletaContinua:templatePdfBoletaContinua, logo:logo, fechaResolucionSii:fechResol, numeroResolucionSii:numeroResolucionSii,
+                                  templatePdfBoletaContinua:templatePdfBoletaContinua, logo:logo, fechaResolucionSii:fechaResolucionSii, numeroResolucionSii:numeroResolucionSii,
                                   rutEnviador:rutEnviador, razonSocialOrganizacion:razonSocialOrganizacion, codigoSucursalSii:codigoSucursalSii, direccionOrigen:direccionOrigen, comunaOrigen:comunaOrigen, ciudadOrigen:ciudadOrigen,
                                   passCert:passCert, nombreContacto:nombreContacto, mailContacto:mailContacto, fonoContacto:fonoContacto,
                                   codigosActividadEconomica:codigosActividadEconomica, oficinaSII:oficinaSII]"/>

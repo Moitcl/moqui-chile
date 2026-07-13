@@ -46,6 +46,7 @@ import org.moqui.Moqui
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
     EmailProcessing.DteProcessingSpec.class,             // Integration tests for DTE processing with MIME decoding
     General.MimeDecodingSpec.class,                    // Unit tests for MIME filename decoder service
+    General.SiiDateNormalizationSpec.class,             // Unit tests for normalize#SiiDate (ISO/dd-MM-yyyy/dd-MM-yyyy normalization, ticket 103301)
     contracts.DteSentRecStatusContractTests.class,      // Data contract: dte-sent-rec-status (statuscode uniqueness, tieneReclamos predicate, writer-transition validity)
     contracts.DteEnvioStatusContractTests.class,        // Data contract: dte-envio-status (every writer/reader statusId literal is a defined DteEnvio StatusItem)
     contracts.ProductVatExemptionCategoryContractTests.class, // Data contract: product-vat-exemption-category (ClVatTax* membership precedence over moit.dte.ProductDefaultIsExento default)
