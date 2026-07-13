@@ -18,7 +18,9 @@ if (envio.rutReceptor != '60803000-K') {
     ec.message.addError("Envío ${envioId} tiene Rut de Receptor distinto al SII: ${envio.rutReceptor}, no se puede enviar")
     return
 }
-partyIdEmisor = ec.entity.find("mantle.party.PartyIdentification").condition([partyIdTypeEnumId:'PtidNationalTaxId', idValue:rutEmisorEnvio]).list().first?.partyId
+// Prefer the issuer stored on the envío; fall back to RUT lookup only for legacy rows without issuerPartyId
+// (a RUT can be shared by more than one party, so the lookup alone can resolve the wrong org).
+partyIdEmisor = envio.issuerPartyId ?: ec.entity.find("mantle.party.PartyIdentification").condition([partyIdTypeEnumId:'PtidNationalTaxId', idValue:rutEmisorEnvio]).list().first?.partyId
 // Validación rut -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", partyIdEmisor).call())
 if (rutEmisorEnvio != rutOrganizacion) {
