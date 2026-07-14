@@ -351,19 +351,12 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="mchile.sii.dte.DteGenerationServices.get#InvoiceItemsForDte" in-map="[invoiceId:invoiceId, issuerPartyId:issuerPartyId,
                                 fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="context"/>
 
-            <!-- Get issuer's RUT id -->
-            <set field="partyIdTypeEnumId" value="PtidNationalTaxId"/>
-
-            <entity-find entity-name="mantle.party.PartyIdentification" list="issuerPartyIdentificationList">
-                <econdition field-name="partyIdTypeEnumId" operator="in" value="PtidNationalTaxId,PtidUniqueNationalId"/>
-                <econdition field-name="partyId" from="issuerPartyId"/>
-            </entity-find>
-            <set field="issuerPartyIdentification" from="issuerPartyIdentificationList.first"/>
-
-            <if condition="!issuerPartyIdentification">
+            <!-- Get issuer's RUT — walks PrtOrgRollup ancestry for parties that inherit RUT from a parent -->
+            <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:issuerPartyId]" out-map="issuerRutMap"/>
+            <if condition="!issuerRutMap.rutSinFormato">
                 <return error="true" message="Emisor no tiene RUT definido"/>
             </if>
-            <set field="rutEmisor" from="issuerPartyIdentification.idValue"/>
+            <set field="rutEmisor" from="issuerRutMap.rutSinFormato"/>
 
             <service-call name="mchile.sii.dte.DteGenerationServices.get#ReceiverInfo" in-map="[receiverPartyId:receiverPartyId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]" out-map="context"/>
 
