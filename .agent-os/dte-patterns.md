@@ -428,7 +428,55 @@ receiverPartyId = ec.service.sync().name("mchile.GeneralServices.get#PartyIdByRu
     .parameters([idValue:rutReceptor, createRoleTypeId:'Customer', ...]).call().partyId
 ```
 
+### EnvioDte Issuer (Send) Resolution — use `issuerPartyId`, not a RUT lookup
+
+When **sending** an envío (`enviaSiiEnvioDte.groovy`), resolve the emisor party from the stored
+`DteEnvio.issuerPartyId` (set by `generaEnvioDte` at creation), **not** by re-deriving it from the
+RUT. A `PartyIdentification` lookup by `PtidNationalTaxId` with `.list().first` is fragile: when two
+parties share the RUT (e.g. an external-integration party without `PartyDteParams` alongside the
+config-bearing org), it can resolve the wrong one — yielding `Organización <id> no tiene datos para
+DTE` and a `rutOrganizacion = null` mismatch (`Rut Emisor del envío ... no coincide ...`).
+
+```groovy
+partyIdEmisor = envio.issuerPartyId ?: /* legacy fallback */ ec.entity.find("mantle.party.PartyIdentification")
+    .condition([partyIdTypeEnumId:'PtidNationalTaxId', idValue:rutEmisorEnvio]).list().first?.partyId
+```
+
+`envio.issuerPartyId`'s config is exactly what stamped the envelope's `RutEmisor`, so loading
+`DteConfig` from it guarantees `rutOrganizacion` matches. (Ticket 103298.)
+
+## Diagnosing Envío Schema Failures (`Ftd-InvalidSchema`)
+
+A DTE at `sentAuthStatusId = Ftd-InvalidSchema` ("DTE con error de schema — No puede enviarse")
+failed the system's **pre-send** schema validation (`DteEnvioServices.validate#IndividualDtesInBatch`),
+so it was never uploaded to SII.
+
+**Diagnosis order:**
+1. **Read `FiscalTaxDocument.validationError`** first — it holds the exact validator message
+   (e.g. `cvc-datatype-valid.1.2.1: '03-08-2006' no es un valor válido para 'date'`).
+2. **If the individual DTE validates against `DTE_v10.xsd` but the envío fails**, the fault is in the
+   **EnvioDTE Carátula (envelope)**, not the document. Envelope-only fields (`generaEnvioDte.groovy`):
+   `RutEmisor`, `RutEnvia`, `RutReceptor`, `FchResol`, `NroResol`, `TmstFirmaEnv`, `SubTotDTE` — the
+   already-signed DTE does **not** contain them.
+3. **`<FchResol>`** is emitted verbatim from `PartyDteParams.fechaResolucionSii` (free-text field) and
+   must be ISO `AAAA-MM-DD` per `EnvioDTE_v10.xsd`; a Chilean `dd-MM-yyyy` value breaks **every** envío
+   of that emisor. `DteInternalServices.normalize#SiiDate` now validates on save and normalizes at the
+   emission load (`load#DteConfig`). (Ticket 103301.)
+
+**Re-sending after the cause is fixed:** the envío queue (`create#PendingEnvioDteForSii`) only picks
+`statusId = Ftd-Issued AND sentAuthStatusId = Ftd-NotSentAuth`; `Ftd-InvalidSchema` rows are skipped.
+To re-send, reset `sentAuthStatusId → Ftd-NotSentAuth` (clear `validationError` / `validationErrorDate`)
+and re-trigger `create#PendingEnvioDteForSii` (scope with `fiscalTaxDocumentIdList`). Because `FchResol`
+lives only in the **regenerated** Carátula, the signed DTEs are untouched — **no new folios are
+consumed**. (Support 103296.)
+
 ## Related Files
+
+### Envío / Send
+- `service/mchile/sii/dte/groovy/generaEnvioDte.groovy` - EnvioDTE/Caratula generation (sets `DteEnvio.issuerPartyId`, `rutEmisor`)
+- `service/mchile/sii/dte/groovy/enviaSiiEnvioDte.groovy` - Envío send + SII upload (issuer resolution)
+- `service/mchile/sii/dte/DteEnvioServices.xml` - Envío queue (`create#PendingEnvioDteForSii`) + batch/individual schema validation → `Ftd-InvalidSchema`
+- `service/mchile/sii/dte/DteInternalServices.xml` - `load#DteConfig` (emission context), `normalize#SiiDate`, `update#PartyDteParameters`
 
 ### Core Generation
 - `service/mchile/sii/dte/groovy/generaBoleta.groovy` - Boleta (type 39/41) generation

@@ -36,7 +36,7 @@ class SiiDateNormalizationSpec extends Specification {
     def "normalizeSiiDate(#input) -> value=#expectedValue valid=#expectedValid"() {
         when:
         Map r = ec.service.sync().name('mchile.sii.dte.DteInternalServices.normalize#SiiDate')
-                .parameter('value', input).call()
+                .parameter('value', input).disableAuthz().call()
 
         then:
         r.valid == expectedValid
