@@ -99,6 +99,47 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="RUT de archivo CAF no corresponde al registrado en el sistema como emisor: $rutCaf :: $rut"/>
             </if>
 
+            <script><![CDATA[
+                // disableAuthz() so EntityFilters don't silently hide conflicting rows from other parties with the same RUT
+                int desdeInt = Integer.parseInt(desde)
+                int hastaInt = Integer.parseInt(hasta)
+                def GTE = org.moqui.entity.EntityCondition.ComparisonOperator.GREATER_THAN_EQUAL_TO
+                def LTE = org.moqui.entity.EntityCondition.ComparisonOperator.LESS_THAN_EQUAL_TO
+
+                // Reject if any existing CAF for the same RUT+type has an overlapping folio range
+                def overlappingCafList = ec.entity.find("mchile.dte.Caf")
+                        .condition("rut", rut)
+                        .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+                        .condition("desde", LTE, hastaInt)
+                        .condition("hasta", GTE, desdeInt)
+                        .disableAuthz().list()
+                if (overlappingCafList) {
+                    def conflictDesc = overlappingCafList.collect { caf ->
+                        "CAF ${caf.cafId} (folios ${caf.desde}–${caf.hasta})"
+                    }.join(", ")
+                    ec.message.addError("El CAF a cargar (folios ${desde}–${hasta}) se solapa con CAF(s) ya registrados para tipo ${fiscalTaxDocumentTypeEnumId}: ${conflictDesc}")
+                    return
+                }
+
+                // Reject if FiscalTaxDocument records already exist within the new CAF's folio range
+                def existingFtdInRangeList = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                        .condition("issuerPartyIdValue", rut)
+                        .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+                        .condition("fiscalTaxDocumentNumber", GTE, desdeInt)
+                        .condition("fiscalTaxDocumentNumber", LTE, hastaInt)
+                        .selectField("fiscalTaxDocumentId").selectField("fiscalTaxDocumentNumber").selectField("statusId")
+                        .orderBy("fiscalTaxDocumentNumber")
+                        .limit(6)
+                        .disableAuthz().list()
+                if (existingFtdInRangeList) {
+                    def shown = existingFtdInRangeList.take(5)
+                    def ftdDesc = shown.collect { ftd -> "folio ${ftd.fiscalTaxDocumentNumber} (${ftd.statusId})" }.join(", ")
+                    def moreStr = existingFtdInRangeList.size() > 5 ? " (y más)" : ""
+                    ec.message.addError("El rango de folios ${desde}–${hasta} ya tiene DTEs registrados para tipo ${fiscalTaxDocumentTypeEnumId}: ${ftdDesc}${moreStr}.")
+                }
+            ]]></script>
+            <check-errors/>
+
             <set field="createMap"
                  from="[filename:filename, desde:desde, hasta:hasta, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId, fechaAutorizacion:fechaAutorizacion,rut:rut, issuerPartyId:partyId,
                   cafData:cafDataString, publicKey:publicKey, privateKey:privateKey, keyType:keyType, cafFragment:cafFragment]"/>
