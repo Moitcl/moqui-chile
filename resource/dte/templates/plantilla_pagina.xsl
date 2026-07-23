@@ -41,13 +41,15 @@
         <fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" page-height="27.9cm" page-width="21.6cm" margin-top="1cm" margin-bottom="2cm" margin-left="0.8cm" margin-right="1cm">
-                    <fo:region-body margin-top="0cm" margin-bottom="1.2cm" background-repeat="no-repeat" fox:background-image-width="18cm"
+                    <!-- region-before holds the emisor + recuadro-folio header, repeated on every page.
+                         region-body margin-top must clear it so flowed content starts below the header. -->
+                    <fo:region-body margin-top="3.5cm" margin-bottom="1.2cm" background-repeat="no-repeat" fox:background-image-width="18cm"
                                     background-position-horizontal="2.0cm" background-position-vertical="1.0cm">
                         <xsl:if test="$draft = 'Y'">
                             <xsl:attribute name="background-image"><xsl:value-of select="'component://MoquiChile/resource/dte/templates/borrador.svg'"/></xsl:attribute>
                         </xsl:if>
                     </fo:region-body>
-                    <fo:region-before extent="3cm"/>
+                    <fo:region-before extent="3.5cm"/>
                     <fo:region-after extent="1.0cm"/>
                 </fo:simple-page-master>
             </fo:layout-master-set>
@@ -86,42 +88,45 @@
                 </x:xmpmeta>
             </fo:declarations>
 
-            <fo:page-sequence master-reference="simple">
+            <fo:page-sequence master-reference="simple" id="doc">
+                <!-- Emisor + recuadro-folio header repeats on every page (region-before). -->
+                <fo:static-content flow-name="xsl-region-before">
+                    <xsl:call-template name="EmisorHeader"/>
+                </fo:static-content>
+                <!-- "Página X de Y" footer on every page (region-after). -->
+                <fo:static-content flow-name="xsl-region-after">
+                    <fo:block text-align="center" font-size="8.4pt" language="es" font-family="Helvetica, Arial, sans-serif">
+                        <xsl:text>Página </xsl:text><fo:page-number/><xsl:text> de </xsl:text>
+                        <fo:page-number-citation-last ref-id="doc"/>
+                    </fo:block>
+                </fo:static-content>
+                <!-- Body flows normally so FOP paginates; totales/TED/acuse land on the last page. -->
                 <fo:flow flow-name="xsl-region-body">
-                    <xsl:call-template name="Documento"/>
+                    <xsl:call-template name="DocumentoBody"/>
                 </fo:flow>
             </fo:page-sequence>
-            <xsl:if test="(count(siidte:Detalle | Detalle) > $maxItems and $showExcessItemsInOtherPage = 'Y') or (count(siidte:Referencia | Referencia) > $maxRefs and $showExcessRefsInOtherPage = 'Y')">
-                <fo:page-sequence master-reference="simple" id="adjunto">
-                    <fo:static-content flow-name="xsl-region-after">
-                        <fo:block text-align="center" font-size="8.4pt" language="es" font-family="Helvetica, Arial, sans-serif">
-                            <xsl:text>Página </xsl:text><fo:page-number/><xsl:text> de </xsl:text>
-                            <fo:page-number-citation-last ref-id="adjunto"/>
-                        </fo:block>
-                    </fo:static-content>
-                    <fo:flow flow-name="xsl-region-body">
-                        <xsl:call-template name="ExceedingItemsAndRefs"/>
-                    </fo:flow>
-                </fo:page-sequence>
-            </xsl:if>
         </fo:root>
     </xsl:template>
 
-    <xsl:template name="Documento">
-        <fo:block>
-            <fo:block-container absolute-position="absolute" top="0cm" left="0cm">
-                <xsl:apply-templates select="siidte:Encabezado/siidte:Emisor | Encabezado/Emisor">
-                    <xsl:with-param name="folio">
-                        <xsl:choose>
-                            <xsl:when test="$draft = 'Y'">
-                                <xsl:value-of select="'SIN FOLIO'"/>
-                            </xsl:when>
-                            <xsl:otherwise>
-                                <xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:Folio | Encabezado/IdDoc/Folio"/>
-                            </xsl:otherwise>
-                        </xsl:choose></xsl:with-param>
-                    <xsl:with-param name="tipo"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE | Encabezado/IdDoc/TipoDTE"/></xsl:with-param>
-                </xsl:apply-templates>
+    <!-- Emisor + recuadro-folio header, rendered in region-before so it repeats on every page. -->
+    <xsl:template name="EmisorHeader">
+        <xsl:apply-templates select="siidte:Encabezado/siidte:Emisor | Encabezado/Emisor">
+            <xsl:with-param name="folio">
+                <xsl:choose>
+                    <xsl:when test="$draft = 'Y'">
+                        <xsl:value-of select="'SIN FOLIO'"/>
+                    </xsl:when>
+                    <xsl:otherwise>
+                        <xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:Folio | Encabezado/IdDoc/Folio"/>
+                    </xsl:otherwise>
+                </xsl:choose></xsl:with-param>
+            <xsl:with-param name="tipo"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE | Encabezado/IdDoc/TipoDTE"/></xsl:with-param>
+        </xsl:apply-templates>
+    </xsl:template>
+
+    <!-- Document body: receptor + detalle + referencias + totales/TED/acuse, in the normal region-body flow.
+         No absolute-position wrapper here — that is what lets FOP break the content across pages. -->
+    <xsl:template name="DocumentoBody">
                 <xsl:apply-templates select="siidte:Encabezado/siidte:Receptor | Encabezado/Receptor">
                     <xsl:with-param name="fecha"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:FchEmis | Encabezado/IdDoc/FchEmis"/></xsl:with-param>
                     <xsl:with-param name="medioPago"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:MedioPago | Encabezado/IdDoc/MedioPago"/></xsl:with-param>
@@ -132,24 +137,13 @@
                 <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
                           fox:border-radius="4pt" border-width="0.8pt" border-style="solid">
                     <xsl:attribute name="border-color"><xsl:value-of select="$tableBorderColor"/></xsl:attribute>
-                    <fo:block-container>
-                        <xsl:if test="count(siidte:Detalle | Detalle) &lt; 8">
-                            <xsl:attribute name="height">11cm</xsl:attribute>
-                        </xsl:if>
                         <fo:table table-layout="fixed" width="100%" border-collapse="collapse">
                             <xsl:call-template name="ItemColumnsAndHeader"/>
                                 <fo:table-body>
                                 <xsl:choose>
                                     <xsl:when test="siidte:Detalle | Detalle">
-                                        <xsl:apply-templates select="siidte:Detalle[position() &lt;= $maxItems] | Detalle[position() &lt;= $maxItems]"/>
-                                        <xsl:if test="count(siidte:Detalle | Detalle) > $maxItems">
-                                            <fo:table-row>
-                                                <fo:table-cell number-columns-spanned="5"><fo:block font-weight="bold">Más <xsl:value-of select="count(siidte:Detalle | Detalle)-$maxItems"/> ítemes <xsl:choose>
-                                                    <xsl:when test="$showExcessItemsInOtherPage = 'Y'"><xsl:value-of select="'detallados en adjunto'"/></xsl:when>
-                                                    <xsl:otherwise><xsl:value-of select="'no mostrados'"/></xsl:otherwise>
-                                                </xsl:choose></fo:block></fo:table-cell>
-                                            </fo:table-row>
-                                        </xsl:if>
+                                        <!-- All items render and paginate naturally; no count-based cap. -->
+                                        <xsl:apply-templates select="siidte:Detalle | Detalle"/>
                                     </xsl:when>
                                     <xsl:otherwise>
                                         <fo:table-row>
@@ -163,7 +157,6 @@
 
                             </fo:table-body>
                         </fo:table>
-                    </fo:block-container>
                 </fo:block>
 
                 <xsl:if test="not ($commentAfterDetalle = '')">
@@ -181,7 +174,7 @@
                     <xsl:call-template name="DscRcgGlobalTable"/>
                 </xsl:if>
 
-                <fo:table table-layout="fixed">
+                <fo:table table-layout="fixed" keep-together.within-page="always">
                     <fo:table-column column-width="14.2cm"/>
                     <fo:table-column column-width="5.6cm"/>
                     <fo:table-body><fo:table-row>
@@ -194,15 +187,8 @@
                                         <xsl:call-template name="ReferencesColumnsAndHeader"/>
 
                                         <fo:table-body>
-                                            <xsl:apply-templates select="siidte:Referencia[position() &lt;= $maxRefs] | Referencia[position() &lt;= $maxRefs]"/>
-                                            <xsl:if test="count(siidte:Referencia | Referencia) > $maxRefs">
-                                                <fo:table-row>
-                                                    <fo:table-cell number-columns-spanned="5"><fo:block font-weight="bold">Más <xsl:value-of select="count(siidte:Referencia | Referencia)-$maxRefs"/> referencias <xsl:choose>
-                                                        <xsl:when test="$showExcessRefsInOtherPage = 'Y'"><xsl:value-of select="'en adjunto'"/></xsl:when>
-                                                        <xsl:otherwise><xsl:value-of select="'no mostradas'"/></xsl:otherwise>
-                                                    </xsl:choose></fo:block></fo:table-cell>
-                                                </fo:table-row>
-                                            </xsl:if>
+                                            <!-- All references render and paginate naturally; no count-based cap. -->
+                                            <xsl:apply-templates select="siidte:Referencia | Referencia"/>
                                         </fo:table-body>
                                     </fo:table>
                                 </fo:block>
@@ -309,14 +295,6 @@
                         </fo:table-cell>
                     </fo:table-row></fo:table-body>
                 </fo:table>
-
-
-            </fo:block-container>
-
-        </fo:block>
-        <fo:block-container absolute-position="absolute" left="19.85cm" top="-7.8cm" reference-orientation="90">
-            <fo:block writing-mode="tb-rl" font-size="6pt" color="#c0c0c0"><fo:basic-link external-destination="https://moit.cl/">Moit ERP www.moit.cl</fo:basic-link></fo:block>
-        </fo:block-container>
     </xsl:template>
 
     <!-- Datos del emisor -->
