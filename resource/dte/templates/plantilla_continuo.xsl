@@ -152,9 +152,11 @@
             <xsl:variable name="additionalOptionalLinesCountContainer">
                 <xsl:for-each select="siidte:Detalle/siidte:DscItem | Detalle/DscItem
                               | siidte:Referencia/siidte:RazonRef | Referencia/RazonRef | siidte:Referencia/siidte:CodRef | Referencia/CodRef | siidte:Referencia/siidte:FchRef | Referencia/FchRef">
-                    <xsl:variable name="length" select="string-length(.)"/>
-                    <xsl:variable name="lineasParrafo" select="ceiling($length div $charsPerLine)"/>
-                    <linea><xsl:value-of select="$lineasParrafo"/></linea>
+                    <!-- Count each hard line (embedded newline) separately, then wrap-lines within it,
+                         so multi-line descriptions are not under-counted (which would clip the roll). -->
+                    <xsl:for-each select="str:tokenize(., '&#xA;')">
+                        <linea><xsl:value-of select="ceiling(string-length(.) div $charsPerLine)"/></linea>
+                    </xsl:for-each>
                 </xsl:for-each>
             </xsl:variable>
             <xsl:variable name="cuentaBancariaMailLength">
@@ -232,8 +234,10 @@
                 </xsl:choose>
             </xsl:variable>
             <xsl:variable name="itemAdditionalLinesCount" select="count(siidte:Detalle/siidte:DescuentoPct | Detalle/DescuentoPct | siidte:Detalle/siidte:DescuentoMonto | Detalle/DescuentoMonto)"/>
-            <!-- Precise height calculation (corrected based on actual PDF measurements):
-                 - Base: 217mm (all fixed content: header, totals, signature, table structures) 
+            <!-- Estimated roll height (heuristic; keep a small safety margin — under-sizing CLIPS the roll,
+                 over-sizing only leaves a blank tail). Per-item / per-line terms are calibrated so a long
+                 DTE still fits; the fixed base is what dominates (and over-sized) short receipts.
+                 - Base: 100mm (all fixed content: header, totals, timbre/TED, table structures, footer)
                  - Logo: 25mm when present
                  - Cedible space: 30-65mm depending on paper width  
                  - Each Detalle item: 10mm (includes margins, borders, basic spacing)
@@ -246,7 +250,7 @@
                  - References section: 14mm base + (references * 2 * 4mm)
                  - Cuenta bancaria text: calculated separately
             -->
-            <xsl:variable name="estimatedHeightMm" select="117 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight"/>
+            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight"/>
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" margin-top="5mm" margin-bottom="5mm">
                     <xsl:attribute name="page-height"><xsl:value-of select="$estimatedHeightMm"/>mm</xsl:attribute>
