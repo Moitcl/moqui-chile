@@ -237,6 +237,11 @@ if (tipoDte in ['33', '46', '43']) {
             // Exports have no IVA: MntExeOtrMnda == MntTotOtrMnda == sum(originAmount × tipoCambio).
             totalesOtraMonedaMap.montoExento = clpExento.setScale(0, RoundingMode.HALF_UP)
             totalesOtraMonedaMap.montoTotal = clpExento.setScale(0, RoundingMode.HALF_UP)
+            // SII HED-1-803: forma de pago Sin Pago ⇒ montos en Otra Moneda deben ser cero.
+            if (condicionesComercialesExportacionMap?.formaPagoExportacion == '21') {
+                totalesOtraMonedaMap.montoExento = 0
+                totalesOtraMonedaMap.montoTotal = 0
+            }
         }
     }
     else
@@ -505,6 +510,9 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     else
         totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
     ec.logger.info("Calculando totalInvoice para exento (totalExento ${totalExento}): ${totalInvoice}")
+    // SII: forma de pago Sin Pago ⇒ MntTotal = 0 (el compare de totales usa totalExentoClp, no totalInvoice).
+    if (tipoDte in ['110', '111', '112'] && condicionesComercialesExportacionMap?.formaPagoExportacion == '21')
+        totalInvoice = 0
 }
 
 if (totalExento != null)
