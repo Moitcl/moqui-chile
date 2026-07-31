@@ -972,19 +972,28 @@ along with this software (see the LICENSE.md file). If not, see
                 if (serverCode)
                     serverCodeGlosa = glosasServerCode[serverCode]
                 body = xmlDoc.'SII:RESP_BODY'
-                tipoDte = body.TIPO_DOCTO.text()
-                try {
-                    documentosInformados = body.INFORMADOS.text() as Integer
-                } catch (Exception e) {
+                // El SII devuelve una secuencia plana de bloques por TIPO_DOCTO dentro de un único RESP_BODY;
+                // cada bloque trae su propio INFORMADOS/ACEPTADOS/RECHAZADOS/REPAROS. Se agrega por tipo y se totaliza.
+                statsPorTipoSii = [:]
+                tipoDoctoNodes = body.TIPO_DOCTO
+                informadosNodes = body.INFORMADOS
+                aceptadosNodes = body.ACEPTADOS
+                rechazadosNodes = body.RECHAZADOS
+                reparosNodes = body.REPAROS
+                asInt = { node -> try { (node?.text() ?: '0') as Integer } catch (Exception e) { 0 } }
+                tipoDoctoNodes.eachWithIndex { tipoNode, i ->
+                    statsPorTipoSii[tipoNode.text()] = [
+                        informados: asInt(informadosNodes[i]),
+                        aceptados: asInt(aceptadosNodes[i]),
+                        rechazados: asInt(rechazadosNodes[i]),
+                        reparos: asInt(reparosNodes[i])
+                    ]
                 }
-                try {
-                    documentosAceptados = body.ACEPTADOS.text() as Integer
-                } catch (Exception e) {
-                }
-                try {
-                    documentosRechazados = body.RECHAZADOS.text() as Integer
-                } catch (Exception e) {
-                }
+                tipoDte = tipoDoctoNodes.collect { it.text() }.join(',')
+                documentosInformados = statsPorTipoSii.values().sum { it.informados } ?: 0
+                documentosAceptados = statsPorTipoSii.values().sum { it.aceptados } ?: 0
+                documentosRechazados = statsPorTipoSii.values().sum { it.rechazados } ?: 0
+                ec.logger.info("DteCommServices.verifica#EnvioEnSii estadísticas por tipo (trackId ${envio.trackId}): ${statsPorTipoSii}; informados=${documentosInformados} aceptados=${documentosAceptados} rechazados=${documentosRechazados}")
                 if (estado in ['PDR', 'PRD', 'FOK', 'CRT', 'SOK']) {
                     ec.logger.info("Envío en proceso")
                     hasError = true
@@ -992,15 +1001,15 @@ along with this software (see the LICENSE.md file). If not, see
                     // Envío procesado
                     newStatusId = 'Ftde-Processed'
                     ec.logger.info("Envío procesado")
-                    if (documentosAceptados == documentosInformados) {
-                        dteIdList = ec.entity.find("mchile.dte.DteEnvioFiscalTaxDocument").condition("envioId", envioId).list().fiscalTaxDocumentId
-                        dteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, dteIdList).forUpdate(true).list()
-                        docsAcInt = documentosAceptados as Integer
-                        if (dteList.size() != docsAcInt) {
-                            ec.message.addError("Documentos informados y aceptados en envío ${envioId} no calza con encontrados en BD por trackId ${envio.trackId}: ${documentosAceptados} vs ${dteList.size()}")
-                            return
-                        }
-                        // Se pueden asignar todos como aceptados
+                    // Lectura canónica de los DTE correlacionados al trackId (contrato dte-trackid-correlation-key)
+                    reconIdList = ec.service.sync().name("mchile.sii.dte.DteCommServices.get#FiscalTaxDocumentListByTrackId")
+                        .parameter("trackId", envio.trackId).call().fiscalTaxDocumentIdList
+                    dteList = reconIdList ? ec.entity.find("mchile.dte.FiscalTaxDocument")
+                        .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).forUpdate(true).list() : []
+                    allAccepted = (documentosInformados > 0 && documentosAceptados == documentosInformados
+                        && dteList.size() == documentosAceptados)
+                    if (allAccepted) {
+                        // Camino rápido: SII aceptó todo lo informado y el conteo BD calza -> marcar todos como aceptados
                         dteList.each { dte ->
                             if (dte.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed']) {
                                 dte.sentAuthStatusId = 'Ftd-SentAuthAccepted'
@@ -1008,27 +1017,38 @@ along with this software (see the LICENSE.md file). If not, see
                             }
                         }
                     } else {
-                        // Se tienen que revisar caso a caso, incluso si todos fallaron porque así se registra en el log el motivo de falla
-                        dteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("trackId", envio.trackId).list()
-                        dteList.each { dte ->
-                            ec.service.async().name("mchile.sii.dte.DteCommServices.verifica#DocumentoEnSii").parameter("fiscalTaxDocumentId", dte.fiscalTaxDocumentId).call()
-                        }
+                        // Reconciliación caso a caso. Cubre tipos de documento ausentes de las estadísticas del SII
+                        // (p.ej. una Nota de Débito que el SII no recibió): la consulta por DTE devuelve el estado real.
+                        // Un conteo que no calza NO debe abortar la reconciliación (antes: addError + rollback + ignore-error
+                        // dejaba los DTE rechazados marcados como enviados/aceptados).
                         if (dteList.size() != documentosInformados)
-                            ec.message.addError("No calza documentos informados según SII (${documentosInformados}) con los documentos en BD asociados al trackId ${envio.trackId} (${dteList.size()})")
-                        acceptCount = 0
-                        rejectCount = 0
-                        dteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("trackId", envio.trackId).list()
+                            ec.logger.warn("Conteo informados SII (${documentosInformados}) distinto de DTE en BD por trackId ${envio.trackId} (${dteList.size()}); se reconcilia caso a caso")
+                        // Verificación por DTE en transacción propia (force-new) para que cada estado se persista
+                        // independientemente y no se pierda si otro DTE del envío falla.
                         dteList.each { dte ->
-                            if (dte.sentAuthStatusId in ['Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies']) {
-                                acceptCount++
-                            } else if (dte.sentAuthStatusId == 'Ftd-SentAuthUnverified') {
-                                dte.sentAuthStatusId = 'Ftd-SentAuthRejected'
-                                dte.update()
-                                rejectCount++
-                            } else if (dte.sentAuthStatusId == 'Ftd-SentAuthRejected') {
-                                rejectCount++
-                            } else {
-                                ec.message.addError("Unrecognized sentAuthStatusId in verifica#EnvioEnSii: ${dte.sentAuthStatusId}")
+                            try {
+                                ec.service.sync().name("mchile.sii.dte.DteCommServices.verifica#DocumentoEnSii")
+                                    .parameter("fiscalTaxDocumentId", dte.fiscalTaxDocumentId)
+                                    .requireNewTransaction(true).call()
+                            } catch (Throwable t) {
+                                ec.logger.warn("No se pudo verificar por DTE ${dte.fiscalTaxDocumentId} en trackId ${envio.trackId}: ${t.message}")
+                            }
+                            if (ec.message.hasError()) {
+                                ec.logger.warn("Errores al verificar DTE ${dte.fiscalTaxDocumentId}: ${ec.message.errorsString}")
+                                ec.message.clearErrors()
+                            }
+                        }
+                        // Cualquier DTE que siga sin verificar (el SII no confirmó aceptación) no puede quedar como enviado:
+                        // se degrada a rechazado en su propia transacción para que persista pese al ignore-error del llamador.
+                        recheck = reconIdList ? ec.entity.find("mchile.dte.FiscalTaxDocument")
+                            .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).list() : []
+                        recheck.each { dte ->
+                            if (dte.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed']) {
+                                ec.logger.warn("DTE ${dte.fiscalTaxDocumentId} sin confirmación del SII en trackId ${envio.trackId} (estado ${estado}); se degrada a rechazado")
+                                ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                    .parameters([fiscalTaxDocumentId: dte.fiscalTaxDocumentId,
+                                                 sentAuthStatusId: 'Ftd-SentAuthRejected'])
+                                    .requireNewTransaction(true).call()
                             }
                         }
                     }
