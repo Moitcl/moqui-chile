@@ -382,7 +382,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <return error="true" message="Más de una referencia para Nota de Crédito invoiceId ${invoiceId}"/>
                     </if>
                     <set field="referencia" from="referenciaList.first"/>
-                    <set field="validReferenceTypeEnumIdMap" from="['Ftdt-61':['Ftdt-33','Ftdt-34','Ftdt-39','Ftdt-41','Ftdt-56'], 'Ftdt-112':['Ftdt-110', 'Ftdt-111']]"/>
+                    <set field="validReferenceTypeEnumIdMap" from="['Ftdt-61':['Ftdt-33','Ftdt-34','Ftdt-39','Ftdt-41','Ftdt-46','Ftdt-56'], 'Ftdt-112':['Ftdt-110', 'Ftdt-111']]"/>
                     <set field="validReferenceTypeEnumIdList" from="validReferenceTypeEnumIdMap[fiscalTaxDocumentTypeEnumId]"/>
                     <if condition="!(referencia.fiscalTaxDocumentTypeEnumId in validReferenceTypeEnumIdList)">
                         <return error="true" message="Referencia inválida para Nota de Crédito tipo ${fiscalTaxDocumentTypeEnumId}: ${referencia.fiscalTaxDocumentTypeEnumId}"/>
@@ -939,9 +939,21 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="itemList">
                     <econdition field-name="invoiceId" from="originalInvoiceId"/>
                 </entity-find>
+                <set field="copiedPayableTotal" from="0" type="BigDecimal"/>
+                <set field="copiedHasRetention" from="false" type="Boolean"/>
                 <iterate list="itemList" entry="item">
                     <service-call name="create#mantle.account.invoice.InvoiceItem" in-map="item.getMap()+[invoiceId:invoiceId]"/>
+                    <if condition="item.itemTypeEnumId == 'ItemVatRetention'"><then>
+                        <set field="copiedHasRetention" from="true" type="Boolean"/>
+                    </then><else>
+                        <set field="copiedPayableTotal" from="(copiedPayableTotal ?: 0) + ((item.quantity ?: 1) * (item.amount ?: 0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                    </else></if>
                 </iterate>
+                <!-- Ftdt-46 reference: ItemVatRetention must NOT inflate the buyer's payable (MntTotal = MntNeto). -->
+                <if condition="copiedHasRetention">
+                    <service-call name="update#mantle.account.invoice.Invoice"
+                                  in-map="[invoiceId:invoiceId, invoiceTotal:copiedPayableTotal, unpaidTotal:copiedPayableTotal]"/>
+                </if>
             </if>
         </actions>
     </service>
@@ -1065,9 +1077,21 @@ along with this software (see the LICENSE.md file). If not, see
                 <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="itemList">
                     <econdition field-name="invoiceId" from="originalInvoiceId"/>
                 </entity-find>
+                <set field="copiedPayableTotal" from="0" type="BigDecimal"/>
+                <set field="copiedHasRetention" from="false" type="Boolean"/>
                 <iterate list="itemList" entry="item">
                     <service-call name="create#mantle.account.invoice.InvoiceItem" in-map="item.getMap()+[invoiceId:invoiceId]"/>
+                    <if condition="item.itemTypeEnumId == 'ItemVatRetention'"><then>
+                        <set field="copiedHasRetention" from="true" type="Boolean"/>
+                    </then><else>
+                        <set field="copiedPayableTotal" from="(copiedPayableTotal ?: 0) + ((item.quantity ?: 1) * (item.amount ?: 0)).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                    </else></if>
                 </iterate>
+                <!-- Ftdt-46 reference: ItemVatRetention must NOT inflate the buyer's payable (MntTotal = MntNeto). -->
+                <if condition="copiedHasRetention">
+                    <service-call name="update#mantle.account.invoice.Invoice"
+                                  in-map="[invoiceId:invoiceId, invoiceTotal:copiedPayableTotal, unpaidTotal:copiedPayableTotal]"/>
+                </if>
             </if>
         </actions>
     </service>
