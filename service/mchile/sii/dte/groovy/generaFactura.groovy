@@ -183,6 +183,16 @@ if (tipoDte in ['33', '46', '43']) {
             // "received >= calculated" check would still pass; explicit skip protects callers that
             // pre-populate totalIva.
             skipIvaMismatchCalculation = true
+            // SII HED-2-300: each AFECTO detail line must carry the per-line retention marker so the
+            // detail-retention total reconciles with the header <ImptoReten>. Mark <Retenedor><IndAgente>R</IndAgente>
+            // and <CodImpAdic>=header TipoImp (código 15 = IVA retenido total). Exento lines (IndExe set) are excluded.
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
         }
     }
     if (detMap.totalExento > 0) {
@@ -317,6 +327,15 @@ if (tipoDte in ['33', '46', '43']) {
         if (retencionTotal > 0) {
             totalIva = retencionTotal
             skipIvaMismatchCalculation = true
+            // SII HED-2-300: same per-line retention marker as the Factura de Compra path so the NC's
+            // detail-retention total reconciles with its header <ImptoReten>. Afecto lines only (skip IndExe).
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
         }
     }
     totalDescuentos = detMap.totalDescuentos
