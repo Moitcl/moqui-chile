@@ -479,8 +479,23 @@ descuentoORecargoGlobalList.each { dor ->
     }
 }
 
+// Exento global adjustment expressed with the SAME rounded value emitted in <DscRcgGlobal><ValorDR>
+// (dor.valor). Using the emitted values here keeps MntExe/MntTotal reconciled with the detail:
+//   MntExe = Σ(exento MontoItem) + Σ(exento recargo ValorDR) − Σ(exento descuento ValorDR)
+BigDecimal ajusteExentoEmitido = 0.0
+descuentoORecargoGlobalList.each { dorEmit ->
+    if (dorEmit.indicadorExento == 1 && dorEmit.valor != null) {
+        BigDecimal valorEmit = dorEmit.valor as BigDecimal
+        if (dorEmit.tipo == 'R')
+            ajusteExentoEmitido += valorEmit
+        else if (dorEmit.tipo == 'D')
+            ajusteExentoEmitido -= valorEmit
+    }
+}
+
 // Totales
-if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null) {
+boolean afectoTotalsBranch = (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null)
+if (afectoTotalsBranch) {
     totalNeto = (totalNeto?:0.0) - (descuentoGlobalAfecto?:0.0) + (recargoGlobalAfecto?:0.0)
     totalNetoRounded = (totalNetoRounded?:0.0) - (descuentoGlobalAfecto?:0.0) + (recargoGlobalAfecto?:0.0)
     // Also adjust totalBrutoRounded for global discounts/charges when in gross mode
@@ -504,15 +519,24 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     // identical so the choice doesn't matter.
     boolean isExportForeignCurrency = (tipoDte in ['110', '111', '112'] && totalExentoClp != null)
     if (isExportForeignCurrency)
-        totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+        totalInvoice = (totalExentoRounded?:0.0) + ajusteExentoEmitido
     else if (totalExentoClp != null)
         totalInvoice = (totalExentoClp?:0.0) - (descuentoGlobalExentoClp?:0.0) + (recargoGlobalExentoClp?:0.0)
     else
-        totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+        totalInvoice = (totalExentoRounded?:0.0) + ajusteExentoEmitido
     ec.logger.info("Calculando totalInvoice para exento (totalExento ${totalExento}): ${totalInvoice}")
     // SII: forma de pago Sin Pago ⇒ MntTotal = 0 (el compare de totales usa totalExentoClp, no totalInvoice).
     if (tipoDte in ['110', '111', '112'] && condicionesComercialesExportacionMap?.formaPagoExportacion == '21')
         totalInvoice = 0
+}
+
+// Pure-exento path (no afecto/neto): the afecto branch above never adjusts MntExe, so apply the
+// exento global discounts/charges here too. Use the SAME emitted <ValorDR> values so MntExe
+// reconciles with the detail (SII HED-2-220) and, for an export, equals MntTotal (both derive
+// from totalExentoRounded + ajusteExentoEmitido).
+if (!afectoTotalsBranch && totalExento != null && ajusteExentoEmitido != 0) {
+    totalExento = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+    totalExentoRounded = (totalExentoRounded?:0.0) + ajusteExentoEmitido
 }
 
 if (totalExento != null)
@@ -1068,12 +1092,16 @@ if (detalleList) {
                     UnmdItem(detalle.uom)
                 if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0") {
                     // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem
-                    // equals MontoItem (within rounding), and emit absolute value (sign carried via
-                    // TpoDocLiq). For other types, emit priceItem as-is.
+                    // equals MontoItem (within rounding). The line's sign (a netted Nota de Crédito,
+                    // TpoDocLiq=60) must be carried in PrcItem/MontoItem so that Σ(MontoItem) equals
+                    // the netted MntNeto/MntExe (SII HED-2-220). Derive PrcItem's sign from the signed
+                    // MontoItem. For other types, emit priceItem as-is.
                     BigDecimal prcItemToEmit = detalle.priceItem as BigDecimal
-                    if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0)
-                        prcItemToEmit = (prcItemToEmit / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
-                    if (tipoDte == '43') prcItemToEmit = prcItemToEmit.abs()
+                    if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0) {
+                        prcItemToEmit = (prcItemToEmit.abs() / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
+                        if (detalle.montoItem != null && (detalle.montoItem as BigDecimal) < 0)
+                            prcItemToEmit = prcItemToEmit.negate()
+                    }
                     PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
                 }
                 if (detalle.otraMoneda)
@@ -1111,11 +1139,12 @@ if (detalleList) {
                 detalle.codigoImpuestoAdicional.each { codigoImpuestoAdicional ->
                     CodImpAdic(codigoImpuestoAdicional)
                 }
-                // Liquidación 43: SII validates MontoItem == QtyItem × PrcItem with both factors
-                // positive. The line's sign is conveyed by TpoDocLiq (=33 add, =60 subtract). Emit
-                // absolute value for tipoDte 43 so the SII product-check passes.
+                // Liquidación 43: SII sums the detail MontoItems and compares against MntNeto/MntExe
+                // (HED-2-220). A netted Nota de Crédito line (TpoDocLiq=60, negative TOTAL LINEA) must
+                // therefore emit a NEGATIVE MontoItem so Σ(MontoItem) matches the netted totals. Keep
+                // the signed value (do NOT abs); PrcItem carries the matching sign so the SII product
+                // check MontoItem == QtyItem × PrcItem still holds.
                 BigDecimal montoItemToEmit = (detalle.montoItem as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
-                if (tipoDte == '43') montoItemToEmit = montoItemToEmit.abs()
                 MontoItem(montoItemToEmit)
             }
         }
