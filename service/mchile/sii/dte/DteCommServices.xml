@@ -1004,8 +1004,10 @@ along with this software (see the LICENSE.md file). If not, see
                     // Lectura canónica de los DTE correlacionados al trackId (contrato dte-trackid-correlation-key)
                     reconIdList = ec.service.sync().name("mchile.sii.dte.DteCommServices.get#FiscalTaxDocumentListByTrackId")
                         .parameter("trackId", envio.trackId).call().fiscalTaxDocumentIdList
+                    // Read unlocked: the per-DTE verifica#DocumentoEnSii below runs in requireNewTransaction and
+                    // locks/updates each row itself, so a forUpdate lock held here would deadlock that inner tx.
                     dteList = reconIdList ? ec.entity.find("mchile.dte.FiscalTaxDocument")
-                        .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).forUpdate(true).list() : []
+                        .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).list() : []
                     allAccepted = (documentosInformados > 0 && documentosAceptados == documentosInformados
                         && dteList.size() == documentosAceptados)
                     if (allAccepted) {
