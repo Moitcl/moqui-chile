@@ -21,6 +21,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="toCurrencyUomId" default-value="CLP"/>
             <parameter name="date" type="Date"/>
             <parameter name="exchangerateTypeEnumId"/>
+            <parameter name="maxDaysBack" type="Integer" default="0">
+                <description>Markets don't publish a rate on weekends/holidays. When greater than 0, fall back to the
+                             most recent prior day's rate, up to this many days back. Default 0 = no fallback.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="value" type="BigDecimal"/>
@@ -92,6 +96,35 @@ along with this software (see the LICENSE.md file). If not, see
                     <econdition field-name="exchangerateTypeEnumId" ignore-if-empty="true"/>
                     <date-filter valid-date="timestamp"/>
                 </entity-find>
+            </if>
+            <!-- markets are closed on weekends/holidays: when maxDaysBack>0, use the most recent prior rate up to that many days back -->
+            <if condition="(!foundRate || foundRate.first.factor == null) &amp;&amp; maxDaysBack &gt; 0">
+                <set field="fallbackDaysBack" from="0"/>
+                <while condition="(!foundRate || foundRate.first.factor == null) &amp;&amp; fallbackDaysBack &lt; maxDaysBack">
+                    <set field="fallbackDaysBack" from="fallbackDaysBack + 1"/>
+                    <script>
+                        Calendar priorCal = Calendar.instance
+                        priorCal.setTimeInMillis(date.time)
+                        priorCal.set(Calendar.MILLISECOND, 0)
+                        priorCal.set(Calendar.SECOND, 0)
+                        priorCal.set(Calendar.MINUTE, 0)
+                        priorCal.set(Calendar.HOUR_OF_DAY, 0)
+                        priorCal.add(Calendar.DAY_OF_MONTH, -fallbackDaysBack)
+                        priorFromDate = new Timestamp(priorCal.time.time)
+                        priorTimestamp = new Timestamp(priorCal.time.time)
+                        priorCal.add(Calendar.DAY_OF_MONTH, 1)
+                        priorCal.add(Calendar.MILLISECOND, -1)
+                        priorThruDate = new Timestamp(priorCal.time.time)
+                    </script>
+                    <service-call name="mchile.CurrencyServices.fetch#ExchangerateValues" in-map="[fromCurrencyUomId:fromCurrencyUomId, exchangerateTypeEnumId:exchangerateTypeEnumId,
+                                    fromDate:priorFromDate, thruDate:priorThruDate]" ignore-error="true"/>
+                    <entity-find entity-name="mchile.currency.Exchangerate" list="foundRate">
+                        <econdition field-name="fromCurrencyUomId"/>
+                        <econdition field-name="toCurrencyUomId"/>
+                        <econdition field-name="exchangerateTypeEnumId" ignore-if-empty="true"/>
+                        <date-filter valid-date="priorTimestamp"/>
+                    </entity-find>
+                </while>
             </if>
             <if condition="!foundRate || foundRate.first.factor == null">
                 <return error="true" message="No se encontró valor de ${fromCurrencyUomId} a ${toCurrencyUomId} en fecha ${date}"/>
