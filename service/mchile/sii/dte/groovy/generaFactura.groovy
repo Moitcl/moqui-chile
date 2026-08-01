@@ -1110,18 +1110,21 @@ if (detalleList) {
                 if (detalle.uom)
                     UnmdItem(detalle.uom)
                 if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0") {
-                    // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem
-                    // equals MontoItem (within rounding). The line's sign (a netted Nota de Crédito,
-                    // TpoDocLiq=60) must be carried in PrcItem/MontoItem so that Σ(MontoItem) equals
-                    // the netted MntNeto/MntExe (SII HED-2-220). Derive PrcItem's sign from the signed
-                    // MontoItem. For other types, emit priceItem as-is.
+                    // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem equals
+                    // MontoItem (within rounding). PrcItem (Dec12_6Type) must be >= 0.000001; the negative
+                    // sign of a netted line (e.g. Nota de Crédito) is carried only by MontoItem (ValorType,
+                    // signed). For a negative line, omit the optional PrcItem — the line is qty=1 so MontoItem
+                    // alone is unambiguous. For other types, emit priceItem as-is.
                     BigDecimal prcItemToEmit = detalle.priceItem as BigDecimal
+                    boolean emitPrcItem = true
                     if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0) {
-                        prcItemToEmit = (prcItemToEmit.abs() / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
                         if (detalle.montoItem != null && (detalle.montoItem as BigDecimal) < 0)
-                            prcItemToEmit = prcItemToEmit.negate()
+                            emitPrcItem = false
+                        else
+                            prcItemToEmit = (prcItemToEmit.abs() / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
                     }
-                    PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
+                    if (emitPrcItem)
+                        PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
                 }
                 if (detalle.otraMoneda)
                     OtrMnda {
