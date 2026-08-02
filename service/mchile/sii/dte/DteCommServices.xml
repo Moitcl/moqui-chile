@@ -1040,18 +1040,25 @@ along with this software (see the LICENSE.md file). If not, see
                                 ec.message.clearErrors()
                             }
                         }
-                        // Cualquier DTE que siga sin verificar (el SII no confirmó aceptación) no puede quedar como enviado:
-                        // se degrada a rechazado en su propia transacción para que persista pese al ignore-error del llamador.
+                        // verifica#DocumentoEnSii above is the single source of truth for each DTE's status:
+                        // it persists every SII verdict through the canonical get#SiiEstadoMapping (DOK ->
+                        // Accepted; rejection codes -> Rejected). A DTE still Unverified here obtained NO
+                        // verdict — the per-document query could not reach the SII or returned no answer — so
+                        // it must NOT be forced to Rejected: a rejection is a SII decision, not the absence of
+                        // one. Fabricating a Rejected here also made the folio look reusable to
+                        // reissue#FailedDtes (Rejected == recyclable), risking a duplicate-folio re-send of a
+                        // document the SII had actually accepted. Leave such DTEs Unverified (reissue treats
+                        // Unverified as folio-burned, the safe default) and keep the envío re-verifiable
+                        // (hasError -> caller re-queues; newStatusId cleared -> not finalized as Processed) so
+                        // a later cycle resolves them once the SII answers; check#EnviosEnviadosSii escalates
+                        // the envío to Ftde-FailedAtReceiver after maxAttempts without inventing per-DTE verdicts.
                         recheck = reconIdList ? ec.entity.find("mchile.dte.FiscalTaxDocument")
                             .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).list() : []
-                        recheck.each { dte ->
-                            if (dte.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed']) {
-                                ec.logger.warn("DTE ${dte.fiscalTaxDocumentId} sin confirmación del SII en trackId ${envio.trackId} (estado ${estado}); se degrada a rechazado")
-                                ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
-                                    .parameters([fiscalTaxDocumentId: dte.fiscalTaxDocumentId,
-                                                 sentAuthStatusId: 'Ftd-SentAuthRejected'])
-                                    .requireNewTransaction(true).call()
-                            }
+                        unconfirmedDtes = recheck.findAll { it.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed'] }
+                        if (unconfirmedDtes) {
+                            ec.logger.warn("Envío ${envio.envioId} (trackId ${envio.trackId}): ${unconfirmedDtes.size()} DTE sin confirmación del SII: ${unconfirmedDtes*.fiscalTaxDocumentId}; se dejan sin verificar para reintentar")
+                            hasError = true
+                            newStatusId = null
                         }
                     }
                 } else if (estado in ['RSC', 'RFR', 'RCT']) {

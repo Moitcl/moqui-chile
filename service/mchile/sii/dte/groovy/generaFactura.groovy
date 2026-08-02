@@ -649,15 +649,15 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
 }
 
-// Liquidación 43: add comisiones (Neto + IVA + Exento) to MntTotal. The <Comisiones> block
-// reports these separately, but MntTotal must include them for invoice-balance consistency.
-if (tipoDte == '43' && comisionesList && totalInvoice != null) {
-    BigDecimal comisionesAporte = (comisionesList.sum {
+// Liquidación 43: the <Comisiones> block is reported separately and must NOT be folded into
+// <Totales>/<MntTotal>. SII (HED-2-260) requires MntTotal = MntNeto + MntExe + IVA; the invoice
+// grand total does include the comisiones, so they are reconciled against invoice.invoiceTotal
+// below, not added to the emitted MntTotal.
+BigDecimal comisionesAporte = 0
+if (tipoDte == '43' && comisionesList) {
+    comisionesAporte = (comisionesList.sum {
         ((it.valorComisionNeto ?: 0) as BigDecimal) + ((it.valorComisionIva ?: 0) as BigDecimal) + ((it.valorComisionExento ?: 0) as BigDecimal)
     } ?: 0) as BigDecimal
-    if (comisionesAporte != 0) {
-        totalInvoice = (totalInvoice as BigDecimal) + comisionesAporte
-    }
 }
 
 // Factura de Compra (Ftdt-46) and NCs that reference one: per SII formula
@@ -675,7 +675,9 @@ if (impuestoRetenido && tipoDte in ['46', '61'] && totalInvoice != null) {
 if (invoice) {
     // For export DTEs in foreign currency, totalInvoice is the foreign-currency MntTotal but
     // invoice.invoiceTotal is in CLP. Compare against the CLP equivalent we accumulated instead.
-    BigDecimal totalInvoiceForCompare = totalInvoice
+    // For Liquidación 43 the invoice grand total includes the comisiones (excluded from the emitted
+    // MntTotal per SII HED-2-260), so add them back here to reconcile against invoice.invoiceTotal.
+    BigDecimal totalInvoiceForCompare = (totalInvoice as BigDecimal) + comisionesAporte
     if (tipoDte in ['110', '111', '112'] && totalExentoClp != null) {
         totalInvoiceForCompare = ((totalExentoClp ?: 0) as BigDecimal) - ((descuentoGlobalExentoClp ?: 0) as BigDecimal) + ((recargoGlobalExentoClp ?: 0) as BigDecimal)
     }
