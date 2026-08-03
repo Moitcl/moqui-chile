@@ -19,6 +19,50 @@ ResourceReference[] DTEList = new ResourceReference[documentIdList.size()]
 
 docNumberByType = [:]
 dteEvList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", "in", documentIdList).list()
+
+// Order DTEs referenced-first: whenever a DTE in this envío references another DTE in the same
+// envío, the referenced document must be emitted before the referencing one (SII processes a
+// SetDTE in document order; otherwise REF-3-750 "DTE Referenciado no recibido"). Stable Kahn's
+// algorithm seeded in original PK order so reference-free envíos keep their original sequence.
+if (dteEvList.size() > 1) {
+    dteByKey = [:]
+    dteEvList.each { dte ->
+        dteByKey["${dte.fiscalTaxDocumentTypeEnumId}:${dte.fiscalTaxDocumentNumber}".toString()] = dte
+    }
+    // dependencies[thisDocId] = set of in-envío docIds it references (must precede it)
+    dependencies = [:]
+    dteEvList.each { dte ->
+        deps = [] as Set
+        refRows = ec.entity.find("mchile.dte.ReferenciaDte")
+            .condition("fiscalTaxDocumentId", dte.fiscalTaxDocumentId)
+            .condition("referenciaTypeEnumId", "RefDteTypeFiscalTaxDocument").list()
+        refRows.each { ref ->
+            refKey = "${ref.fiscalTaxDocumentTypeEnumId}:${ref.folio}".toString()
+            refDte = dteByKey[refKey]
+            if (refDte != null && refDte.fiscalTaxDocumentId != dte.fiscalTaxDocumentId)
+                deps.add(refDte.fiscalTaxDocumentId)
+        }
+        dependencies[dte.fiscalTaxDocumentId] = deps
+    }
+    remaining = new ArrayList(dteEvList)
+    ordered = []
+    emittedIds = [] as Set
+    while (!remaining.isEmpty()) {
+        // First remaining node whose in-envío dependencies are all already emitted (stable).
+        pick = remaining.find { d -> dependencies[d.fiscalTaxDocumentId].every { emittedIds.contains(it) } }
+        if (pick == null) {
+            // Cycle among the remaining nodes: keep them in their original order, do not loop forever.
+            ec.logger.warn("Ciclo de referencias detectado entre DTEs del envío; se mantiene el orden original para los restantes: ${remaining.collect { it.fiscalTaxDocumentId }}")
+            ordered.addAll(remaining)
+            break
+        }
+        ordered.add(pick)
+        emittedIds.add(pick.fiscalTaxDocumentId)
+        remaining.remove(pick)
+    }
+    dteEvList = ordered
+}
+
 dteList = []
 issuerPartyId = null
 receiverPartyId = (rutReceptor == '60803000-K' ? 'CL_SII' : null)

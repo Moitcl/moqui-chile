@@ -51,10 +51,16 @@
                 <econdition field-name="referenciaTypeEnumId" value="RefDteTypeFiscalTaxDocument"/>
                 <econdition field-name="issuerPartyIdValue" from="dte.issuerPartyIdValue"/>
                 <econdition field-name="fiscalTaxDocumentTypeEnumId" operator="in" from="modifyingTypes.keySet()"/>
-                <select-field field-name="folio,referenciaTypeEnumId,fiscalTaxDocumentTypeEnumId,fiscalTaxDocumentId"/>
+                <select-field field-name="folio,referenciaTypeEnumId,fiscalTaxDocumentTypeEnumId,fiscalTaxDocumentId,statusId,sentAuthStatusId"/>
             </entity-find>
             <set field="totalModificationAmount" from="0 as BigDecimal"/>
             <iterate list="referenceList" entry="reference">
+                <!-- Ignore superseded / dead modifiers: an old (blocked, cancelled, not-issued) or an
+                     SII-rejected document does not modify the referenced DTE. Only currently-valid modifiers
+                     count, so a freshly regenerated set is never polluted by the folios it replaced. -->
+                <if condition="reference.statusId in ['Ftd-Blocked', 'Ftd-NotIssued', 'Ftd-Cancelled'] || reference.sentAuthStatusId == 'Ftd-SentAuthRejected'">
+                    <continue/>
+                </if>
                 <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAttributes" value-field="referenceAttributes" auto-field-map="reference"/>
                 <if condition="!referenceAttributes"><continue/></if>
                 <set field="multiplier" from="modifyingTypes[reference.fiscalTaxDocumentTypeEnumId]"/>

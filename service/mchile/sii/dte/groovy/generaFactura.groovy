@@ -382,6 +382,25 @@ if (tipoDte in ['33', '46', '43']) {
         totalExento = 0
         totalExentoRounded = 0
     }
+    // Factura de Compra (Ftdt-46) ND de anulación (Ftdt-56) que referencia una NC/FC con cambio de
+    // sujeto: el comprador retiene el IVA. Espeja la ruta 46/61 — fijar <IVA> al monto retenido para
+    // que MntTotal = MntNeto + IVA − ImptoReten = MntNeto (misma base neta que la NC anulada).
+    if (impuestoRetenido && tipoDte == '56') {
+        BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
+        if (retencionTotal > 0) {
+            totalIva = retencionTotal
+            skipIvaMismatchCalculation = true
+            // SII HED-2-300: marcador de retención por línea para que el total de retención del detalle
+            // cuadre con el <ImptoReten> del header. Solo líneas afectas (omitir IndExe).
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
+        }
+    }
     totalDescuentos = detMap.totalDescuentos
 } else if (tipoDte == '52') {
     // Guía de Despacho Electrónica
@@ -580,7 +599,7 @@ if (generarXmlMontosBrutos) {
 if (totalIva == null) {
     // Skip default-to-calculatedIva for export DTEs (no IVA) and Ftdt-46/61 under full retention
     // (IVA is reported separately in <ImptoReten>, not in <Totales>/<IVA>).
-    boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61'])
+    boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61', '56'])
     if (!(tipoDte in ['110', '111', '112']) && !retentionMode)
         totalIva = calculatedIva
 } else if (!skipIvaMismatchCalculation && (totalIva - calculatedIva) > 0) {
@@ -664,7 +683,7 @@ if (tipoDte == '43' && comisionesList) {
 //     MntTotal = MntNeto + IVA + MntExe − Σ ImptoReten.MontoImp
 // the retention is subtracted from MntTotal. Because we set totalIva = retentionTotal above,
 // the net effect leaves totalInvoice at MntNeto + MntExe (the buyer's payable).
-if (impuestoRetenido && tipoDte in ['46', '61'] && totalInvoice != null) {
+if (impuestoRetenido && tipoDte in ['46', '61', '56'] && totalInvoice != null) {
     BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
     if (retencionTotal != 0) {
         totalInvoice = (totalInvoice as BigDecimal) - retencionTotal
