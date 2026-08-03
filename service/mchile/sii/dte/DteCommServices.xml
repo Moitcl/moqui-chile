@@ -718,21 +718,28 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="isUnknown" from="false"/>
             <if condition="contextoType == 'documento'"><then>
                 <script><![CDATA[
+                    // Fourth element = isAccepted: the document was registered and ACCEPTED by the SII.
+                    // DNK/FNA/FAN/EMP are true rejections. TMD/TMC/MMD/MMC/AND/ANC are NOT rejections — the
+                    // document is accepted and valid; a SUBSEQUENT Nota de Crédito/Débito modifies (texto/
+                    // montos) or annula it. Reporting them as accepted keeps the per-DTE "Verificar SII" from
+                    // flipping an accepted-then-annulled document to Rejected; the modification itself is
+                    // tracked separately in FiscalTaxDocumentAttributes.modificationStatusId (and the glosa is
+                    // recorded in the status change reason). FAU is a no-status-change (not received yet).
                     def docMap = [
-                        DNK:['Ftd-SentAuthRejected','1','Documento Recibido por el SII pero Datos NO Coinciden con los registrados'],
-                        FAU:[null,'3','Documento No Recibido por el SII'],
-                        FNA:['Ftd-SentAuthRejected','4','Documento No Autorizado'],
-                        FAN:['Ftd-SentAuthRejected','5','Documento Anulado'],
-                        EMP:['Ftd-SentAuthRejected','6','Empresa no autorizada a Emitir Documentos Tributarios Electrónicos'],
-                        TMD:['Ftd-SentAuthRejected','10','Existe Nota de Debito que Modifica Texto Documento'],
-                        TMC:['Ftd-SentAuthRejected','11','Existe Nota de Crédito que Modifica Textos Documento'],
-                        MMD:['Ftd-SentAuthRejected','12','Existe Nota de Debito que Modifica Montos Documento'],
-                        MMC:['Ftd-SentAuthRejected','13','Existe Nota de Crédito que Modifica Montos Documento'],
-                        AND:['Ftd-SentAuthRejected','14','Existe Nota de Debito que Anula Documento'],
-                        ANC:['Ftd-SentAuthRejected','15','Existe Nota de Crédito que Anula Documento']
+                        DNK:['Ftd-SentAuthRejected','1','Documento Recibido por el SII pero Datos NO Coinciden con los registrados', false],
+                        FAU:[null,'3','Documento No Recibido por el SII', false],
+                        FNA:['Ftd-SentAuthRejected','4','Documento No Autorizado', false],
+                        FAN:['Ftd-SentAuthRejected','5','Documento Anulado', false],
+                        EMP:['Ftd-SentAuthRejected','6','Empresa no autorizada a Emitir Documentos Tributarios Electrónicos', false],
+                        TMD:['Ftd-SentAuthAccepted','10','Existe Nota de Debito que Modifica Texto Documento', true],
+                        TMC:['Ftd-SentAuthAccepted','11','Existe Nota de Crédito que Modifica Textos Documento', true],
+                        MMD:['Ftd-SentAuthAccepted','12','Existe Nota de Debito que Modifica Montos Documento', true],
+                        MMC:['Ftd-SentAuthAccepted','13','Existe Nota de Crédito que Modifica Montos Documento', true],
+                        AND:['Ftd-SentAuthAccepted','14','Existe Nota de Debito que Anula Documento', true],
+                        ANC:['Ftd-SentAuthAccepted','15','Existe Nota de Crédito que Anula Documento', true]
                     ]
                     if (code == 'DOK') { isAccepted = true; sentAuthStatusId = 'Ftd-SentAuthAccepted' }
-                    else if (docMap.containsKey(code)) { def m = docMap[code]; sentAuthStatusId = m[0]; expectedErrorCode = m[1]; changeReasonDetail = m[2] }
+                    else if (docMap.containsKey(code)) { def m = docMap[code]; sentAuthStatusId = m[0]; expectedErrorCode = m[1]; changeReasonDetail = m[2]; isAccepted = m[3] }
                     else { isUnknown = true }
                 ]]></script>
             </then><else-if condition="contextoType == 'envio'">
@@ -763,8 +770,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="glosaError"/>
             <parameter name="status"/>
             <parameter name="numeroAtencion"/>
+            <parameter name="accepted" type="Boolean">
+                <description>True when the SII considers the document accepted/registered — including the codes
+                             that report a later modifying/annulling nota (TMD/TMC/MMD/MMC/AND/ANC), which carry a
+                             non-zero ERR_CODE but are NOT rejections. Callers (the "Verificar SII" transitions)
+                             MUST branch on this, not on errorCode=='0', so an accepted-then-annulled document is
+                             shown as accepted-with-modification rather than an error.</description>
+            </parameter>
         </out-parameters>
         <actions>
+            <set field="accepted" from="false" type="Boolean"/>
             <!-- Paper-read-only rule: a paper (non-electronic) document cannot be verified in the SII -->
             <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAndAttributes" value-field="dte"/>
@@ -796,6 +811,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <set field="errorCode" from="boletaVer.errorCode"/>
                     <set field="glosaError" from="boletaVer.glosaError"/>
                 </else></if>
+                <set field="accepted" from="errorCode == '0'"/>
             </then><else>
                 <service-call name="mchile.sii.dte.DteCommServices.get#Token" in-map="[dteIsProduction:dteIsProduction, partyId:dte.issuerPartyId]" out-map="tokenMap"/>
                 <set field="Token" from="tokenMap.token"/>
@@ -822,6 +838,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="status == 'DOK'"><then>
                     <if condition="errorCode != '0'"><return error="true" message="Respuesta del SII inconsistente, ESTADO ${status} y ERR_CODE ${errorCode}"/></if>
                     <set field="toSentAuthStatusId" value="Ftd-SentAuthAccepted"/>
+                    <set field="accepted" from="true"/>
                 </then><else>
                     <log level="warn" message="Respuesta del SII para documento ${fiscalTaxDocumentId}: ${glosa} (${glosaError})"/>
                     <service-call name="mchile.sii.dte.DteCommServices.get#SiiEstadoMapping"
@@ -836,6 +853,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <set field="changeReasonDetail" from="estadoMap.changeReasonDetail"/>
                         <set field="expectedErrorCode" from="estadoMap.expectedErrorCode"/>
                         <set field="toSentAuthStatusId" from="estadoMap.sentAuthStatusId"/>
+                        <set field="accepted" from="estadoMap.isAccepted"/>
                         <if condition="errorCode != expectedErrorCode"><log level="error" message="Respuesta del SII inconsistente, ESTADO ${status} y ERR_CODE ${errorCode}"/></if>
                     </else></if>
                 </else></if>
