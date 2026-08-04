@@ -1215,12 +1215,15 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="issuerOrgCheck.isOrgInternal"><then>
                 <if condition="dteEv.invoiceId">
                     <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice" auto-field-map="[invoiceId:dteEv.invoiceId]" for-update="true"/>
-                    <if condition="invoice.statusId in ['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"><then>
-                        <set field="statusId" value="InvoiceInProcess"/>
-                    </then><else>
-                        <set field="statusId" value="InvoiceReceived"/>
-                    </else></if>
-                    <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:dteEv.invoiceId, statusId:statusId]"/>
+                    <!-- La factura referenciada puede ya no existir (huérfana): no hay estado que revertir. -->
+                    <if condition="invoice != null">
+                        <if condition="invoice.statusId in ['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"><then>
+                            <set field="statusId" value="InvoiceInProcess"/>
+                        </then><else>
+                            <set field="statusId" value="InvoiceReceived"/>
+                        </else></if>
+                        <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:dteEv.invoiceId, statusId:statusId]"/>
+                    </if>
                 </if>
                 <set field="invoiceId" from="dteEv.invoiceId"/>
                 <set field="dteEv.statusId" value="Ftd-NotIssued"/>
