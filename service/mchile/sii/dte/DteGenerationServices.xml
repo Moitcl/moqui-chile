@@ -1420,17 +1420,20 @@ along with this software (see the LICENSE.md file). If not, see
                         <econdition field-name="invoiceId" from="invoiceId"/>
                         <econdition field-name="invoiceItemSeqId" from="invoiceItemEV.invoiceItemSeqId"/>
                     </entity-find>
+                    <!-- Exportación (110/111/112) va en moneda extranjera: ValorDR conserva 2 decimales
+                         (flete 57.95, seguro 5.70); en CLP se redondea a peso entero. -->
+                    <set field="dorValorScale" from="fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112'] ? 2 : 0"/>
                     <if condition="billingList"><then>
                         <entity-find-one entity-name="mantle.order.OrderItem" auto-field-map="billingList.first" value-field="orderItem"/>
                         <if condition="orderItem.sourcePercentage != null"><then>
                             <set field="valor" from="orderItem.sourcePercentage"/>
                             <set field="tipoValor" value="%"/>
                         </then><else>
-                            <set field="valor" from="(multiplier*orderItem.unitAmount*orderItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                            <set field="valor" from="(multiplier*orderItem.unitAmount*orderItem.quantity).setScale(dorValorScale, java.math.RoundingMode.HALF_UP)"/>
                             <set field="tipoValor" from="'$'"/>
                         </else></if>
                     </then><else>
-                        <set field="valor" from="(multiplier*invoiceItemEV.amount*invoiceItemEV.quantity).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                        <set field="valor" from="(multiplier*invoiceItemEV.amount*invoiceItemEV.quantity).setScale(dorValorScale, java.math.RoundingMode.HALF_UP)"/>
                         <set field="tipoValor" from="'$'"/>
                     </else></if>
                     <set field="afecto" from="!(fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112', 'Ftdt-34', 'Ftdt-41'])"/>

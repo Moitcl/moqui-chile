@@ -197,6 +197,12 @@ class MoquiDTEUtils {
                     uom = "Mtr"
                 else if (detailEntry.quantityUomId.equals('VLIQ_L'))
                     uom = "Ltr"
+                else if (detailEntry.quantityUomId.equals('VDRY_m3'))
+                    uom = "MCUB"
+                else if (detailEntry.quantityUomId.equals('OTH_pair'))
+                    uom = "PAR"
+                else if (detailEntry.quantityUomId.equals('WT_kn'))
+                    uom = "KN"
             }
             Boolean itemAfecto = null
             if (fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112'])

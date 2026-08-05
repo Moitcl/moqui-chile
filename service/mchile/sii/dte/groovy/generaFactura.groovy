@@ -240,7 +240,9 @@ if (tipoDte in ['33', '46', '43']) {
         BigDecimal foreignExento = (detMap.totalExento ?: 0) as BigDecimal
         BigDecimal clpExento = (detMap.totalExentoClp ?: 0) as BigDecimal
         if (foreignExento > 0 && clpExento > 0) {
-            BigDecimal tipoCambio = (clpExento.divide(foreignExento, 4, RoundingMode.HALF_UP)).setScale(0, RoundingMode.HALF_UP)
+            // TpoCambio admite decimales (p.ej. 914.46 CLP/USD); truncarlo a entero hace que los
+            // montos en otra moneda no cuadren con MntExe × TpoCambio en la revisión del SII.
+            BigDecimal tipoCambio = clpExento.divide(foreignExento, 2, RoundingMode.HALF_UP)
             if (totalesOtraMonedaMap == null) totalesOtraMonedaMap = [:]
             totalesOtraMonedaMap.codigo = 'PESO CL'
             totalesOtraMonedaMap.tipoCambio = tipoCambio
@@ -286,6 +288,7 @@ if (tipoDte in ['33', '46', '43']) {
     referenciaList = refMap.referenciaList
     anulaBoleta = refMap.anulaBoleta
     folioAnulaBoleta = refMap.folioAnulaBoleta
+    dteExenta = refMap.dteExenta
     if (referenciaList == null || referenciaList.size() == 0) {
         ec.message.addError("No se puede crear Nota de Crédito sin referencias")
         return
@@ -321,6 +324,18 @@ if (tipoDte in ['33', '46', '43']) {
         totalNetoRounded = 0
         totalExento = 0
         totalExentoRounded = 0
+    }
+    // Nota sobre documento exento (referencia Ftdt-34) sin contenido afecto propio: misma forma
+    // que la factura exenta — sólo MntExe y MntTotal, sin TasaIVA ni MntNeto. Una nota con forma
+    // afecta sobre un original exento es rechazada por el SII ("El Documento Original No Está
+    // Correctamente Modificado" / "Los Valores del Encabezado No Cuadran"). El guard sobre
+    // neto/IVA evita tocar notas con líneas afectas reales (dteExenta es heurístico).
+    if (dteExenta && (totalNeto ?: 0) == 0 && (totalIva ?: 0) == 0) {
+        tasaIva = null
+        totalIva = null
+        totalNeto = null
+        totalNetoRounded = null
+        if (totalExento == null) { totalExento = 0; totalExentoRounded = 0 }
     }
     // Factura de Compra (Ftdt-46) NC: buyer retains the IVA (cambio de sujeto). Mirror the 46 path —
     // set <IVA> to the retained amount so MntTotal = MntNeto + IVA − ImptoReten = MntNeto.
@@ -381,12 +396,22 @@ if (tipoDte in ['33', '46', '43']) {
     }
 
     // Si la razon es modifica texto (2) no van los montos
-    // Notas de débito son siempre afectas
     if (codRef == "2") {
         totalNeto = 0
         totalNetoRounded = 0
         totalExento = 0
         totalExentoRounded = 0
+    }
+    // Nota de débito sobre documento exento (referencia Ftdt-34, o anula de una NC exenta) sin
+    // contenido afecto propio: misma forma que la factura exenta — sólo MntExe y MntTotal, sin
+    // TasaIVA ni MntNeto. El guard sobre neto/IVA evita tocar una ND afecta real: dteExenta es
+    // heurístico (true para CUALQUIER ND que referencia una NC, ver prepareReferences).
+    if (dteExenta && (totalNeto ?: 0) == 0 && (totalIva ?: 0) == 0) {
+        tasaIva = null
+        totalIva = null
+        totalNeto = null
+        totalNetoRounded = null
+        if (totalExento == null) { totalExento = 0; totalExentoRounded = 0 }
     }
     // Factura de Compra (Ftdt-46) ND de anulación (Ftdt-56) que referencia una NC/FC con cambio de
     // sujeto: el comprador retiene el IVA. Espeja la ruta 46/61 — fijar <IVA> al monto retenido para
@@ -413,9 +438,12 @@ if (tipoDte in ['33', '46', '43']) {
     ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
         .parameters([indTrasladoEnumId: indTrasladoEnumId, invoiceId: invoiceId]).call()
     indicadorTraslado = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
-    if (tipoDespachoEnumId == null)
+    // TipoDespacho es opcional para traslado interno (IndTraslado-5): no hay despacho a un cliente,
+    // y el SII rechaza la combinación con indicadores que no corresponden.
+    if (tipoDespachoEnumId == null && indTrasladoEnumId != 'IndTraslado-5')
         ec.message.addError("No tipoDespachoEnumId for tipoDte 52 (Guía de Despacho)")
-    tipoDespacho = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: tipoDespachoEnumId, enumTypeId: 'TipoDespacho']).call().siiCode
+    if (tipoDespachoEnumId != null)
+        tipoDespacho = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: tipoDespachoEnumId, enumTypeId: 'TipoDespacho']).call().siiCode
 
     // TODO: Si la referencia es tipo fe de erratas, Monto Item puede ser 0
     originalReferenciaList = referenciaList
@@ -584,7 +612,9 @@ if (!afectoTotalsBranch && totalExento != null && ajusteExentoEmitido != 0) {
 }
 
 if (totalExento != null)
-    totalExento = ec.l10n.roundCurrency(totalExento, currencyUomId) as Integer
+    // HALF_UP, no truncar: en moneda extranjera el residuo decimal de recargos globales (p.ej.
+    // 30259.51) debe redondear a 30260 — `as Integer` trunca y el encabezado no cuadra ante el SII.
+    totalExento = ((ec.l10n.roundCurrency(totalExento, currencyUomId)) as BigDecimal).setScale(0, RoundingMode.HALF_UP).intValue()
 if (totalNetoRounded != null)
     totalNetoRounded = ec.l10n.roundCurrency(totalNetoRounded, currencyUomId) as Integer
 if (totalBrutoRounded != null)
@@ -684,10 +714,12 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
 }
 
-// Liquidación 43: the <Comisiones> block is reported separately and must NOT be folded into
-// <Totales>/<MntTotal>. SII (HED-2-260) requires MntTotal = MntNeto + MntExe + IVA; the invoice
-// grand total does include the comisiones, so they are reconciled against invoice.invoiceTotal
-// below, not added to the emitted MntTotal.
+// Liquidación 43: el validador de envío del SII (HED-2-260) computa los parciales como
+// MntNeto + MntExe + IVA SIN descontar comisiones (verificado en envío 253687296: restar
+// comisiones del MntTotal produjo RPR "Monto Total No Cuadra con Parciales" en ambos casos
+// con comisiones). El <Comisiones> se reporta aparte y NO se resta del MntTotal emitido;
+// el gran total del invoice sí incluye comisiones, por eso se reconcilian sólo en el
+// cross-check contra invoice.invoiceTotal más abajo.
 BigDecimal comisionesAporte = 0
 if (tipoDte == '43' && comisionesList) {
     comisionesAporte = (comisionesList.sum {
@@ -728,7 +760,7 @@ if (invoice) {
     }
 }
 
-totalInvoice = ec.l10n.roundCurrency(totalInvoice, currencyUomId) as Integer
+totalInvoice = ((ec.l10n.roundCurrency(totalInvoice, currencyUomId)) as BigDecimal).setScale(0, RoundingMode.HALF_UP).intValue()
 
 idDocumento = "Dte-" + ec.l10n.format(ec.user.nowTimestamp, "yyyyMMddHHmmssSSS")
 String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:ss")
@@ -989,12 +1021,16 @@ xmlBuilder.Encabezado() {
                         TotItems(aduanaMap.totalItems)
                     if (aduanaMap.totalBultos)
                         TotBultos(aduanaMap.totalBultos)
-                    aduanaTipoBultos.each { tipoBulto ->
+                    // El mapeo genérico de términos entrega aduanaTipoBultos como UN Map (un solo tipo
+                    // de bulto); normalizar a lista. CantBultos cae al TotBultos del documento cuando
+                    // no viene término propio (set de certificación: un tipo de bulto, TOTAL BULTOS).
+                    def tipoBultosEmitList = (aduanaTipoBultos instanceof Map) ? [aduanaTipoBultos] : (aduanaTipoBultos ?: [])
+                    tipoBultosEmitList.each { tipoBulto ->
                         TipoBultos {
                             if (tipoBulto.codigoTipo)
                                 CodTpoBultos(tipoBulto.codigoTipo)
-                            if (tipoBulto.cantidadBultos)
-                                CantBultos(tipoBulto.cantidadBultos)
+                            if (tipoBulto.cantidadBultos || aduanaMap.totalBultos)
+                                CantBultos(tipoBulto.cantidadBultos ?: aduanaMap.totalBultos)
                             if (tipoBulto.marcas)
                                 Marcas(tipoBulto.marcas)
                             if (tipoBulto.idContainer)
@@ -1021,7 +1057,7 @@ xmlBuilder.Encabezado() {
         if (totalNetoRounded != null)
             MntNeto(totalNetoRounded)
         if (totalExentoRounded != null)
-            MntExe(totalExentoRounded as Integer)
+            MntExe(((totalExentoRounded as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)).intValue())
         if (montoBase)
             MntBase(montoBase)
         if (montoMargenComercializacion)
@@ -1142,7 +1178,15 @@ if (detalleList) {
                 // Default to 1 when the upstream item has no quantity — SII treats missing QtyItem as 0
                 // and rejects the line with "Valor Detalle Distinto a Precio * Cantidad".
                 def emitQtyItem = (tipoDte == '43') ? detalle.cantidadDocumentosLiquidados : (detalle.quantity ?: 1)
-                QtyItem(emitQtyItem)
+                // Una línea de nota sin valor (sin precio y con MontoItem 0) — p.ej. una NC "corrige texto/giro"
+                // o una ND que anula una nota de ese tipo — no tiene nada que cuadrar. Emitir QtyItem sin PrcItem
+                // dispara la validación del SII MontoItem = QtyItem × PrcItem ("Los Valores de la Línea N del
+                // Detalle No Cuadran"). Se omite QtyItem para que la línea lleve sólo NmbItem + MontoItem=0.
+                boolean zeroValueNoteLine = tipoDte in ['56', '61'] &&
+                        (detalle.priceItem == null || detalle.priceItem == 0 || detalle.priceItem == "0") &&
+                        (detalle.montoItem == null || (detalle.montoItem as BigDecimal) == 0)
+                if (!zeroValueNoteLine)
+                    QtyItem(emitQtyItem)
                 detalle.subcantidad.each { subcant ->
                     SubCantidad {
                         SubQty(subcant.quantity)
@@ -1158,21 +1202,12 @@ if (detalleList) {
                 if (detalle.uom)
                     UnmdItem(detalle.uom)
                 if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0") {
-                    // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem equals
-                    // MontoItem (within rounding). PrcItem (Dec12_6Type) must be >= 0.000001; the negative
-                    // sign of a netted line (e.g. Nota de Crédito) is carried only by MontoItem (ValorType,
-                    // signed). For a negative line, omit the optional PrcItem — the line is qty=1 so MontoItem
-                    // alone is unambiguous. For other types, emit priceItem as-is.
-                    BigDecimal prcItemToEmit = detalle.priceItem as BigDecimal
-                    boolean emitPrcItem = true
-                    if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0) {
-                        if (detalle.montoItem != null && (detalle.montoItem as BigDecimal) < 0)
-                            emitPrcItem = false
-                        else
-                            prcItemToEmit = (prcItemToEmit.abs() / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
-                    }
-                    if (emitPrcItem)
-                        PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
+                    // Liquidación 43: las líneas agrupan documentos (cantidad + total de línea); un precio
+                    // unitario es un dato que el set no especifica y la revisión SII rechaza cada línea que
+                    // lo lleva ("Los Valores de la Línea N del Detalle No Cuadran") — nunca emitir PrcItem.
+                    // Para otros tipos, emitir priceItem tal cual.
+                    if (tipoDte != '43')
+                        PrcItem((detalle.priceItem as BigDecimal).setScale(6, java.math.RoundingMode.FLOOR))
                 }
                 if (detalle.otraMoneda)
                     OtrMnda {
