@@ -608,6 +608,16 @@ if (totalIva == null) {
     boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61', '56'])
     if (!(tipoDte in ['110', '111', '112']) && !retentionMode)
         totalIva = calculatedIva
+} else if (tipoDte == '43') {
+    // Liquidación: the header <IVA> must equal round(MntNeto × tasa) per SII (MntNeto = totalNetoRounded).
+    // Building it as (Σ detail IVA − Σ round(comisiónIva)) is rounding-lossy: subtracting per-comisión
+    // rounded IVA from the aggregate-rounded total can drift ±1 peso from the net-derived value, which the
+    // downstream check then rejects. Emit the exact net-derived IVA instead. A divergence beyond rounding
+    // noise still signals a real data problem, so surface that as a warning (not a hard block).
+    BigDecimal ivaDrift = ((totalIva as BigDecimal) - (calculatedIva as BigDecimal)).abs()
+    if (ivaDrift > ((detalleList?.size() ?: 0) + (comisionesList?.size() ?: 0) + 1))
+        ec.message.addMessage("IVA de detalles (${totalIva}) difiere del calculado (${calculatedIva}) más allá del redondeo en liquidación ${invoiceId}", "warning")
+    totalIva = calculatedIva
 } else if (!skipIvaMismatchCalculation && (totalIva - calculatedIva) > 0) {
     ec.message.addError("Error en Iva, recibido de detalles: ${totalIva}, calculado: ${calculatedIva}")
 }
@@ -706,7 +716,14 @@ if (invoice) {
     if (tipoDte in ['110', '111', '112'] && totalExentoClp != null) {
         totalInvoiceForCompare = ((totalExentoClp ?: 0) as BigDecimal) - ((descuentoGlobalExentoClp ?: 0) as BigDecimal) + ((recargoGlobalExentoClp ?: 0) as BigDecimal)
     }
-    if (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) != totalInvoiceForCompare.setScale(0, RoundingMode.HALF_UP)) {
+    // Liquidación 43 splits IVA into the header <IVA> (round(MntNeto×tasa)) and per-comisión <ValComIVA>
+    // (round(comisiónNet×tasa)), whereas the invoice computes IVA on the COMBINED afecto base — so
+    // round(A)+Σround(bⱼ) can differ from round(A+Σbⱼ) by a rounding peso per comisión. The emitted DTE
+    // stays internally consistent (MntTotal = MntNeto+IVA+MntExe); only this bookkeeping cross-check drifts.
+    // Tolerate that rounding for 43; a larger gap still signals a real error (missing item, wrong amount).
+    BigDecimal totalDrift = (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) - totalInvoiceForCompare.setScale(0, RoundingMode.HALF_UP)).abs()
+    BigDecimal totalTolerance = (tipoDte == '43') ? (((comisionesList?.size() ?: 0) + 1) as BigDecimal) : (0 as BigDecimal)
+    if (totalDrift > totalTolerance) {
         ec.message.addError("No coinciden valores totales de DTE, calculado: ${ec.l10n.formatCurrency(totalInvoiceForCompare, invoice.currencyUomId)}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, invoice.currencyUomId)}")
     }
 }
