@@ -890,8 +890,12 @@ xmlBuilder.Encabezado() {
             Extranjero{
                 if (receptorExtranjero.idValue)
                     NumId(receptorExtranjero.idValue)
-                if (receptorExtranjero.nacionalidad)
-                    Nacionalidad(receptorExtranjero.nacionalidad)
+                // Nacionalidad = código SII del país receptor (del set/aduana), no el countryGeoId del party
+                // receptor. En certificación el receptor es fijo (Panamá) pero el set indica el país destino
+                // (Venezuela/Alemania); además <Nacionalidad> espera el código SII, no un geoId. Debe ser
+                // consistente con <CodPaisRecep>.
+                if (aduanaMap?.codigoPaisReceptor || receptorExtranjero.nacionalidad)
+                    Nacionalidad(aduanaMap?.codigoPaisReceptor ?: receptorExtranjero.nacionalidad)
                 if (receptorExtranjero.tipoDocumento)
                     TipoDocID(receptorExtranjero.tipoDocumento)
                 if (receptorExtranjero.idAdicional)
