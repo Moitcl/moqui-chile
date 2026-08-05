@@ -156,13 +156,13 @@ documentEvList.each { EntityValue dte ->
     }
     contraparte = ec.entity.find("mantle.party.PartyDetail").condition("partyId", partyIdContraparte).one()
     doc.razonSocialContraparte = contraparte.taxOrganizationName ?: ec.resource.expand('PartyNameOnlyTemplate', null, contraparte)
-    doc.montoExento = dte.montoExento
-    tot.montoExento = (tot.montoExento ?: 0) + (dte.montoExento ?: 0)
-    doc.montoNeto = dte.montoNeto
-    tot.montoNeto = (tot.montoNeto ?: 0) + (dte.montoNeto ?: 0)
-    doc.montoIva = (dte.montoIVARecuperable ?:0) + (dte.montoIVANoRecuperable ?: 0) + (dte.montoIVAUsoComun ?: 0) + (dte.montoIVAActivoFijo ?: 0)
-    tot.montoNeto = (tot.montoNeto ?: 0) + doc.montoIva
-    doc.montoTotal = (doc.montoNeto ?: 0) + (doc.montoExento ?: 0) + doc.montoIva
+    doc.montoExento = ((dte.montoExento ?: 0) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    tot.totalMontoExento = (tot.totalMontoExento ?: 0) + doc.montoExento
+    doc.montoNeto = ((dte.montoNeto ?: 0) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    tot.totalMontoNeto = (tot.totalMontoNeto ?: 0) + doc.montoNeto
+    doc.montoIva = (((dte.montoIVARecuperable ?:0) + (dte.montoIVANoRecuperable ?: 0) + (dte.montoIVAUsoComun ?: 0) + (dte.montoIVAActivoFijo ?: 0)) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    tot.totalMontoIva = (tot.totalMontoIva ?: 0) + doc.montoIva
+    doc.montoTotal = doc.montoNeto + doc.montoExento + doc.montoIva
     tot.totalMontoTotal = (tot.totalMontoTotal ?: 0) + doc.montoTotal
     if (dte.montoIVARecuperable > 0) {
         if (dte.fiscalTaxDocumentTypeEnumId in compraDteTypeList) {
