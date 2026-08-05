@@ -290,7 +290,9 @@ if (tipoDte in ['33', '46', '43']) {
         ec.message.addError("No se puede crear Nota de Crédito sin referencias")
         return
     }
-    codRef = referenciaList[0].codigo
+    // Read codRef from the document reference, not the SET reference (TpoDocRef=SET, no codRef) which
+    // sorts first for certification DTEs. Falls back to the first reference when there is no SET ref.
+    codRef = (referenciaList.find { it.tipoDocumento != 'SET' } ?: referenciaList[0])?.codigo
 
     Map<String, Object> detMap = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, "InvoiceItem", codRef as Integer, issuerPartyId, preciosIncluyenIva, generarXmlMontosBrutos, vatTaxRate)
     detalleList = detMap.detalleList
@@ -349,7 +351,9 @@ if (tipoDte in ['33', '46', '43']) {
         ec.message.addError("No se puede crear Nota de Débito sin referencias")
         return
     }
-    codRef = referenciaList[0].codigo
+    // Read codRef from the document reference, not the SET reference (TpoDocRef=SET, no codRef) which
+    // sorts first for certification DTEs. Falls back to the first reference when there is no SET ref.
+    codRef = (referenciaList.find { it.tipoDocumento != 'SET' } ?: referenciaList[0])?.codigo
 
     Map<String, Object> detMap = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, "DebitoItem", codRef as Integer, issuerPartyId, preciosIncluyenIva, generarXmlMontosBrutos, vatTaxRate)
     detalleList = detMap.detalleList
@@ -367,7 +371,9 @@ if (tipoDte in ['33', '46', '43']) {
     }
 
     if (codRef == "1") {
-        referenciaNoNC = referenciaList.find { it.tipoDocumento != '61' }
+        // Ignore the SET reference (TpoDocRef=SET, certification set membership) — only the document
+        // reference determines what an anula ND may reference (a Nota de Crédito).
+        referenciaNoNC = referenciaList.find { it.tipoDocumento != '61' && it.tipoDocumento != 'SET' }
         if (referenciaNoNC) {
             ec.message.addError("Una Nota de Débito de Anulación solamente puede anular una Nota de Crédito")
             return
