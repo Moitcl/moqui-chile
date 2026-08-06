@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="migrate" noun="ReferenciaFolioLeadingZeros">
+        <implements service="moqui.migrate.BackgroundMigrationServices.execute#BackgroundMigrationBatch"/>
+        <description>Background-migration batch (implements execute#BackgroundMigrationBatch; driven by
+            runBackgroundMigrationScheduler.groovy). Canonicaliza folios de referencia numéricos con ceros a la izquierda
+            ya persistidos (ej. '00681297' -> '681297') y re-procesa el documento referido para recalcular su
+            modificationStatusId / modificationAmount.
+
+            Por qué background y no synchronous: el conjunto afectado es grande (del orden de ~10k referencias
+            RefDteTypeFiscalTaxDocument con ceros a la izquierda en producción) y cada una dispara
+            process#ModificationReferencesForDte; ejecutarlo inline en el arranque bloquearía el readiness del pod por
+            minutos y no es checkpointeable. Además, al ser una migración por-pod-en-boot (MigrationToolFactory) evitaría
+            el problema de despacho Hazelcast, PERO a este volumen el costo de arranque no es aceptable — el modo
+            background (batcheado, throttled, checkpointeado, no-bloqueante) es el correcto. La EECA
+            ReferenciaDteNormalizeFolio (misma entrega) normaliza en la ESCRITURA; esta migración corrige el backlog.
+
+            Cursor por referenciaId (checkpoint.lastReferenciaId), no offset: cada batch re-selecciona
+            folio LIKE '0%' AND referenciaId > cursor ORDER BY referenciaId LIMIT batchSize. Las filas numéricas
+            canonicalizadas salen del predicado folio LIKE '0%'; las filas de folio NO numérico (referencias a OC /
+            contrato con folio alfanumérico) se saltan pero el cursor avanza sobre ellas, de modo que ni se re-procesan
+            ni estancan el scheduler (remainingCount decrece estrictamente cada batch). Idempotente: en una BD ya migrada
+            (o recién cargada, baselineable=Y) el primer batch trae 0 filas y retorna finished=true.
+
+            authenticate queda en el default (true): una invocación anónima directa se rechaza; el scheduler anónimo
+            puede llamarla porque corre bajo un frame loggedInAnonymous.</description>
+        <out-parameters>
+            <!-- Per-batch observability (la interfaz aporta processedCount/failedCount/remainingCount/checkpoint/finished/actionCounts) -->
+            <parameter name="reprocessedCount" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <script><![CDATA[
+                import org.moqui.entity.EntityCondition
+
+                String lastId = checkpoint?.lastReferenciaId
+                def query = ec.entity.find("mchile.dte.ReferenciaDte")
+                        .condition("folio", EntityCondition.LIKE, "0%")
+                        .disableAuthz()
+                if (lastId) query.condition("referenciaId", EntityCondition.GREATER_THAN, lastId)
+                def batch = query.orderBy("referenciaId").limit(batchSize as int).list()
+
+                int normalized = 0
+                int reprocessed = 0
+                int failed = 0
+                String newLastId = lastId
+                for (ref in batch) {
+                    newLastId = ref.referenciaId as String   // advance the cursor over EVERY row (numeric or not)
+                    String raw = ref.folio
+                    String trimmed = raw?.trim()
+                    if (!trimmed || !(trimmed ==~ /\d+/)) continue     // alphanumeric folio (OC / contrato) — nothing to fix
+                    String canonical = trimmed.replaceFirst(/^0+(?=\d)/, '')
+                    if (canonical == raw) continue                     // already canonical (e.g. "0")
+                    try {
+                        def one = ec.service.sync().name("migrate.MoquiChile.V1_5_10-ReferenciaFolioLeadingZeros-MigrationServices.fix#ReferenciaFolioLeadingZerosOne")
+                                .parameters([referenciaId: ref.referenciaId, canonical: canonical])
+                                .requireNewTransaction(true).disableAuthz().call()
+                        if (ec.message.hasError()) {
+                            ec.logger.warn("Migration ReferenciaFolioLeadingZeros: fix of referenciaId ${ref.referenciaId} failed: ${ec.message.getErrorsString()}")
+                            ec.message.clearErrors()
+                            failed++
+                        } else {
+                            normalized++
+                            if (one?.reprocessed) reprocessed++
+                        }
+                    } catch (Exception e) {
+                        ec.logger.warn("Migration ReferenciaFolioLeadingZeros: fix of referenciaId ${ref.referenciaId} threw: ${e.message}")
+                        ec.message.clearErrors()
+                        failed++
+                    }
+                }
+
+                // Remaining leading-zero rows ahead of the cursor (strictly decreases each batch that returns rows).
+                def remQuery = ec.entity.find("mchile.dte.ReferenciaDte")
+                        .condition("folio", EntityCondition.LIKE, "0%")
+                        .disableAuthz()
+                if (newLastId) remQuery.condition("referenciaId", EntityCondition.GREATER_THAN, newLastId)
+                long remaining = remQuery.count()
+
+                processedCount = normalized
+                failedCount = failed
+                reprocessedCount = reprocessed
+                remainingCount = remaining as BigDecimal
+                finished = (batch.size() < (batchSize as int))
+                checkpoint = newLastId ? [lastReferenciaId: newLastId] : checkpoint
+                actionCounts = [normalized: normalized, reprocessed: reprocessed, failed: failed]
+            ]]></script>
+        </actions>
+    </service>
+
+    <service verb="fix" noun="ReferenciaFolioLeadingZerosOne">
+        <description>Per-document unit of migrate#ReferenciaFolioLeadingZeros, called once per reference in its OWN
+            transaction (requireNewTransaction) so a bad historical document fails alone without rolling back the batch.
+            Canonicaliza el folio y — si la referencia es RefDteTypeFiscalTaxDocument — re-procesa el documento referido
+            (mismo criterio de resolución que check#DteModificationReferences: número + emisor + tipo referido). El
+            re-proceso corre en ESTA misma transacción, por lo que ve el folio ya canonicalizado (read-your-writes) al
+            hacer el match en process#ModificationReferencesForDte.</description>
+        <in-parameters>
+            <parameter name="referenciaId" required="true"/>
+            <parameter name="canonical" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="reprocessed" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <set field="reprocessed" from="false"/>
+            <entity-find-one entity-name="mchile.dte.ReferenciaDte" value-field="ref"/>
+            <if condition="!ref"><return/></if>
+
+            <if condition="ref.folio != canonical">
+                <set field="ref.folio" from="canonical"/>
+                <entity-update value-field="ref"/>
+            </if>
+
+            <if condition="ref.referenciaTypeEnumId == 'RefDteTypeFiscalTaxDocument' &amp;&amp; ref.fiscalTaxDocumentTypeEnumId">
+                <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="refDoc">
+                    <field-map field-name="fiscalTaxDocumentId" from="ref.fiscalTaxDocumentId"/>
+                </entity-find-one>
+                <if condition="refDoc?.issuerPartyIdValue">
+                    <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="referenced">
+                        <field-map field-name="fiscalTaxDocumentNumber" from="canonical as Integer"/>
+                        <field-map field-name="issuerPartyIdValue" from="refDoc.issuerPartyIdValue"/>
+                        <field-map field-name="fiscalTaxDocumentTypeEnumId" from="ref.fiscalTaxDocumentTypeEnumId"/>
+                    </entity-find-one>
+                    <if condition="referenced">
+                        <service-call name="mchile.sii.dte.DteModificationRegistrationServices.process#ModificationReferencesForDte"
+                                      in-map="[fiscalTaxDocumentId:referenced.fiscalTaxDocumentId, checkPositiveModifiedTotal:false]"/>
+                        <set field="reprocessed" from="true"/>
+                    </if>
+                </if>
+            </if>
+        </actions>
+    </service>
+
+</services>
