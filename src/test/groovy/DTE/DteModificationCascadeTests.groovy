@@ -695,4 +695,48 @@ class DteModificationCascadeTests extends Specification {
         "OC-0012"    || "OC-0012"
         null         || null
     }
+
+    def "009 - on-update EECA canonicalizes folio without a read-only-reload error"() {
+        given: "a reference created with a clean folio"
+        String ncDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+            fiscalTaxDocumentNumber: 2011,
+            amount: 1000.0
+        ])
+        String refId = createDteReferenceRawFolio(ncDteId, "Ftdt-33", "5000")
+
+        when: "the reference is UPDATEd with a leading-zero folio (fires the run-before on-update EECA)"
+        ec.service.sync().name("update#mchile.dte.ReferenciaDte")
+            .parameters([referenciaId: refId, folio: "0005000"]).disableAuthz().call()
+
+        then: "no read-only EntityException, and the folio is canonicalized on the update path too"
+        !ec.message.hasError()
+        ec.entity.find("mchile.dte.ReferenciaDte").condition("referenciaId", refId).one().folio == "5000"
+
+        cleanup:
+        logger.info("Test 009 completed: ref ${refId}")
+    }
+
+    def "010 - updating a non-folio field on a reference is unaffected by the on-update EECA"() {
+        given: "a reference (mirrors DteGenerationServices update#ReferenciaDte on an existing row)"
+        String ncDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+            fiscalTaxDocumentNumber: 2012,
+            amount: 1000.0
+        ])
+        String refId = createDteReferenceRawFolio(ncDteId, "Ftdt-33", "6000")
+
+        when: "a non-folio field is updated"
+        ec.service.sync().name("update#mchile.dte.ReferenciaDte")
+            .parameters([referenciaId: refId, razonReferencia: "updated reason"]).disableAuthz().call()
+
+        then: "the update succeeds and folio is preserved (no read-only-reload failure)"
+        !ec.message.hasError()
+        def r = ec.entity.find("mchile.dte.ReferenciaDte").condition("referenciaId", refId).one()
+        r.razonReferencia == "updated reason"
+        r.folio == "6000"
+
+        cleanup:
+        logger.info("Test 010 completed: ref ${refId}")
+    }
 }
