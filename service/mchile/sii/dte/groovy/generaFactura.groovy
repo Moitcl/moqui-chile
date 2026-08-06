@@ -714,17 +714,21 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
 }
 
-// Liquidación 43: el validador de envío del SII (HED-2-260) computa los parciales como
-// MntNeto + MntExe + IVA SIN descontar comisiones (verificado en envío 253687296: restar
-// comisiones del MntTotal produjo RPR "Monto Total No Cuadra con Parciales" en ambos casos
-// con comisiones). El <Comisiones> se reporta aparte y NO se resta del MntTotal emitido;
-// el gran total del invoice sí incluye comisiones, por eso se reconcilian sólo en el
-// cross-check contra invoice.invoiceTotal más abajo.
+// Liquidación 43: fórmula MntTotal = MntNeto + MntExe + IVA − (ValComNeto + ValComExe +
+// ValComIVA), PERO el validador de envío sólo la aplica si <Totales> lleva el bloque
+// <Comisiones> con esos totales (DTE_v10.xsd: Totales/Comisiones antes de MntTotal). Sin él,
+// computa parciales = Neto+Exe+IVA y restar produce RPR HED-2-260 (envío 253687296); con el
+// MntTotal sin restar, la revisión del set rechaza el encabezado (envíos 253686604/253687526).
+// Emitir ambos: los totales de comisiones en <Totales> y el MntTotal descontado.
 BigDecimal comisionesAporte = 0
 if (tipoDte == '43' && comisionesList) {
     comisionesAporte = (comisionesList.sum {
         ((it.valorComisionNeto ?: 0) as BigDecimal) + ((it.valorComisionIva ?: 0) as BigDecimal) + ((it.valorComisionExento ?: 0) as BigDecimal)
     } ?: 0) as BigDecimal
+    totalesComisiones = [
+        valorNeto: ((comisionesList.sum { (it.valorComisionNeto ?: 0) as BigDecimal } ?: 0) as BigDecimal),
+        valorExento: ((comisionesList.sum { (it.valorComisionExento ?: 0) as BigDecimal } ?: 0) as BigDecimal),
+        valorIva: ((comisionesList.sum { (it.valorComisionIva ?: 0) as BigDecimal } ?: 0) as BigDecimal)]
 }
 
 // Factura de Compra (Ftdt-46) and NCs that reference one: per SII formula
@@ -759,6 +763,11 @@ if (invoice) {
         ec.message.addError("No coinciden valores totales de DTE, calculado: ${ec.l10n.formatCurrency(totalInvoiceForCompare, invoice.currencyUomId)}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, invoice.currencyUomId)}")
     }
 }
+
+// Liquidación 43 con comisiones: descontar del MntTotal (ver fórmula arriba; requiere que
+// <Totales> lleve el bloque <Comisiones> — emitido vía totalesComisiones).
+if (tipoDte == '43' && comisionesAporte != 0 && totalInvoice != null)
+    totalInvoice = (totalInvoice as BigDecimal) - comisionesAporte
 
 totalInvoice = ((ec.l10n.roundCurrency(totalInvoice, currencyUomId)) as BigDecimal).setScale(0, RoundingMode.HALF_UP).intValue()
 
