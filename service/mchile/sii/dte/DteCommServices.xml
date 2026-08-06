@@ -1080,6 +1080,31 @@ along with this software (see the LICENSE.md file). If not, see
                             hasError = true
                             newStatusId = null
                         }
+                        // RPR (aceptado con reparos): la consulta por DTE responde DOK ("Datos Coinciden")
+                        // sin distinguir reparos — el conteo por tipo del envío es la única señal aquí.
+                        // Si TODOS los informados de un tipo traen reparo, degradar sus DOK-aceptados a
+                        // AcceptedWithDiscrepancies; con reparo parcial no es atribuible por folio (queda el
+                        // WARN con los candidatos). En ambos casos el envío queda ProcessedWithDiscrepancy
+                        // para no reportar un envío con reparos como limpio (visto: 110-76514104-205, RPR
+                        // HED-2-804 marcado Accepted por el DOK per-DTE, envío 253688684).
+                        statsPorTipoSii.each { tipoSii, st ->
+                            if ((st.reparos ?: 0) > 0) {
+                                if (newStatusId == 'Ftde-Processed') newStatusId = 'Ftde-ProcessedWithDiscrepancy'
+                                tipoEnumRow = ec.entity.find("moqui.basic.Enumeration")
+                                    .condition("enumTypeId", "FiscalTaxDocumentType").condition("enumCode", tipoSii).one()
+                                tipoDtesAceptados = recheck.findAll { it.fiscalTaxDocumentTypeEnumId == tipoEnumRow?.enumId
+                                    && it.sentAuthStatusId == 'Ftd-SentAuthAccepted' }
+                                if (st.reparos == st.informados) {
+                                    tipoDtesAceptados.each { dteRep ->
+                                        dteRep.sentAuthStatusId = 'Ftd-SentAuthAcceptedWithDiscrepancies'
+                                        dteRep.update()
+                                    }
+                                    ec.logger.warn("Envío ${envio.envioId} tipo ${tipoSii}: los ${st.reparos} informados traen reparo; marcados AcceptedWithDiscrepancies")
+                                } else {
+                                    ec.logger.warn("Envío ${envio.envioId} tipo ${tipoSii}: ${st.reparos} reparo(s) no atribuible(s) por folio entre ${tipoDtesAceptados*.fiscalTaxDocumentId}; revisar el Resultado de Validación del SII")
+                                }
+                            }
+                        }
                     }
                 } else if (estado in ['RSC', 'RFR', 'RCT']) {
                     estadoDescriptionMap = [RSC:'Rechazado por Schema', RFR:'Rechazado por Error en Firma', RCT:'Rechazado por Carátula']

@@ -20,10 +20,15 @@ ResourceReference[] DTEList = new ResourceReference[documentIdList.size()]
 docNumberByType = [:]
 dteEvList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("fiscalTaxDocumentId", "in", documentIdList).list()
 
+// Preserve the caller's documentIdList order: an IN-query .list() returns DB/PK order, discarding the
+// order the caller passed. The certification send passes the SET/caso delivery order, and the SII Set
+// de Pruebas rule requires the documents "en el mismo orden en que le fueron entregados" — so honor it.
+dteEvList = documentIdList.collect { id -> dteEvList.find { it.fiscalTaxDocumentId == id } }.findAll { it != null }
+
 // Order DTEs referenced-first: whenever a DTE in this envío references another DTE in the same
 // envío, the referenced document must be emitted before the referencing one (SII processes a
 // SetDTE in document order; otherwise REF-3-750 "DTE Referenciado no recibido"). Stable Kahn's
-// algorithm seeded in original PK order so reference-free envíos keep their original sequence.
+// algorithm seeded in the caller's order so an already-in-order envío (caso order) is left untouched.
 if (dteEvList.size() > 1) {
     dteByKey = [:]
     dteEvList.each { dte ->

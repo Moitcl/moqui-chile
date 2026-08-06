@@ -722,6 +722,20 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
 // Emitir ambos: los totales de comisiones en <Totales> y el MntTotal descontado.
 BigDecimal comisionesAporte = 0
 if (tipoDte == '43' && comisionesList) {
+    // El SII calcula el IVA de comisiones sobre la base neta AGREGADA; la suma de IVAs
+    // redondeados por línea puede diferir en ±1 (caso 4996530-3: 140+376=516 vs
+    // round(2713×0.19)=515 → "Valores del Encabezado No Cuadran"). Ajustar la línea de mayor
+    // IVA para que la suma por línea coincida con el agregado.
+    BigDecimal comIvaAggregate = (((comisionesList.sum { (it.valorComisionNeto ?: 0) as BigDecimal } ?: 0) as BigDecimal) * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+    BigDecimal comIvaPerLineSum = (comisionesList.sum { (it.valorComisionIva ?: 0) as BigDecimal } ?: 0) as BigDecimal
+    BigDecimal comIvaDiff = comIvaAggregate - comIvaPerLineSum
+    if (comIvaDiff != 0) {
+        def comIvaTarget = comisionesList.findAll { it.valorComisionIva != null }.max { (it.valorComisionIva as BigDecimal).abs() }
+        if (comIvaTarget != null) {
+            comIvaTarget.valorComisionIva = (comIvaTarget.valorComisionIva as BigDecimal) + comIvaDiff
+            ec.logger.info("Liquidación: ValComIVA ajustado en ${comIvaDiff} peso(s) para cuadrar con el IVA agregado de comisiones")
+        }
+    }
     comisionesAporte = (comisionesList.sum {
         ((it.valorComisionNeto ?: 0) as BigDecimal) + ((it.valorComisionIva ?: 0) as BigDecimal) + ((it.valorComisionExento ?: 0) as BigDecimal)
     } ?: 0) as BigDecimal
