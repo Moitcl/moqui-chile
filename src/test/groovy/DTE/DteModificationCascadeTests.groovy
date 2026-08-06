@@ -18,6 +18,10 @@ import java.sql.Timestamp
  *
  * Test Chain: Original Invoice (Ftdt-33) -> NC (Ftdt-61) -> ND (Ftdt-56)
  *
+ * Also covers reference-folio matching when the modifying document's FolioRef carries leading zeros
+ * (e.g. '0001006' -> factura 1006): the ReferenciaDteNormalizeFolio EECA canonicalizes the stored folio so
+ * process#ModificationReferencesForDte still associates the modifier to the original invoice (ticket 103490).
+ *
  * Following Moqui test patterns with proper isolation and cleanup.
  */
 class DteModificationCascadeTests extends Specification {
@@ -314,6 +318,30 @@ class DteModificationCascadeTests extends Specification {
     }
 
     /**
+     * Helper to create a DTE reference with a raw (verbatim) folio string, e.g. one carrying leading
+     * zeros as delivered in a third party's FolioRef. Returns the created referenciaId so the caller
+     * can assert on how the folio was persisted (the ReferenciaDteNormalizeFolio EECA canonicalizes it).
+     */
+    private String createDteReferenceRawFolio(String fromDteId, String toTypeEnumId, String rawFolio) {
+        def fromDte = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", fromDteId)
+            .one()
+
+        def result = ec.service.sync().name("create#mchile.dte.ReferenciaDte")
+            .parameters([
+                fiscalTaxDocumentId: fromDteId,
+                referenciaTypeEnumId: "RefDteTypeFiscalTaxDocument",
+                fiscalTaxDocumentTypeEnumId: toTypeEnumId,
+                rutEmisorFolio: fromDte.issuerPartyIdValue,
+                folio: rawFolio,
+                codigoReferenciaEnumId: "MCHRefDteCodeAnula"
+            ]).disableAuthz().call()
+
+        logger.info("Created reference from DTE ${fromDteId} to ${toTypeEnumId} raw folio '${rawFolio}'")
+        return result.referenciaId
+    }
+
+    /**
      * Helper method to call the modification processing service
      */
     private void callProcessModificationReferences(String fiscalTaxDocumentId) {
@@ -590,5 +618,81 @@ class DteModificationCascadeTests extends Specification {
 
         cleanup:
         logger.info("Test 005 completed: Invoice ${invoiceDteId}, NC1 ${nc1DteId}, ND ${ndDteId}, NC2 ${nc2DteId}")
+    }
+
+    def "006 - NC whose FolioRef carries leading zeros still fully revokes the referenced Invoice"() {
+        given: "original Invoice folio 1006 with amount 100000"
+        String invoiceDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+            fiscalTaxDocumentNumber: 1006,
+            amount: 100000.0
+        ])
+
+        and: "NC folio 2008 amount 100000 referencing the Invoice with a zero-padded FolioRef '0001006'"
+        String ncDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+            fiscalTaxDocumentNumber: 2008,
+            amount: 100000.0
+        ])
+        String refId = createDteReferenceRawFolio(ncDteId, "Ftdt-33", "0001006")
+
+        expect: "the ReferenciaDteNormalizeFolio EECA canonicalized the stored folio (leading zeros stripped)"
+        def storedRef = ec.entity.find("mchile.dte.ReferenciaDte").condition("referenciaId", refId).one()
+        storedRef.folio == "1006"
+
+        when: "processing NC modification references"
+        callProcessModificationReferences(ncDteId)
+
+        then: "Invoice is FtdmsRevoked with modificationAmount -100000 despite the original leading zeros"
+        def invoiceAttrs = getDteAttributes(invoiceDteId)
+        invoiceAttrs.modificationStatusId == "FtdmsRevoked"
+        invoiceAttrs.modificationAmount == -100000.0
+
+        cleanup:
+        logger.info("Test 006 completed: Invoice ${invoiceDteId}, NC ${ncDteId}")
+    }
+
+    def "007 - NC whose FolioRef carries leading zeros applies a partial modification"() {
+        given: "original Invoice folio 1007 with amount 100000"
+        String invoiceDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+            fiscalTaxDocumentNumber: 1007,
+            amount: 100000.0
+        ])
+
+        and: "NC folio 2009 amount 40000 referencing the Invoice with FolioRef '00001007'"
+        String ncDteId = createTestDte([
+            fiscalTaxDocumentTypeEnumId: "Ftdt-61",
+            fiscalTaxDocumentNumber: 2009,
+            amount: 40000.0
+        ])
+        createDteReferenceRawFolio(ncDteId, "Ftdt-33", "00001007")
+
+        when: "processing NC modification references"
+        callProcessModificationReferences(ncDteId)
+
+        then: "Invoice is FtdmsModified with modificationAmount -40000"
+        def invoiceAttrs = getDteAttributes(invoiceDteId)
+        invoiceAttrs.modificationStatusId == "FtdmsModified"
+        invoiceAttrs.modificationAmount == -40000.0
+
+        cleanup:
+        logger.info("Test 007 completed: Invoice ${invoiceDteId}, NC ${ncDteId}")
+    }
+
+    def "008 - reference folio normalization strips leading zeros only for numeric folios"() {
+        expect: "numeric folios are canonicalized; alphanumeric and null folios are preserved"
+        ec.service.sync().name("mchile.sii.dte.DteReferenceServices.normalize#ReferenciaFolio")
+            .parameters([folio: input]).disableAuthz().call().folio == expected
+
+        where:
+        input        || expected
+        "00681297"   || "681297"
+        "681297"     || "681297"
+        " 0042 "     || "42"
+        "0"          || "0"
+        "000"        || "0"
+        "OC-0012"    || "OC-0012"
+        null         || null
     }
 }
