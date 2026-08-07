@@ -248,7 +248,7 @@ if (existingDteList) {
 
             if (dte.sentRecStatusId in ['Ftd-ReceiverAck', 'Ftd-ReceiverAccept']) {
                 if (isDuplicated) {
-                    ec.logger.warn("Contenido existe, DTE está aprobado, enviando aceptación")
+                    ec.logger.warn("Contenido existe, DTE ya está aprobado; duplicado no procesado (no se reenvía aceptación)")
                     estadoRecepDte = 0
                     recepDteGlosa = 'ACEPTADO OK'
                     sentRecStatusId = 'Ftde-DuplicateNotProcessed'
