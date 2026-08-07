@@ -130,7 +130,14 @@ while (line != null) {
                           'TIPO DE BULTO', 'TOTAL BULTOS', 'FLETE', 'SEGURO', 'PAIS RECEPTOR Y PAIS DESTINO', 'REFERENCIA', 'DESCUENTO LINEA # 1', 'NACIONALIDAD']) {
                 if (currentDocument.terms == null)
                     currentDocument.terms = [:]
-                currentDocument.terms[campo] = valor
+                if (campo == 'REFERENCIA') {
+                    // Un caso de exportación puede llevar VARIAS líneas REFERENCIA (p.ej. DUS + AWB); acumularlas
+                    // en lista para no colapsarlas en una sola clave del Map.
+                    if (!(currentDocument.terms.REFERENCIA instanceof List)) currentDocument.terms.REFERENCIA = []
+                    currentDocument.terms.REFERENCIA.add(valor)
+                } else {
+                    currentDocument.terms[campo] = valor
+                }
             } else {
                 currentSet.unprocessedLines.add("${lineNumber}: ${line}")
                 globalUnprocessedLineCount++

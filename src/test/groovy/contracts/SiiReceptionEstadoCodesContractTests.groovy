@@ -100,20 +100,22 @@ class SiiReceptionEstadoCodesContractTests extends Specification {
 
     def "documentoEstadoMapsToDeclaredSentAuth"() {
         when: "each acted-on document ESTADO code is resolved through the canonical finder"
-        // DOK is the lone accept; FAU is a no-status-change; the rest map to Ftd-SentAuthRejected
-        // with a fixed expectedErrorCode. Each tuple is [expectedSentAuthStatusId, expectedErrorCode].
+        // DOK is the lone clean accept; FAU is a no-status-change; DNK/FNA/FAN/EMP are true rejections.
+        // TMD/TMC/MMD/MMC/AND/ANC are ACCEPTED-with-modification (the doc is valid at the SII; a later NC/ND
+        // modifies/annula it) — isAccepted=true, sentAuthStatusId=Ftd-SentAuthAccepted. Each tuple is
+        // [expectedSentAuthStatusId, expectedErrorCode, expectedIsAccepted].
         Map<String, List> expected = [
-                DNK: ['Ftd-SentAuthRejected', '1'],
-                FAU: [null, '3'],
-                FNA: ['Ftd-SentAuthRejected', '4'],
-                FAN: ['Ftd-SentAuthRejected', '5'],
-                EMP: ['Ftd-SentAuthRejected', '6'],
-                TMD: ['Ftd-SentAuthRejected', '10'],
-                TMC: ['Ftd-SentAuthRejected', '11'],
-                MMD: ['Ftd-SentAuthRejected', '12'],
-                MMC: ['Ftd-SentAuthRejected', '13'],
-                AND: ['Ftd-SentAuthRejected', '14'],
-                ANC: ['Ftd-SentAuthRejected', '15']
+                DNK: ['Ftd-SentAuthRejected', '1', false],
+                FAU: [null, '3', false],
+                FNA: ['Ftd-SentAuthRejected', '4', false],
+                FAN: ['Ftd-SentAuthRejected', '5', false],
+                EMP: ['Ftd-SentAuthRejected', '6', false],
+                TMD: ['Ftd-SentAuthAccepted', '10', true],
+                TMC: ['Ftd-SentAuthAccepted', '11', true],
+                MMD: ['Ftd-SentAuthAccepted', '12', true],
+                MMC: ['Ftd-SentAuthAccepted', '13', true],
+                AND: ['Ftd-SentAuthAccepted', '14', true],
+                ANC: ['Ftd-SentAuthAccepted', '15', true]
         ]
 
         List mismatches = []
@@ -124,13 +126,13 @@ class SiiReceptionEstadoCodesContractTests extends Specification {
         if (dok.sentAuthStatusId != 'Ftd-SentAuthAccepted') mismatches.add("DOK sentAuthStatusId=${dok.sentAuthStatusId} (expected Ftd-SentAuthAccepted)".toString())
         if (dok.isUnknown != false) mismatches.add("DOK isUnknown=${dok.isUnknown} (expected false)".toString())
 
-        // Rejected / no-change codes.
+        // Rejected / accepted-with-modification / no-change codes.
         expected.each { code, tuple ->
             Map m = mapping('documento', code)
             if (m.sentAuthStatusId != tuple[0]) mismatches.add("${code} sentAuthStatusId=${m.sentAuthStatusId} (expected ${tuple[0]})".toString())
             if (m.expectedErrorCode != tuple[1]) mismatches.add("${code} expectedErrorCode=${m.expectedErrorCode} (expected ${tuple[1]})".toString())
             if (m.isUnknown != false) mismatches.add("${code} isUnknown=${m.isUnknown} (expected false)".toString())
-            if (m.isAccepted != false) mismatches.add("${code} isAccepted=${m.isAccepted} (expected false)".toString())
+            if (m.isAccepted != tuple[2]) mismatches.add("${code} isAccepted=${m.isAccepted} (expected ${tuple[2]})".toString())
             // changeReasonDetail (glosa) is non-null for every mapped non-DOK code.
             if (m.changeReasonDetail == null) mismatches.add("${code} changeReasonDetail is null (expected non-null glosa)".toString())
         }

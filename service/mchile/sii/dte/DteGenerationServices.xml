@@ -58,6 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="guiaExportacionMap" type="Map"/>
             <parameter name="transporteMap" type="Map"/>
             <parameter name="aduanaMap" type="Map"/>
+            <!-- Sin declarar, el in-map filtra el grupo de términos y el DTE sale sin <TipoBultos> -->
+            <parameter name="aduanaTipoBultos" type="Map"/>
             <parameter name="condicionesComercialesExportacionMap" type="Map"/>
             <parameter name="forceIva" type="BigDecimal"/>
             <parameter name="preciosIncluyenIva" type="Boolean" default="false">
@@ -135,6 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="guiaExportacionMap" type="Map"/>
             <parameter name="transporteMap" type="Map"/>
             <parameter name="aduanaMap" type="Map"/>
+            <!-- Sin declarar, el in-map filtra el grupo de términos y el DTE sale sin <TipoBultos> -->
+            <parameter name="aduanaTipoBultos" type="Map"/>
             <parameter name="condicionesComercialesExportacionMap" type="Map"/>
             <parameter name="forceIva" type="BigDecimal"/>
             <parameter name="preciosIncluyenIva" type="Boolean" default="false">
@@ -148,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <description>Tipo de formato para generar PDF (valores válidos: 'carta', 'rollo57mm', 'rollo80mm')</description>
             </parameter>
             <parameter name="skipIvaMismatchCalculation" type="Boolean" default="false"/>
+            <parameter name="indicadorServicio"/>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -251,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="draft" type="Boolean" default="false"/>
             <parameter name="skipSalesTaxCalculation" type="Boolean" default="false"/>
             <parameter name="skipIvaMismatchCalculation" type="Boolean" default="false"/>
+            <parameter name="indicadorServicio"/>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -375,13 +381,16 @@ along with this software (see the LICENSE.md file). If not, see
             </then><else>
                 <!-- Create DTE -->
                 <if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-61', 'Ftdt-112']"><then>
-                    <if condition="referenciaList.size() == 0">
+                    <!-- Ignore the SET reference (Ftdt-0, certification set membership) when locating the
+                         document reference: a cert nota legitimately carries both a SET ref and the document ref. -->
+                    <set field="docReferenciaList" from="referenciaList.findAll { it.fiscalTaxDocumentTypeEnumId != 'Ftdt-0' }"/>
+                    <if condition="docReferenciaList.size() == 0">
                         <return error="true" message="No hay referencia para Nota de Crédito invoiceId ${invoiceId}"/>
                     </if>
-                    <if condition="referenciaList.size() > 1">
+                    <if condition="docReferenciaList.size() > 1">
                         <return error="true" message="Más de una referencia para Nota de Crédito invoiceId ${invoiceId}"/>
                     </if>
-                    <set field="referencia" from="referenciaList.first"/>
+                    <set field="referencia" from="docReferenciaList.first"/>
                     <set field="validReferenceTypeEnumIdMap" from="['Ftdt-61':['Ftdt-33','Ftdt-34','Ftdt-39','Ftdt-41','Ftdt-46','Ftdt-56'], 'Ftdt-112':['Ftdt-110', 'Ftdt-111']]"/>
                     <set field="validReferenceTypeEnumIdList" from="validReferenceTypeEnumIdMap[fiscalTaxDocumentTypeEnumId]"/>
                     <if condition="!(referencia.fiscalTaxDocumentTypeEnumId in validReferenceTypeEnumIdList)">
@@ -420,13 +429,16 @@ along with this software (see the LICENSE.md file). If not, see
                                 razonReferencia:referencia.razonReferencia]"/>
                     </if>
                 </then><else-if condition="fiscalTaxDocumentTypeEnumId in ['Ftdt-56', 'Ftdt-111']">
-                    <if condition="referenciaList.size() == 0">
+                    <!-- Ignore the SET reference (Ftdt-0, certification set membership) when locating the
+                         document reference: a cert nota legitimately carries both a SET ref and the document ref. -->
+                    <set field="docReferenciaList" from="referenciaList.findAll { it.fiscalTaxDocumentTypeEnumId != 'Ftdt-0' }"/>
+                    <if condition="docReferenciaList.size() == 0">
                         <return error="true" message="No existen referencias para Nota de Débito invoiceId ${invoiceId}"/>
                     </if>
-                    <if condition="referenciaList.size() > 1">
+                    <if condition="docReferenciaList.size() > 1">
                         <return error="true" message="Existe más de una referencia para Nota de Débito invoiceId ${invoiceId}"/>
                     </if>
-                    <set field="referencia" from="referenciaList.first"/>
+                    <set field="referencia" from="docReferenciaList.first"/>
                     <set field="validReferenceTypeEnumIdMap" from="['Ftdt-56':['Ftdt-33','Ftdt-34','Ftdt-39','Ftdt-41','Ftdt-61'], 'Ftdt-111':['Ftdt-110', 'Ftdt-112']]"/>
                     <set field="validReferenceTypeEnumIdList" from="validReferenceTypeEnumIdMap[fiscalTaxDocumentTypeEnumId]"/>
                     <if condition="!(referencia.fiscalTaxDocumentTypeEnumId in validReferenceTypeEnumIdList)">
@@ -893,6 +905,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fechaEmision" type="java.sql.Timestamp" default="ec.user.nowTimestamp" format="dd-MM-yyyy"/>
             <parameter name="checkAcceptedBySii" type="Boolean" default="true"/>
             <parameter name="copyItemsFromReference" type="Boolean" default-value="false"/>
+            <parameter name="codigoReferenciaEnumId">
+                <description>codRef explícito para la referencia (MCHRefDteCode Anula/CorrigeTexto/CorrigeMonto).
+                             Si se omite, generate#DteFromInvoice lo determina por diferencia de monto.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="originalInvoiceId"/>
@@ -933,7 +949,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="fecha" from="ec.l10n.format(dte.date, 'yyyy-MM-dd')"/>
             <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:dte.receiverPartyId]" out-map="receiverRut"/>
             <set field="referenceMap" from="[invoiceId:invoiceId, fiscalTaxDocumentTypeEnumId:dte.fiscalTaxDocumentTypeEnumId, folio:dte.fiscalTaxDocumentNumber, fecha:fecha,
-                 rutEmisorFolio:dte.issuerPartyIdValue, razonReferencia:razonReferencia, referenceTypeEnumId:'RefDteTypeInvoice']"/>
+                 rutEmisorFolio:dte.issuerPartyIdValue, codigoReferenciaEnumId:codigoReferenciaEnumId, razonReferencia:razonReferencia, referenceTypeEnumId:'RefDteTypeInvoice']"/>
             <service-call name="mchile.sii.dte.DteReferenceServices.add#InvoiceReference" in-map="referenceMap"/>
             <if condition="copyItemsFromReference">
                 <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="itemList">
@@ -1188,6 +1204,8 @@ along with this software (see the LICENSE.md file). If not, see
             </entity-find>
             <iterate list="envioList" entry="dteEnvio">
                 <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="envio" auto-field-map="dteEnvio" for-update="true"/>
+                <!-- Enlace DteEnvioFiscalTaxDocument huérfano (el DteEnvio ya no existe): no hay envío que cancelar ni que impida el borrado. -->
+                <if condition="envio != null">
                 <if condition="envio.statusId in ['Ftde-Created', 'Ftde-Failed', 'Ftde-ProcessFailed', 'Ftde-FailedAtReceiver']"><then>
                     <set field="envio.statusId" value="Ftde-Cancelled"/>
                     <entity-update value-field="envio"/>
@@ -1198,6 +1216,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </else-if><else>
                     <return error="true" message="No se puede eliminar DTE ${fiscalTaxDocumentId}, tiene envío asociado en estado ${envio.statusId}"/>
                 </else></if>
+                </if>
             </iterate>
             <!-- Eliminación de Referencias -->
             <entity-delete-by-condition entity-name="mchile.dte.ReferenciaDte">
@@ -1210,12 +1229,15 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="issuerOrgCheck.isOrgInternal"><then>
                 <if condition="dteEv.invoiceId">
                     <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice" auto-field-map="[invoiceId:dteEv.invoiceId]" for-update="true"/>
-                    <if condition="invoice.statusId in ['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"><then>
-                        <set field="statusId" value="InvoiceInProcess"/>
-                    </then><else>
-                        <set field="statusId" value="InvoiceReceived"/>
-                    </else></if>
-                    <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:dteEv.invoiceId, statusId:statusId]"/>
+                    <!-- La factura referenciada puede ya no existir (huérfana): no hay estado que revertir. -->
+                    <if condition="invoice != null">
+                        <if condition="invoice.statusId in ['InvoiceInProcess', 'InvoiceFinalized', 'InvoiceSent', 'InvoiceAcked', 'InvoicePmtRecvd', 'InvoiceWriteOff']"><then>
+                            <set field="statusId" value="InvoiceInProcess"/>
+                        </then><else>
+                            <set field="statusId" value="InvoiceReceived"/>
+                        </else></if>
+                        <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:dteEv.invoiceId, statusId:statusId]"/>
+                    </if>
                 </if>
                 <set field="invoiceId" from="dteEv.invoiceId"/>
                 <set field="dteEv.statusId" value="Ftd-NotIssued"/>
@@ -1402,17 +1424,20 @@ along with this software (see the LICENSE.md file). If not, see
                         <econdition field-name="invoiceId" from="invoiceId"/>
                         <econdition field-name="invoiceItemSeqId" from="invoiceItemEV.invoiceItemSeqId"/>
                     </entity-find>
+                    <!-- Exportación (110/111/112) va en moneda extranjera: ValorDR conserva 2 decimales
+                         (flete 57.95, seguro 5.70); en CLP se redondea a peso entero. -->
+                    <set field="dorValorScale" from="fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112'] ? 2 : 0"/>
                     <if condition="billingList"><then>
                         <entity-find-one entity-name="mantle.order.OrderItem" auto-field-map="billingList.first" value-field="orderItem"/>
                         <if condition="orderItem.sourcePercentage != null"><then>
                             <set field="valor" from="orderItem.sourcePercentage"/>
                             <set field="tipoValor" value="%"/>
                         </then><else>
-                            <set field="valor" from="(multiplier*orderItem.unitAmount*orderItem.quantity).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                            <set field="valor" from="(multiplier*orderItem.unitAmount*orderItem.quantity).setScale(dorValorScale, java.math.RoundingMode.HALF_UP)"/>
                             <set field="tipoValor" from="'$'"/>
                         </else></if>
                     </then><else>
-                        <set field="valor" from="(multiplier*invoiceItemEV.amount*invoiceItemEV.quantity).setScale(0, java.math.RoundingMode.HALF_UP)"/>
+                        <set field="valor" from="(multiplier*invoiceItemEV.amount*invoiceItemEV.quantity).setScale(dorValorScale, java.math.RoundingMode.HALF_UP)"/>
                         <set field="tipoValor" from="'$'"/>
                     </else></if>
                     <set field="afecto" from="!(fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112', 'Ftdt-34', 'Ftdt-41'])"/>
@@ -1461,7 +1486,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <entity-find-one entity-name="mantle.order.OrderItem" auto-field-map="billingList.first" value-field="orderItem"/>
                                 <set field="hide" from="orderItem?.hideInParent == 'Y' &amp;&amp; (first || hide)"/>
                                 <if condition="orderItem.sourcePercentage">
-                                    <if condition="hide || invoiceItem.porcentajeDescuento == orderItem.sourcePercentage"><then>
+                                    <!-- Un sub-ítem único de su tipo expone su porcentaje (→ DescuentoPct/RecargoPct)
+                                         también cuando es visible; con varios sub-ítems plegados un solo % sería
+                                         ambiguo y se omite (sólo el monto). -->
+                                    <if condition="hide || invoiceItem.porcentajeDescuento == orderItem.sourcePercentage || subitemList.count { it.itemTypeEnumId == subitem.itemTypeEnumId } == 1"><then>
                                         <set field="porcentajeDescuentoORecargo" from="orderItem.sourcePercentage"/>
                                     </then><else>
                                         <set field="porcentajeDescuentoORecargo" from="null"/>
@@ -1568,7 +1596,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="exchangeRate" from="1.0" type="BigDecimal"/>
             </then><else>
                 <service-call name="mchile.CurrencyServices.get#ExchangeRate" in-map="[fromCurrencyUomId:currencyUomId, toCurrencyUomId:'CLP',
-                                            date:ec.user.nowTimestamp]" out-map="exchMap"/>
+                                            date:ec.user.nowTimestamp, maxDaysBack:3]" out-map="exchMap"/>
                 <set field="exchangeRate" from="exchMap.value"/>
             </else></if>
             <set field="orderItemList" from="[]"/>

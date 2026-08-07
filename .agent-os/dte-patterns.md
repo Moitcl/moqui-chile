@@ -445,6 +445,37 @@ partyIdEmisor = envio.issuerPartyId ?: /* legacy fallback */ ec.entity.find("man
 `envio.issuerPartyId`'s config is exactly what stamped the envelope's `RutEmisor`, so loading
 `DteConfig` from it guarantees `rutOrganizacion` matches. (Ticket 103298.)
 
+## Envío Document Order — the SII Processes a SetDTE in DOCUMENT Order
+
+The SII processes the documents inside an EnvioDTE **in the order they appear in the SetDTE** (document
+order), referenced-first — **not** ascending document-type order. Proof: a Nota de Débito (type 56)
+referencing a Nota de Crédito (type 61, a *higher* type) in the same envío is accepted when the NC is
+emitted before it, with the forward-reference HOLD disabled — only referenced-first *document* order
+explains that. For the certification **Revisión del Set**, the SII additionally reconstructs a modified
+original's state by walking the documents **in delivery order**; the *Instructivo del Set de Pruebas*
+requires them "en el mismo orden en que le fueron entregados" (caso order).
+
+**Two silent order-loss traps in `generaEnvioDte.groovy`** (both fixed on ticket 103481):
+
+1. `dteEvList = ec.entity.find(...).condition("id","in",documentIdList).list()` returns **DB/PK order**,
+   discarding the caller's `documentIdList` order (see framework-guide "An `IN`-Condition `.list()`
+   Does NOT Preserve the Input List's Order"). Re-impose it: `documentIdList.collect { id -> byId[id] }`.
+2. A referenced-first **topological re-sort** then regrouped facturas ahead of notes. It is kept as a
+   safety net but is a **no-op on caso-order input** (caso order is already referenced-first), so feed it
+   caso order and it leaves the sequence untouched.
+
+The certification send (`moit-erp` `force#SendPendingDtes`) must therefore bundle a set's DTEs in strict
+**caso order** (`numeroAtencion`, then `seqNum` from `Invoice.referenceNumber`), and the whole set ships
+in ONE envío (HOLD disabled) so every reference is already present.
+
+**Where it bit:** two `modifica-monto` notes (a NC *and* a ND) modifying **different items of the same
+two-line factura exenta** both drew *"El Documento Original No Está Correctamente Modificado"* — the only
+scenario across all sets where two notes modify a *subset* of the same multi-line original, the case that
+needs strict delivery order to reconstruct. The note **content** (amounts, single detail line, exenta
+form, CdgItem) was correct the whole time; it was purely an envelope-ordering defect. **Rule:** for
+"No Correctamente Modificado" on a multi-line original that is only partially modified, check the envío
+delivery order **first** — do not chase note-content theories.
+
 ## Diagnosing Envío Schema Failures (`Ftd-InvalidSchema`)
 
 A DTE at `sentAuthStatusId = Ftd-InvalidSchema` ("DTE con error de schema — No puede enviarse")
