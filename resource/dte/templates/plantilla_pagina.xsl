@@ -11,6 +11,7 @@
     <xsl:param name="oficinaSII" select="'Santiago Oriente'"/>
     <xsl:param name="logo"/>
     <xsl:param name="cedible"/>
+    <xsl:param name="noFacturableWithCedible" select="'N'"/>
     <xsl:param name="numeroResolucionSii" select="'80'"/>
     <xsl:param name="fechaResolucionSii" select="'2014'"/>
     <xsl:param name="showItemNumber" select="'Y'"/>
@@ -37,6 +38,64 @@
     <xsl:decimal-format name="european" decimal-separator=',' grouping-separator='.'/>
 
     <xsl:param name="versionParam" select="'1.0'"/>
+
+    <!-- Nombre formal del tipo de documento SII (propio o referenciado). Único mapa código -> nombre. -->
+    <xsl:template name="docTypeName">
+        <xsl:param name="code"/>
+        <!-- Descripciones EXACTAS del enum FiscalTaxDocumentType (Ftdt-NN) en DteEntities.xml (fuente única).
+             Códigos de referencia sin enum (p.ej. 820) se conservan del listado SII. -->
+        <xsl:choose>
+            <xsl:when test="$code=30">Factura</xsl:when>
+            <xsl:when test="$code=32">Factura de Ventas y Servicios Exentos</xsl:when>
+            <xsl:when test="$code=33">Factura Electrónica</xsl:when>
+            <xsl:when test="$code=34">Factura Exenta Electrónica</xsl:when>
+            <xsl:when test="$code=35">Boleta</xsl:when>
+            <xsl:when test="$code=38">Boleta Exenta</xsl:when>
+            <xsl:when test="$code=39">Boleta Electrónica</xsl:when>
+            <xsl:when test="$code=40">Liquidación Factura</xsl:when>
+            <xsl:when test="$code=41">Boleta Exenta Electrónica</xsl:when>
+            <xsl:when test="$code=43">Liquidación Factura Electrónica</xsl:when>
+            <xsl:when test="$code=45">Factura de Compra</xsl:when>
+            <xsl:when test="$code=46">Factura de Compra Electrónica</xsl:when>
+            <xsl:when test="$code=47">Vale Electrónico</xsl:when>
+            <xsl:when test="$code=48">Comprobante de Pago Electrónico</xsl:when>
+            <xsl:when test="$code=50">Guía de Despacho</xsl:when>
+            <xsl:when test="$code=52">Guía de Despacho Electrónica</xsl:when>
+            <xsl:when test="$code=55">Nota de Débito</xsl:when>
+            <xsl:when test="$code=56">Nota de Débito Electrónica</xsl:when>
+            <xsl:when test="$code=60">Nota de Crédito</xsl:when>
+            <xsl:when test="$code=61">Nota de Crédito Electrónica</xsl:when>
+            <xsl:when test="$code=110">Factura de Exportación Electrónica</xsl:when>
+            <xsl:when test="$code=111">Nota de Débito Exportación Electrónica</xsl:when>
+            <xsl:when test="$code=112">Nota de Crédito Exportación Electrónica</xsl:when>
+            <xsl:when test="$code=801">Orden de Compra</xsl:when>
+            <xsl:when test="$code=802">Nota de Pedido</xsl:when>
+            <xsl:when test="$code=803">Contrato</xsl:when>
+            <xsl:when test="$code=804">Resolución</xsl:when>
+            <xsl:when test="$code=805">Proceso ChileCompra</xsl:when>
+            <xsl:when test="$code=806">Ficha ChileCompra</xsl:when>
+            <xsl:when test="$code=807">DUS</xsl:when>
+            <xsl:when test="$code=808">B/L (Conocimiento de embarque)</xsl:when>
+            <xsl:when test="$code=809">AWB (Air Way Bill)</xsl:when>
+            <xsl:when test="$code=810">MIC/DTA</xsl:when>
+            <xsl:when test="$code=811">Carta de Porte</xsl:when>
+            <xsl:when test="$code=812">Resolución del SNA donde califica Servicios de Exportación</xsl:when>
+            <xsl:when test="$code=813">Pasaporte</xsl:when>
+            <xsl:when test="$code=814">Certificado de Depósito Bolsa Prod. Chile</xsl:when>
+            <xsl:when test="$code=815">Vale de Prenda Bolsa Prod. Chile</xsl:when>
+            <xsl:when test="$code=820">Código de Inscripción en el Registro de Acuerdos con Plazo de Pago Excepcional</xsl:when>
+            <xsl:when test="$code=914">Declaración de Ingreso (DIN)</xsl:when>
+            <xsl:when test="$code='HES'">Hoja de Entrada en Servicio</xsl:when>
+            <xsl:otherwise>Documento tipo <xsl:value-of select="$code"/></xsl:otherwise>
+        </xsl:choose>
+    </xsl:template>
+
+    <!-- Mayúsculas respetando acentos del español (translate es codepoint-a-codepoint). -->
+    <xsl:template name="toUpperEs">
+        <xsl:param name="text"/>
+        <xsl:value-of select="translate($text, 'abcdefghijklmnopqrstuvwxyzáéíóúüñ', 'ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÜÑ')"/>
+    </xsl:template>
+
     <xsl:template match="/siidte:DTE/siidte:Documento | /DTE/Documento | /siidte:DTE/siidte:Liquidacion | /DTE/Liquidacion | /siidte:DTE/siidte:Exportaciones | /DTE/Exportaciones">
         <fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
             <fo:layout-master-set>
@@ -64,19 +123,7 @@
                     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
                         <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
                             <!-- Dublin Core properties go here -->
-                            <dc:title><xsl:choose>
-                                <xsl:when test="$tipo=33">Factura Electrónica</xsl:when>
-                                <xsl:when test="$tipo=34">Factura Electrónica Exenta</xsl:when>
-                                <xsl:when test="$tipo=39">Boleta Electrónica</xsl:when>
-                                <xsl:when test="$tipo=41">Boleta Electrónica Exenta</xsl:when>
-                                <xsl:when test="$tipo=52">Guía de Despacho Electrónica</xsl:when>
-                                <xsl:when test="$tipo=56">Nota de Débito Electrónica</xsl:when>
-                                <xsl:when test="$tipo=61">Nota de Crédito Electrónica</xsl:when>
-                                <xsl:when test="$tipo=110">Factura de Exportación Electrónica</xsl:when>
-                                <xsl:when test="$tipo=111">Nota de Débito Exportación Electrónica</xsl:when>
-                                <xsl:when test="$tipo=112">Nota de Crédito Exportación Electrónica</xsl:when>
-                                <xsl:otherwise>DTE tipo <xsl:value-of select="$tipo"/></xsl:otherwise>
-                            </xsl:choose> Folio <xsl:value-of select="$folio"/> RUT <xsl:value-of select="$rutEmisor"/></dc:title>
+                            <dc:title><xsl:call-template name="docTypeName"><xsl:with-param name="code" select="$tipo"/></xsl:call-template> Folio <xsl:value-of select="$folio"/> RUT <xsl:value-of select="$rutEmisor"/></dc:title>
                             <dc:creator><xsl:value-of select="$razonSocialEmisor"/></dc:creator>
                             <dc:description>Representación impresa de Documento Tributario Electrónico (DTE) de acuerdo a las definiciones del Servicio de Impuestos Internos de Chile</dc:description>
                         </rdf:Description>
@@ -127,6 +174,10 @@
     <!-- Document body: receptor + detalle + referencias + totales/TED/acuse, in the normal region-body flow.
          No absolute-position wrapper here — that is what lets FOP break the content across pages. -->
     <xsl:template name="DocumentoBody">
+                <!-- Non-facturable lines (IndExe 2 positivos / 6 negativos) feed MontoNF and the Total a Pagar. -->
+                <xsl:variable name="nfLines" select="siidte:Detalle[siidte:IndExe=2 or siidte:IndExe=6] | Detalle[IndExe=2 or IndExe=6]"/>
+                <!-- Show the itemized non-facturable box when there is room: non-cedible, or cedible with the emisor opt-in flag. -->
+                <xsl:variable name="showNoFactBox" select="boolean($nfLines) and ($cedible != 'true' or $noFacturableWithCedible = 'Y' or $noFacturableWithCedible = 'true')"/>
                 <xsl:apply-templates select="siidte:Encabezado/siidte:Receptor | Encabezado/Receptor">
                     <xsl:with-param name="fecha"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:FchEmis | Encabezado/IdDoc/FchEmis"/></xsl:with-param>
                     <xsl:with-param name="medioPago"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:MedioPago | Encabezado/IdDoc/MedioPago"/></xsl:with-param>
@@ -142,8 +193,16 @@
                                 <fo:table-body>
                                 <xsl:choose>
                                     <xsl:when test="siidte:Detalle | Detalle">
-                                        <!-- All items render and paginate naturally; no count-based cap. -->
-                                        <xsl:apply-templates select="siidte:Detalle | Detalle"/>
+                                        <!-- All items render and paginate naturally; no count-based cap.
+                                             When the non-facturable box is shown, its lines (IndExe 2|6) render there instead of here. -->
+                                        <xsl:choose>
+                                            <xsl:when test="$showNoFactBox">
+                                                <xsl:apply-templates select="siidte:Detalle[not(siidte:IndExe=2 or siidte:IndExe=6)] | Detalle[not(IndExe=2 or IndExe=6)]"/>
+                                            </xsl:when>
+                                            <xsl:otherwise>
+                                                <xsl:apply-templates select="siidte:Detalle | Detalle"/>
+                                            </xsl:otherwise>
+                                        </xsl:choose>
                                     </xsl:when>
                                     <xsl:otherwise>
                                         <fo:table-row>
@@ -196,6 +255,37 @@
                             <xsl:otherwise>
                                 <fo:block/>
                             </xsl:otherwise></xsl:choose>
+                            <xsl:if test="$showNoFactBox">
+                                <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
+                                          fox:border-radius="4pt" border-width="0.8pt" border-style="solid" margin-right="2pt">
+                                    <xsl:attribute name="border-color"><xsl:value-of select="$tableBorderColor"/></xsl:attribute>
+                                    <fo:table table-layout="fixed" width="100%">
+                                        <fo:table-column column-width="70%"/>
+                                        <fo:table-column column-width="30%"/>
+                                        <fo:table-header background-color="#eaeaea"><fo:table-row>
+                                            <fo:table-cell number-columns-spanned="2"><fo:block font-weight="bold" text-align="center" margin="2pt">Detalle No Facturable</fo:block></fo:table-cell>
+                                        </fo:table-row></fo:table-header>
+                                        <fo:table-body>
+                                            <xsl:for-each select="$nfLines">
+                                                <fo:table-row>
+                                                    <fo:table-cell text-align="left"><fo:block margin="2pt"><xsl:value-of select="siidte:NmbItem | NmbItem"/></fo:block></fo:table-cell>
+                                                    <fo:table-cell text-align="right"><fo:block margin="2pt"><xsl:choose>
+                                                        <xsl:when test="siidte:IndExe=6 or IndExe=6">-$&#160;<xsl:value-of select="format-number(siidte:MontoItem | MontoItem, '###.###','european')"/></xsl:when>
+                                                        <xsl:otherwise>$&#160;<xsl:value-of select="format-number(siidte:MontoItem | MontoItem, '###.###','european')"/></xsl:otherwise>
+                                                    </xsl:choose></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:for-each>
+                                            <fo:table-row>
+                                                <fo:table-cell border-top-width="1pt" border-top-style="solid" border-top-color="#eaeaea"><fo:block font-weight="bold" margin="2pt">Monto No Facturable</fo:block></fo:table-cell>
+                                                <fo:table-cell border-top-width="1pt" border-top-style="solid" border-top-color="#eaeaea" text-align="right"><fo:block font-weight="bold" margin="2pt"><xsl:choose>
+                                                    <xsl:when test="siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF">$&#160;<xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF, '###.###','european')"/></xsl:when>
+                                                    <xsl:otherwise>$&#160;0</xsl:otherwise>
+                                                </xsl:choose></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </fo:table-body>
+                                    </fo:table>
+                                </fo:block>
+                            </xsl:if>
                             <xsl:choose>
                                 <xsl:when test="$cedible = 'true'">
                                     <fo:block font-size="9.01pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
@@ -288,6 +378,24 @@
                                                 <xsl:otherwise>$ 0</xsl:otherwise>
                                             </xsl:choose></fo:block></fo:table-cell>
                                         </fo:table-row>
+                                        <xsl:if test="siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF">
+                                            <fo:table-row>
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt">Monto No Facturable</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
+                                        <xsl:if test="(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior) and (number(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior) != 0)">
+                                            <fo:table-row>
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt">Saldo Anterior</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
+                                        <xsl:if test="siidte:Encabezado/siidte:Totales/siidte:VlrPagar | Encabezado/Totales/VlrPagar">
+                                            <fo:table-row background-color="#eaeaea">
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt" font-size="9.01pt">Total a Pagar</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt" font-weight="bold" font-size="9.01pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:VlrPagar | Encabezado/Totales/VlrPagar, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
                                     </fo:table-body>
                                 </fo:table>
                             </fo:block>
@@ -373,20 +481,7 @@
                                     <xsl:with-param name="rut"><xsl:value-of select="siidte:RUTEmisor | RUTEmisor"/></xsl:with-param></xsl:call-template>
                                 </fo:block>
                                 <fo:block font-size="10.21pt" font-family="Helvetica, Arial, sans-serif" font-weight="bold" color="red" text-align="center">
-                                    <xsl:choose>
-                                        <xsl:when test="$tipo=33">FACTURA ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=34">FACTURA ELECTRÓNICA EXENTA</xsl:when>
-                                        <xsl:when test="$tipo=39">BOLETA ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=41">BOLETA ELECTRÓNICA EXENTA</xsl:when>
-                                        <xsl:when test="$tipo=43">LIQUIDACIÓN FACTURA ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=46">FACTURA DE COMPRA ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=52">GUIA DE DESPACHO ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=56">NOTA DE DÉBITO ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=61">NOTA DE CRÉDITO ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=110">FACTURA DE EXPORTACIÓN ELECTRÓNICA</xsl:when>
-                                        <xsl:when test="$tipo=112">NOTA DE CRÉDITO EXPORTACIÓN ELECTRÓNICA</xsl:when>
-                                        <xsl:otherwise>TIPO DTE NO SOPORTADO EN TEMPLATE XSL</xsl:otherwise>
-                                    </xsl:choose>
+                                    <xsl:call-template name="toUpperEs"><xsl:with-param name="text"><xsl:call-template name="docTypeName"><xsl:with-param name="code" select="$tipo"/></xsl:call-template></xsl:with-param></xsl:call-template>
                                 </fo:block>
                                 <fo:block font-size="10.21pt" font-family="Helvetica, Arial, sans-serif" font-weight="bold" color="red" text-align="center">N&#176;<xsl:value-of select="$folio"/></fo:block>
                             </fo:table-cell></fo:table-row></fo:table-body>
@@ -769,36 +864,7 @@
     <xsl:template match="siidte:Referencia | Referencia">
         <fo:table-row>
             <fo:table-cell text-align="left"><fo:block>
-                <xsl:choose>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=30">Factura</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=32">Factura de Venta Bienes y Servicios</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=33">Factura Electrónica</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=34">Factura Electrónica Exenta</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=35">Boleta</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=38">Boleta Exenta</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=39">Boleta Electrónica</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=52">Guía de Despacho Electrónica</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=56">Nota de Débito Electrónica</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=61">Nota de Crédito Electrónica</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=801">Orden de Compra</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=802">Nota de pedido</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=803">Contrato</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=804">Resolución</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=805">Proceso ChileCompra</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=806">Ficha ChileCompra</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=807">DUS</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=808">B/L (Conocimiento de embarque)</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=809">AWB (Air Will Bill)</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=810">MIC/DTA</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=811">Carta de Porte</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=812">Resolución del SNA donde califica Servicios de Exportación</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=813">Pasaporte</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=814">Certificado de Depósito Bolsa Prod. Chile</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=815">Vale de Prenda Bolsa Prod. Chile</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=820">Código de Inscripción en el Registro de Acuerdos con Plazo de Pago Excepcional</xsl:when>
-                    <xsl:when test="(siidte:TpoDocRef | TpoDocRef)=HES">Hoja de Entrada en Servicio (HES)</xsl:when>
-                    <xsl:otherwise>Tipo <xsl:value-of select="siidte:TpoDocRef | TpoDocRef"/></xsl:otherwise>
-                </xsl:choose>
+                <xsl:call-template name="docTypeName"><xsl:with-param name="code" select="siidte:TpoDocRef | TpoDocRef"/></xsl:call-template>
             </fo:block></fo:table-cell>
             <fo:table-cell><fo:block><xsl:value-of select="siidte:FolioRef | FolioRef"/></fo:block></fo:table-cell>
             <fo:table-cell><fo:block><xsl:value-of select="siidte:FchRef | FchRef"/></fo:block></fo:table-cell>
@@ -944,16 +1010,7 @@
         <fo:block>
             <fo:block-container top="0cm" left="0cm">
                 <fo:block font-size="12pt" font-family="Helvetica, Arial, sans-serif" font-weight="bold" space-after="8pt" language="es" hyphenate="true" color="black" text-align="left" margin-right="2pt">
-                    Adjunto a <xsl:choose>
-                    <xsl:when test="$tipo=33">Factura Electrónica</xsl:when>
-                    <xsl:when test="$tipo=34">Factura Electrónica Exenta</xsl:when>
-                    <xsl:when test="$tipo=52">Guía de Despacho Electrónica</xsl:when>
-                    <xsl:when test="$tipo=56">Nota de Débito Electrónica</xsl:when>
-                    <xsl:when test="$tipo=61">Nota de Crédito Electrónica</xsl:when>
-                    <xsl:when test="$tipo=110">Factura de Exportación Electrónica</xsl:when>
-                    <xsl:when test="$tipo=112">Nota de Crédito de Exportación Electrónica</xsl:when>
-                    <xsl:otherwise>Tipo de Documento Desconocido</xsl:otherwise>
-                </xsl:choose> folio <xsl:value-of select="$folio"/> Rut <xsl:call-template name="RutFormat"><xsl:with-param name="rut"><xsl:value-of select="/siidte:DTE/siidte:Documento/siidte:Encabezado/siidte:Emisor/siidte:RUTEmisor | /DTE/Documento/Encabezado/Emisor/RUTEmisor"/></xsl:with-param></xsl:call-template>
+                    Adjunto a <xsl:call-template name="docTypeName"><xsl:with-param name="code" select="$tipo"/></xsl:call-template> folio <xsl:value-of select="$folio"/> Rut <xsl:call-template name="RutFormat"><xsl:with-param name="rut"><xsl:value-of select="/siidte:DTE/siidte:Documento/siidte:Encabezado/siidte:Emisor/siidte:RUTEmisor | /DTE/Documento/Encabezado/Emisor/RUTEmisor"/></xsl:with-param></xsl:call-template>
                 </fo:block>
                 <xsl:if test="count(/siidte:DTE/siidte:Documento/siidte:Detalle | /DTE/Documento/Detalle) > $maxItems and $showExcessItemsInOtherPage = 'Y'">
                     <fo:block font-size="9.01pt" font-family="Helvetica, Arial, sans-serif" font-weight="bold" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left" margin-right="2pt">
