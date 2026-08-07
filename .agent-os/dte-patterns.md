@@ -493,4 +493,57 @@ consumed**. (Support 103296.)
 ### Tests
 - `src/test/groovy/DTE/DteNetBrutoEquivalenceTests.groovy` - Net/Bruto equivalence tests
 - `src/test/groovy/DTE/DteGenerationRoundingTests.groovy` - Rounding edge case tests
+
+## PDF Representation: Non-Facturable Amounts and Total a Pagar (ticket 103496)
+
+The DTE PDF templates (`resource/dte/templates/plantilla_pagina.xsl` carta,
+`plantilla_continuo.xsl` rollo) render the SII "no facturable" period fields that
+`generaFactura.groovy` already emits into the XML:
+
+- **`MontoNF`** = Σ(items with `IndExe=2`) − Σ(items with `IndExe=6`) (SII formato_dte §125).
+- **`MontoPeriodo`** = `MntTotal` + `MontoNF`; **`VlrPagar`** = amount actually charged (Total a Pagar).
+- `IndExe` values: absent/`1` = facturable (afecto/exento); `2` = no facturable (positive);
+  `6` = no facturable negative. Items 2|6 do NOT enter `MntNeto`/`MntExe`/`MntTotal`.
+
+Rendering rules (both templates):
+
+- **Totals box (right column / totals table)** — always, gated on presence: appends
+  `Monto No Facturable` (if a value), `Saldo Anterior` (if ≠0) and a bold **`Total a Pagar`**
+  (`VlrPagar`). Independent of cedible, so the amount owed is on every copy.
+- **"Detalle No Facturable" box** — itemizes the `IndExe=2|6` lines (sign-aware, `IndExe=6`
+  shown negative) with a `Monto No Facturable` subtotal. Shown when `cedible='false'`, or when
+  `cedible='true'` **and** the per-emisor `noFacturableWithCedible='Y'` flag (then stacked above
+  the ACUSE DE RECIBO box). When it shows, those lines are pulled out of the main item table;
+  when it is suppressed they stay in the main table — no line ever disappears.
+- Config flow: `PartyDteParams.noFacturableWithCedible` (`text-indicator` default `N`) →
+  `load#DteConfig` puts it in `transformParameters` → XSL param `$noFacturableWithCedible`
+  (same path as `$cedible`). Editable in the EditDteParty "Configuración Emisor DTE" form.
+  Field is auto-DDL (`default="N"` + `?: 'N'` read) → no migration for the column itself.
+
+### Centralized document-type names (`docTypeName`)
+
+Both templates define a single `docTypeName` (code → formal SII name) named template plus
+`toUpperEs` (Spanish-aware uppercase via `translate`), replacing what used to be ~4 duplicated
+`TipoDTE`/`TpoDocRef` `<xsl:choose>` maps per file (dc:title, header, references, overflow page).
+Add or correct a document-type name in ONE place per template. This fixed references rendering
+"Tipo 41" instead of "Boleta Exenta Electrónica" (the references map was missing 41/43/46/110-112).
+The literals **mirror the `FiscalTaxDocumentType` enum descriptions in `DteEntities.xml` verbatim**
+(single source of truth). The XSL can't query the DB at FOP-render time, so a type rename is a
+THREE-place change kept in sync: (1) the enum description in `DteEntities.xml`, (2) both templates'
+`docTypeName`, and (3) a `type="migration-data"` conform under `data/migrate/MoquiChile/` for
+already-provisioned DBs. Ticket 103496 did exactly this for `Ftdt-32` → "Factura de Ventas y Servicios
+Exentos" and the `Ftdt-809` typo "Air Will Bill" → "Air Way Bill" (migration
+`V1_5_13-DteDocTypeEnumConform-001`). The enum is not 1:1 with SII's verbose official names — the
+accepted short forms `34 "Factura Exenta Electrónica"` / `41 "Boleta Exenta Electrónica"` are kept
+deliberately (SII: "…no Afecta o Exenta…").
+
+### In-app help + validation
+
+- In-app help lives in **moit-utils** (MoquiChile has no doc pipeline):
+  `docs/shared/how-to/dte-no-facturables-cedible.adoc` → `docsHelp` →
+  `document/shared/how-to/dte-no-facturables-cedible.md`, wired to EditDteParty via a
+  `ScreenDocument` seed in `moit-utils/data/AAZSharedScreenDocumentData.xml` (+ migration).
+- XSL logic is quick-validated standalone with `xsltproc` (params `cedible`,
+  `noFacturableWithCedible`, `paperWidthMm`) against a sample DTE XML; full FOP render via the
+  `DtePdfMultiPageSpec` harness / `dte-corpus` in the shared tree.
 - `runtime/component/moit-erp/src/test/groovy/DTE/CrmDteGenerationTests.groovy` - CRM path half-peso tests
