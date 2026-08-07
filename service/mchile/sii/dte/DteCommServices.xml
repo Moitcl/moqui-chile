@@ -609,6 +609,25 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="enviaSII" noun="Libro" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/enviaSiiLibro.groovy">
+        <description>
+            Transporte genérico (sin DteEnvio) de un libro firmado al SII.
+            Lee el XML del libro desde contentLocation (DbResource) y lo sube a DTEUpload.
+            No crea DteEnvio, no agenda ValidaEnvioServiceJob ni marca documentos como enviados.
+        </description>
+        <in-parameters>
+            <parameter name="contentLocation" required="true"/>
+            <parameter name="organizationPartyId" required="true"/>
+            <parameter name="dteIsProduction" type="Boolean"/>
+            <parameter name="idLibro"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="trackId"/>
+            <parameter name="status"/>
+            <parameter name="glosa"/>
+        </out-parameters>
+    </service>
+
     <service verb="enviaSII" noun="EnvioBoleta" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/enviaSiiEnvioBoleta.groovy">
         <in-parameters>
             <parameter name="envioId" required="true"/>
@@ -1756,32 +1775,6 @@ TrackId Token']" type="Map"/>
             <set field="envio" from="envioList.first"/>
             <set field="envio.statusId" from="toStatusId"/>
             <entity-update value-field="envio"/>
-        </actions>
-    </service>
-
-    <service verb="inicia" noun="EnvioLibrosSii">
-        <in-parameters>
-            <parameter name="documentIds" type="List" required="true"/>
-        </in-parameters>
-        <actions>
-            <service-call name="mantle.party.PartyServices.setup#UserOrganizationInfo" out-map="context"/>
-            <if condition="!(issuerPartyId in userOrgIds)"><return error="true" message="Usuario no tiene autorización para enviar DTEs a nombre de partyId ${issuerPartyId}"/></if>
-
-            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:issuerPartyId]" out-map="context"/>
-
-            <iterate list="documentList" entry="libroEntry">
-                <set field="detailLibro" from="libroEntry instanceof List ? libroEntry : libroEntry.split('-') as List"/>
-                <set field="fiscalTaxDocumentId" from="detailLibro[0]"/>
-                <log level="warn" message="fiscalTaxDocumentId: $fiscalTaxDocumentId"/>
-                <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="libroField">
-                    <field-map field-name="fiscalTaxDocumentId" from="fiscalTaxDocumentId"/>
-                </entity-find-one>
-                <set field="xml" from="libroField.xml"/>
-
-                <service-call name="mchile.sii.dte.DteInternalServices.genera#EnvioLibro" in-map="[rutEnviador:rutEnviador, organizationPartyId:issuerPartyId, idS:'ID178', xml:xml ]" out-map="context"/>
-
-                <service-call name="mchile.sii.dte.DteCommServices.enviaSII#Envio" in-map="[envioId:envioId, organizationPartyId:issuerPartyId]" out-map="context"/>
-            </iterate>
         </actions>
     </service>
 
