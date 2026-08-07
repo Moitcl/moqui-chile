@@ -11,6 +11,7 @@
     <xsl:param name="oficinaSII" select="'Santiago Oriente'"/>
     <xsl:param name="logo"/>
     <xsl:param name="cedible"/>
+    <xsl:param name="noFacturableWithCedible" select="'N'"/>
     <xsl:param name="numeroResolucionSii" select="'80'"/>
     <xsl:param name="fechaResolucionSii" select="'2014'"/>
     <xsl:param name="showItemNumber" select="'Y'"/>
@@ -173,6 +174,10 @@
     <!-- Document body: receptor + detalle + referencias + totales/TED/acuse, in the normal region-body flow.
          No absolute-position wrapper here — that is what lets FOP break the content across pages. -->
     <xsl:template name="DocumentoBody">
+                <!-- Non-facturable lines (IndExe 2 positivos / 6 negativos) feed MontoNF and the Total a Pagar. -->
+                <xsl:variable name="nfLines" select="siidte:Detalle[siidte:IndExe=2 or siidte:IndExe=6] | Detalle[IndExe=2 or IndExe=6]"/>
+                <!-- Show the itemized non-facturable box when there is room: non-cedible, or cedible with the emisor opt-in flag. -->
+                <xsl:variable name="showNoFactBox" select="boolean($nfLines) and ($cedible != 'true' or $noFacturableWithCedible = 'Y' or $noFacturableWithCedible = 'true')"/>
                 <xsl:apply-templates select="siidte:Encabezado/siidte:Receptor | Encabezado/Receptor">
                     <xsl:with-param name="fecha"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:FchEmis | Encabezado/IdDoc/FchEmis"/></xsl:with-param>
                     <xsl:with-param name="medioPago"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:MedioPago | Encabezado/IdDoc/MedioPago"/></xsl:with-param>
@@ -188,8 +193,16 @@
                                 <fo:table-body>
                                 <xsl:choose>
                                     <xsl:when test="siidte:Detalle | Detalle">
-                                        <!-- All items render and paginate naturally; no count-based cap. -->
-                                        <xsl:apply-templates select="siidte:Detalle | Detalle"/>
+                                        <!-- All items render and paginate naturally; no count-based cap.
+                                             When the non-facturable box is shown, its lines (IndExe 2|6) render there instead of here. -->
+                                        <xsl:choose>
+                                            <xsl:when test="$showNoFactBox">
+                                                <xsl:apply-templates select="siidte:Detalle[not(siidte:IndExe=2 or siidte:IndExe=6)] | Detalle[not(IndExe=2 or IndExe=6)]"/>
+                                            </xsl:when>
+                                            <xsl:otherwise>
+                                                <xsl:apply-templates select="siidte:Detalle | Detalle"/>
+                                            </xsl:otherwise>
+                                        </xsl:choose>
                                     </xsl:when>
                                     <xsl:otherwise>
                                         <fo:table-row>
@@ -242,6 +255,37 @@
                             <xsl:otherwise>
                                 <fo:block/>
                             </xsl:otherwise></xsl:choose>
+                            <xsl:if test="$showNoFactBox">
+                                <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
+                                          fox:border-radius="4pt" border-width="0.8pt" border-style="solid" margin-right="2pt">
+                                    <xsl:attribute name="border-color"><xsl:value-of select="$tableBorderColor"/></xsl:attribute>
+                                    <fo:table table-layout="fixed" width="100%">
+                                        <fo:table-column column-width="70%"/>
+                                        <fo:table-column column-width="30%"/>
+                                        <fo:table-header background-color="#eaeaea"><fo:table-row>
+                                            <fo:table-cell number-columns-spanned="2"><fo:block font-weight="bold" text-align="center" margin="2pt">Detalle No Facturable</fo:block></fo:table-cell>
+                                        </fo:table-row></fo:table-header>
+                                        <fo:table-body>
+                                            <xsl:for-each select="$nfLines">
+                                                <fo:table-row>
+                                                    <fo:table-cell text-align="left"><fo:block margin="2pt"><xsl:value-of select="siidte:NmbItem | NmbItem"/></fo:block></fo:table-cell>
+                                                    <fo:table-cell text-align="right"><fo:block margin="2pt"><xsl:choose>
+                                                        <xsl:when test="siidte:IndExe=6 or IndExe=6">-$&#160;<xsl:value-of select="format-number(siidte:MontoItem | MontoItem, '###.###','european')"/></xsl:when>
+                                                        <xsl:otherwise>$&#160;<xsl:value-of select="format-number(siidte:MontoItem | MontoItem, '###.###','european')"/></xsl:otherwise>
+                                                    </xsl:choose></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:for-each>
+                                            <fo:table-row>
+                                                <fo:table-cell border-top-width="1pt" border-top-style="solid" border-top-color="#eaeaea"><fo:block font-weight="bold" margin="2pt">Monto No Facturable</fo:block></fo:table-cell>
+                                                <fo:table-cell border-top-width="1pt" border-top-style="solid" border-top-color="#eaeaea" text-align="right"><fo:block font-weight="bold" margin="2pt"><xsl:choose>
+                                                    <xsl:when test="siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF">$&#160;<xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF, '###.###','european')"/></xsl:when>
+                                                    <xsl:otherwise>$&#160;0</xsl:otherwise>
+                                                </xsl:choose></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </fo:table-body>
+                                    </fo:table>
+                                </fo:block>
+                            </xsl:if>
                             <xsl:choose>
                                 <xsl:when test="$cedible = 'true'">
                                     <fo:block font-size="9.01pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
@@ -334,6 +378,24 @@
                                                 <xsl:otherwise>$ 0</xsl:otherwise>
                                             </xsl:choose></fo:block></fo:table-cell>
                                         </fo:table-row>
+                                        <xsl:if test="siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF">
+                                            <fo:table-row>
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt">Monto No Facturable</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
+                                        <xsl:if test="(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior) and (number(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior) != 0)">
+                                            <fo:table-row>
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt">Saldo Anterior</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:SaldoAnterior | Encabezado/Totales/SaldoAnterior, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
+                                        <xsl:if test="siidte:Encabezado/siidte:Totales/siidte:VlrPagar | Encabezado/Totales/VlrPagar">
+                                            <fo:table-row background-color="#eaeaea">
+                                                <fo:table-cell><fo:block font-weight="bold" margin="2pt" font-size="9.01pt">Total a Pagar</fo:block></fo:table-cell>
+                                                <fo:table-cell><fo:block text-align="right" margin="2pt" font-weight="bold" font-size="9.01pt">$ <xsl:value-of select="format-number(siidte:Encabezado/siidte:Totales/siidte:VlrPagar | Encabezado/Totales/VlrPagar, '###.###','european')"/></fo:block></fo:table-cell>
+                                            </fo:table-row>
+                                        </xsl:if>
                                     </fo:table-body>
                                 </fo:table>
                             </fo:block>
