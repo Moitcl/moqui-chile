@@ -32,4 +32,26 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="assert" noun="PartyManuallyEditable">
+        <description>Guard the shared-reference-party contract: a party holding the CHLReferenceEntity role is a
+            reusable _NA_-owned reference subject (banco, mutual, aseguradora, etc.) shared across tenants, so its
+            attributes must never be edited manually from the UI. Errors when the party carries CHLReferenceEntity
+            AND the call is interactive (a web request). The DTE-import/system path (no web request) is exempt so
+            documents can keep updating razón social, giro and dirección as they arrive.</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+        </in-parameters>
+        <actions>
+            <!-- Import/system path has no web request: never block it -->
+            <if condition="ec.web == null"><return/></if>
+
+            <entity-find-one entity-name="mantle.party.PartyRole" value-field="referenceRole" disable-authz="true"
+                    auto-field-map="[partyId:partyId, roleTypeId:'CHLReferenceEntity']"/>
+            <if condition="referenceRole != null">
+                <entity-find-one entity-name="mantle.party.PartyDetail" value-field="party" disable-authz="true"/>
+                <return error="true" message="${ec.resource.expand('PartyNameOnlyTemplate', null, party)} es un sujeto de referencia compartido entre organizaciones (banco, mutual, aseguradora, etc.) y no puede editarse manualmente. Sus datos se actualizan automáticamente al recibir documentos."/>
+            </if>
+        </actions>
+    </service>
+
 </services>
