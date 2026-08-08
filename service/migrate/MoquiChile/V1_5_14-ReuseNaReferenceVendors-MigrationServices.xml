@@ -4,8 +4,8 @@
     <service verb="migrate" noun="ReuseNaReferenceVendors">
         <description>Synchronous catch-up migration for already-provisioned databases (e.g. USACH prod) that received
             the CHL reference parties (banks, mutuales, ISAPRE/FONASA, AFP, APV, CCAF, AFC, ex-reparto, etc.) from an
-            older DataBase.xml seed WITHOUT the CHLReferenceEntity marker role and the Supplier/Vendor roles that make
-            them selectable in the DTE vendor/receptor pickers. Those DBs only ever receive migrations, never a fresh
+            older DataBase.xml seed WITHOUT the CHLReferenceEntity marker role that makes them selectable in the DTE
+            vendor/receptor pickers. Those DBs only ever receive migrations, never a fresh
             seed reload, so this migration reproduces the seed change (MoquiChile/data/DataBase.xml, same ticket).
 
             Steps, all idempotent (skip-if-present):
@@ -14,7 +14,7 @@
             (2) for every mantle.party.Party owned by _NA_ or with a null ownerPartyId that carries at least one
                 reference role (CHLBank, CentralBank, CHLMutual, CHLExInstReparto, CHLAfc, CHLCCAF, CHLHealthInsurance +
                 its descendants CHLIsapre/CHLFonasa/..., CHLAfp, CHLApv + its descendants CHLApvAfp/CHLApvSegVida/...),
-                create the missing CHLReferenceEntity, Supplier and Vendor PartyRole rows;
+                create the missing CHLReferenceEntity marker PartyRole row;
             (3) reindex the affected parties into the mantle_party OpenSearch index the pickers query (see below).
 
             Why synchronous (default executionMode), not background: the affected set is the fixed seed catalog
@@ -41,7 +41,7 @@
         </out-parameters>
         <actions>
             <!-- (1) RoleType + l10n + parentTypeId catch-up (the PartyRole FK below needs CHLReferenceEntity to exist) -->
-            <service-call name="migrate.MoquiChile.V1_5_13-ReuseNaReferenceVendors-MigrationServices.ensure#ReferenceEntityRoleType"
+            <service-call name="migrate.MoquiChile.V1_5_14-ReuseNaReferenceVendors-MigrationServices.ensure#ReferenceEntityRoleType"
                           transaction="force-new"/>
 
             <set field="referenceRootRoleList" from="['CHLBank', 'CentralBank', 'CHLMutual', 'CHLExInstReparto',
@@ -69,7 +69,7 @@
                 <if condition="party == null"><continue/></if>
                 <if condition="party.ownerPartyId &amp;&amp; party.ownerPartyId != '_NA_'"><continue/></if>
 
-                <service-call name="migrate.MoquiChile.V1_5_13-ReuseNaReferenceVendors-MigrationServices.add#PartyMarkerRoles"
+                <service-call name="migrate.MoquiChile.V1_5_14-ReuseNaReferenceVendors-MigrationServices.add#PartyMarkerRoles"
                               in-map="[partyId:partyId]" out-map="oneResult" transaction="force-new"/>
                 <if condition="oneResult.created > 0">
                     <set field="partiesUpdated" from="partiesUpdated + 1"/>
@@ -129,7 +129,7 @@
 
     <service verb="add" noun="PartyMarkerRoles">
         <description>Per-party unit of migrate#ReuseNaReferenceVendors, run in its own transaction (force-new) so a
-            single bad party fails alone. Creates the CHLReferenceEntity, Supplier and Vendor PartyRole rows that are
+            single bad party fails alone. Creates the CHLReferenceEntity marker PartyRole row if it is
             not already present on the party.</description>
         <in-parameters>
             <parameter name="partyId" required="true"/>
@@ -139,7 +139,7 @@
         </out-parameters>
         <actions>
             <set field="created" from="0"/>
-            <iterate list="['CHLReferenceEntity', 'Supplier', 'Vendor']" entry="roleTypeId">
+            <iterate list="['CHLReferenceEntity']" entry="roleTypeId">
                 <entity-find-one entity-name="mantle.party.PartyRole" value-field="existing"
                                  auto-field-map="[partyId:partyId, roleTypeId:roleTypeId]"/>
                 <if condition="existing == null">
