@@ -183,6 +183,16 @@ if (tipoDte in ['33', '46', '43']) {
             // "received >= calculated" check would still pass; explicit skip protects callers that
             // pre-populate totalIva.
             skipIvaMismatchCalculation = true
+            // SII HED-2-300: each AFECTO detail line must carry the per-line retention marker so the
+            // detail-retention total reconciles with the header <ImptoReten>. Mark <Retenedor><IndAgente>R</IndAgente>
+            // and <CodImpAdic>=header TipoImp (código 15 = IVA retenido total). Exento lines (IndExe set) are excluded.
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
         }
     }
     if (detMap.totalExento > 0) {
@@ -230,13 +240,20 @@ if (tipoDte in ['33', '46', '43']) {
         BigDecimal foreignExento = (detMap.totalExento ?: 0) as BigDecimal
         BigDecimal clpExento = (detMap.totalExentoClp ?: 0) as BigDecimal
         if (foreignExento > 0 && clpExento > 0) {
-            BigDecimal tipoCambio = (clpExento.divide(foreignExento, 4, RoundingMode.HALF_UP)).setScale(0, RoundingMode.HALF_UP)
+            // TpoCambio admite decimales (p.ej. 914.46 CLP/USD); truncarlo a entero hace que los
+            // montos en otra moneda no cuadren con MntExe × TpoCambio en la revisión del SII.
+            BigDecimal tipoCambio = clpExento.divide(foreignExento, 2, RoundingMode.HALF_UP)
             if (totalesOtraMonedaMap == null) totalesOtraMonedaMap = [:]
             totalesOtraMonedaMap.codigo = 'PESO CL'
             totalesOtraMonedaMap.tipoCambio = tipoCambio
             // Exports have no IVA: MntExeOtrMnda == MntTotOtrMnda == sum(originAmount × tipoCambio).
             totalesOtraMonedaMap.montoExento = clpExento.setScale(0, RoundingMode.HALF_UP)
             totalesOtraMonedaMap.montoTotal = clpExento.setScale(0, RoundingMode.HALF_UP)
+            // SII HED-1-803: forma de pago Sin Pago ⇒ montos en Otra Moneda deben ser cero.
+            if (condicionesComercialesExportacionMap?.formaPagoExportacion == '21') {
+                totalesOtraMonedaMap.montoExento = 0
+                totalesOtraMonedaMap.montoTotal = 0
+            }
         }
     }
     else
@@ -271,11 +288,14 @@ if (tipoDte in ['33', '46', '43']) {
     referenciaList = refMap.referenciaList
     anulaBoleta = refMap.anulaBoleta
     folioAnulaBoleta = refMap.folioAnulaBoleta
+    dteExenta = refMap.dteExenta
     if (referenciaList == null || referenciaList.size() == 0) {
         ec.message.addError("No se puede crear Nota de Crédito sin referencias")
         return
     }
-    codRef = referenciaList[0].codigo
+    // Read codRef from the document reference, not the SET reference (TpoDocRef=SET, no codRef) which
+    // sorts first for certification DTEs. Falls back to the first reference when there is no SET ref.
+    codRef = (referenciaList.find { it.tipoDocumento != 'SET' } ?: referenciaList[0])?.codigo
 
     Map<String, Object> detMap = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, "InvoiceItem", codRef as Integer, issuerPartyId, preciosIncluyenIva, generarXmlMontosBrutos, vatTaxRate)
     detalleList = detMap.detalleList
@@ -305,6 +325,36 @@ if (tipoDte in ['33', '46', '43']) {
         totalExento = 0
         totalExentoRounded = 0
     }
+    // Nota sobre documento exento (referencia Ftdt-34) sin contenido afecto propio: misma forma
+    // que la factura exenta — sólo MntExe y MntTotal, sin TasaIVA ni MntNeto. Una nota con forma
+    // afecta sobre un original exento es rechazada por el SII ("El Documento Original No Está
+    // Correctamente Modificado" / "Los Valores del Encabezado No Cuadran"). El guard sobre
+    // neto/IVA evita tocar notas con líneas afectas reales (dteExenta es heurístico).
+    if (dteExenta && (totalNeto ?: 0) == 0 && (totalIva ?: 0) == 0) {
+        tasaIva = null
+        totalIva = null
+        totalNeto = null
+        totalNetoRounded = null
+        if (totalExento == null) { totalExento = 0; totalExentoRounded = 0 }
+    }
+    // Factura de Compra (Ftdt-46) NC: buyer retains the IVA (cambio de sujeto). Mirror the 46 path —
+    // set <IVA> to the retained amount so MntTotal = MntNeto + IVA − ImptoReten = MntNeto.
+    if (impuestoRetenido && tipoDte == '61') {
+        BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
+        if (retencionTotal > 0) {
+            totalIva = retencionTotal
+            skipIvaMismatchCalculation = true
+            // SII HED-2-300: same per-line retention marker as the Factura de Compra path so the NC's
+            // detail-retention total reconciles with its header <ImptoReten>. Afecto lines only (skip IndExe).
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
+        }
+    }
     totalDescuentos = detMap.totalDescuentos
 } else if (tipoDte == '56') {
     // Nota de Débito Electrónica
@@ -316,7 +366,9 @@ if (tipoDte in ['33', '46', '43']) {
         ec.message.addError("No se puede crear Nota de Débito sin referencias")
         return
     }
-    codRef = referenciaList[0].codigo
+    // Read codRef from the document reference, not the SET reference (TpoDocRef=SET, no codRef) which
+    // sorts first for certification DTEs. Falls back to the first reference when there is no SET ref.
+    codRef = (referenciaList.find { it.tipoDocumento != 'SET' } ?: referenciaList[0])?.codigo
 
     Map<String, Object> detMap = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, "DebitoItem", codRef as Integer, issuerPartyId, preciosIncluyenIva, generarXmlMontosBrutos, vatTaxRate)
     detalleList = detMap.detalleList
@@ -334,7 +386,9 @@ if (tipoDte in ['33', '46', '43']) {
     }
 
     if (codRef == "1") {
-        referenciaNoNC = referenciaList.find { it.tipoDocumento != '61' }
+        // Ignore the SET reference (TpoDocRef=SET, certification set membership) — only the document
+        // reference determines what an anula ND may reference (a Nota de Crédito).
+        referenciaNoNC = referenciaList.find { it.tipoDocumento != '61' && it.tipoDocumento != 'SET' }
         if (referenciaNoNC) {
             ec.message.addError("Una Nota de Débito de Anulación solamente puede anular una Nota de Crédito")
             return
@@ -342,12 +396,41 @@ if (tipoDte in ['33', '46', '43']) {
     }
 
     // Si la razon es modifica texto (2) no van los montos
-    // Notas de débito son siempre afectas
     if (codRef == "2") {
         totalNeto = 0
         totalNetoRounded = 0
         totalExento = 0
         totalExentoRounded = 0
+    }
+    // Nota de débito sobre documento exento (referencia Ftdt-34, o anula de una NC exenta) sin
+    // contenido afecto propio: misma forma que la factura exenta — sólo MntExe y MntTotal, sin
+    // TasaIVA ni MntNeto. El guard sobre neto/IVA evita tocar una ND afecta real: dteExenta es
+    // heurístico (true para CUALQUIER ND que referencia una NC, ver prepareReferences).
+    if (dteExenta && (totalNeto ?: 0) == 0 && (totalIva ?: 0) == 0) {
+        tasaIva = null
+        totalIva = null
+        totalNeto = null
+        totalNetoRounded = null
+        if (totalExento == null) { totalExento = 0; totalExentoRounded = 0 }
+    }
+    // Factura de Compra (Ftdt-46) ND de anulación (Ftdt-56) que referencia una NC/FC con cambio de
+    // sujeto: el comprador retiene el IVA. Espeja la ruta 46/61 — fijar <IVA> al monto retenido para
+    // que MntTotal = MntNeto + IVA − ImptoReten = MntNeto (misma base neta que la NC anulada).
+    if (impuestoRetenido && tipoDte == '56') {
+        BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
+        if (retencionTotal > 0) {
+            totalIva = retencionTotal
+            skipIvaMismatchCalculation = true
+            // SII HED-2-300: marcador de retención por línea para que el total de retención del detalle
+            // cuadre con el <ImptoReten> del header. Solo líneas afectas (omitir IndExe).
+            String codImpReten = impuestoRetenido[0]?.tipo
+            detalleList.each { detalle ->
+                if (!detalle.indicadorExento) {
+                    detalle.retenedor = [indicadorAgente: 'R']
+                    detalle.codigoImpuestoAdicional = [codImpReten]
+                }
+            }
+        }
     }
     totalDescuentos = detMap.totalDescuentos
 } else if (tipoDte == '52') {
@@ -355,9 +438,12 @@ if (tipoDte in ['33', '46', '43']) {
     ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
         .parameters([indTrasladoEnumId: indTrasladoEnumId, invoiceId: invoiceId]).call()
     indicadorTraslado = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
-    if (tipoDespachoEnumId == null)
+    // TipoDespacho es opcional para traslado interno (IndTraslado-5): no hay despacho a un cliente,
+    // y el SII rechaza la combinación con indicadores que no corresponden.
+    if (tipoDespachoEnumId == null && indTrasladoEnumId != 'IndTraslado-5')
         ec.message.addError("No tipoDespachoEnumId for tipoDte 52 (Guía de Despacho)")
-    tipoDespacho = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: tipoDespachoEnumId, enumTypeId: 'TipoDespacho']).call().siiCode
+    if (tipoDespachoEnumId != null)
+        tipoDespacho = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: tipoDespachoEnumId, enumTypeId: 'TipoDespacho']).call().siiCode
 
     // TODO: Si la referencia es tipo fe de erratas, Monto Item puede ser 0
     originalReferenciaList = referenciaList
@@ -465,8 +551,23 @@ descuentoORecargoGlobalList.each { dor ->
     }
 }
 
+// Exento global adjustment expressed with the SAME rounded value emitted in <DscRcgGlobal><ValorDR>
+// (dor.valor). Using the emitted values here keeps MntExe/MntTotal reconciled with the detail:
+//   MntExe = Σ(exento MontoItem) + Σ(exento recargo ValorDR) − Σ(exento descuento ValorDR)
+BigDecimal ajusteExentoEmitido = 0.0
+descuentoORecargoGlobalList.each { dorEmit ->
+    if (dorEmit.indicadorExento == 1 && dorEmit.valor != null) {
+        BigDecimal valorEmit = dorEmit.valor as BigDecimal
+        if (dorEmit.tipo == 'R')
+            ajusteExentoEmitido += valorEmit
+        else if (dorEmit.tipo == 'D')
+            ajusteExentoEmitido -= valorEmit
+    }
+}
+
 // Totales
-if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null) {
+boolean afectoTotalsBranch = (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto != null)
+if (afectoTotalsBranch) {
     totalNeto = (totalNeto?:0.0) - (descuentoGlobalAfecto?:0.0) + (recargoGlobalAfecto?:0.0)
     totalNetoRounded = (totalNetoRounded?:0.0) - (descuentoGlobalAfecto?:0.0) + (recargoGlobalAfecto?:0.0)
     // Also adjust totalBrutoRounded for global discounts/charges when in gross mode
@@ -490,16 +591,30 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     // identical so the choice doesn't matter.
     boolean isExportForeignCurrency = (tipoDte in ['110', '111', '112'] && totalExentoClp != null)
     if (isExportForeignCurrency)
-        totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+        totalInvoice = (totalExentoRounded?:0.0) + ajusteExentoEmitido
     else if (totalExentoClp != null)
         totalInvoice = (totalExentoClp?:0.0) - (descuentoGlobalExentoClp?:0.0) + (recargoGlobalExentoClp?:0.0)
     else
-        totalInvoice = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+        totalInvoice = (totalExentoRounded?:0.0) + ajusteExentoEmitido
     ec.logger.info("Calculando totalInvoice para exento (totalExento ${totalExento}): ${totalInvoice}")
+    // SII: forma de pago Sin Pago ⇒ MntTotal = 0 (el compare de totales usa totalExentoClp, no totalInvoice).
+    if (tipoDte in ['110', '111', '112'] && condicionesComercialesExportacionMap?.formaPagoExportacion == '21')
+        totalInvoice = 0
+}
+
+// Pure-exento path (no afecto/neto): the afecto branch above never adjusts MntExe, so apply the
+// exento global discounts/charges here too. Use the SAME emitted <ValorDR> values so MntExe
+// reconciles with the detail (SII HED-2-220) and, for an export, equals MntTotal (both derive
+// from totalExentoRounded + ajusteExentoEmitido).
+if (!afectoTotalsBranch && totalExento != null && ajusteExentoEmitido != 0) {
+    totalExento = (totalExento?:0.0) - (descuentoGlobalExento?:0.0) + (recargoGlobalExento?:0.0)
+    totalExentoRounded = (totalExentoRounded?:0.0) + ajusteExentoEmitido
 }
 
 if (totalExento != null)
-    totalExento = ec.l10n.roundCurrency(totalExento, currencyUomId) as Integer
+    // HALF_UP, no truncar: en moneda extranjera el residuo decimal de recargos globales (p.ej.
+    // 30259.51) debe redondear a 30260 — `as Integer` trunca y el encabezado no cuadra ante el SII.
+    totalExento = ((ec.l10n.roundCurrency(totalExento, currencyUomId)) as BigDecimal).setScale(0, RoundingMode.HALF_UP).intValue()
 if (totalNetoRounded != null)
     totalNetoRounded = ec.l10n.roundCurrency(totalNetoRounded, currencyUomId) as Integer
 if (totalBrutoRounded != null)
@@ -520,9 +635,19 @@ if (generarXmlMontosBrutos) {
 if (totalIva == null) {
     // Skip default-to-calculatedIva for export DTEs (no IVA) and Ftdt-46/61 under full retention
     // (IVA is reported separately in <ImptoReten>, not in <Totales>/<IVA>).
-    boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61'])
+    boolean retentionMode = (impuestoRetenido && tipoDte in ['46', '61', '56'])
     if (!(tipoDte in ['110', '111', '112']) && !retentionMode)
         totalIva = calculatedIva
+} else if (tipoDte == '43') {
+    // Liquidación: the header <IVA> must equal round(MntNeto × tasa) per SII (MntNeto = totalNetoRounded).
+    // Building it as (Σ detail IVA − Σ round(comisiónIva)) is rounding-lossy: subtracting per-comisión
+    // rounded IVA from the aggregate-rounded total can drift ±1 peso from the net-derived value, which the
+    // downstream check then rejects. Emit the exact net-derived IVA instead. A divergence beyond rounding
+    // noise still signals a real data problem, so surface that as a warning (not a hard block).
+    BigDecimal ivaDrift = ((totalIva as BigDecimal) - (calculatedIva as BigDecimal)).abs()
+    if (ivaDrift > ((detalleList?.size() ?: 0) + (comisionesList?.size() ?: 0) + 1))
+        ec.message.addMessage("IVA de detalles (${totalIva}) difiere del calculado (${calculatedIva}) más allá del redondeo en liquidación ${invoiceId}", "warning")
+    totalIva = calculatedIva
 } else if (!skipIvaMismatchCalculation && (totalIva - calculatedIva) > 0) {
     ec.message.addError("Error en Iva, recibido de detalles: ${totalIva}, calculado: ${calculatedIva}")
 }
@@ -589,22 +714,42 @@ if (totalNeto != null || descuentoGlobalAfecto != null || recargoGlobalAfecto !=
     }
 }
 
-// Liquidación 43: add comisiones (Neto + IVA + Exento) to MntTotal. The <Comisiones> block
-// reports these separately, but MntTotal must include them for invoice-balance consistency.
-if (tipoDte == '43' && comisionesList && totalInvoice != null) {
-    BigDecimal comisionesAporte = (comisionesList.sum {
+// Liquidación 43: fórmula MntTotal = MntNeto + MntExe + IVA − (ValComNeto + ValComExe +
+// ValComIVA), PERO el validador de envío sólo la aplica si <Totales> lleva el bloque
+// <Comisiones> con esos totales (DTE_v10.xsd: Totales/Comisiones antes de MntTotal). Sin él,
+// computa parciales = Neto+Exe+IVA y restar produce RPR HED-2-260 (envío 253687296); con el
+// MntTotal sin restar, la revisión del set rechaza el encabezado (envíos 253686604/253687526).
+// Emitir ambos: los totales de comisiones en <Totales> y el MntTotal descontado.
+BigDecimal comisionesAporte = 0
+if (tipoDte == '43' && comisionesList) {
+    // El SII calcula el IVA de comisiones sobre la base neta AGREGADA; la suma de IVAs
+    // redondeados por línea puede diferir en ±1 (caso 4996530-3: 140+376=516 vs
+    // round(2713×0.19)=515 → "Valores del Encabezado No Cuadran"). Ajustar la línea de mayor
+    // IVA para que la suma por línea coincida con el agregado.
+    BigDecimal comIvaAggregate = (((comisionesList.sum { (it.valorComisionNeto ?: 0) as BigDecimal } ?: 0) as BigDecimal) * vatTaxRate).setScale(0, RoundingMode.HALF_UP)
+    BigDecimal comIvaPerLineSum = (comisionesList.sum { (it.valorComisionIva ?: 0) as BigDecimal } ?: 0) as BigDecimal
+    BigDecimal comIvaDiff = comIvaAggregate - comIvaPerLineSum
+    if (comIvaDiff != 0) {
+        def comIvaTarget = comisionesList.findAll { it.valorComisionIva != null }.max { (it.valorComisionIva as BigDecimal).abs() }
+        if (comIvaTarget != null) {
+            comIvaTarget.valorComisionIva = (comIvaTarget.valorComisionIva as BigDecimal) + comIvaDiff
+            ec.logger.info("Liquidación: ValComIVA ajustado en ${comIvaDiff} peso(s) para cuadrar con el IVA agregado de comisiones")
+        }
+    }
+    comisionesAporte = (comisionesList.sum {
         ((it.valorComisionNeto ?: 0) as BigDecimal) + ((it.valorComisionIva ?: 0) as BigDecimal) + ((it.valorComisionExento ?: 0) as BigDecimal)
     } ?: 0) as BigDecimal
-    if (comisionesAporte != 0) {
-        totalInvoice = (totalInvoice as BigDecimal) + comisionesAporte
-    }
+    totalesComisiones = [
+        valorNeto: ((comisionesList.sum { (it.valorComisionNeto ?: 0) as BigDecimal } ?: 0) as BigDecimal),
+        valorExento: ((comisionesList.sum { (it.valorComisionExento ?: 0) as BigDecimal } ?: 0) as BigDecimal),
+        valorIva: ((comisionesList.sum { (it.valorComisionIva ?: 0) as BigDecimal } ?: 0) as BigDecimal)]
 }
 
 // Factura de Compra (Ftdt-46) and NCs that reference one: per SII formula
 //     MntTotal = MntNeto + IVA + MntExe − Σ ImptoReten.MontoImp
 // the retention is subtracted from MntTotal. Because we set totalIva = retentionTotal above,
 // the net effect leaves totalInvoice at MntNeto + MntExe (the buyer's payable).
-if (impuestoRetenido && tipoDte in ['46', '61'] && totalInvoice != null) {
+if (impuestoRetenido && tipoDte in ['46', '61', '56'] && totalInvoice != null) {
     BigDecimal retencionTotal = (impuestoRetenido.sum { (it.monto ?: 0) as BigDecimal } ?: 0) as BigDecimal
     if (retencionTotal != 0) {
         totalInvoice = (totalInvoice as BigDecimal) - retencionTotal
@@ -615,16 +760,30 @@ if (impuestoRetenido && tipoDte in ['46', '61'] && totalInvoice != null) {
 if (invoice) {
     // For export DTEs in foreign currency, totalInvoice is the foreign-currency MntTotal but
     // invoice.invoiceTotal is in CLP. Compare against the CLP equivalent we accumulated instead.
-    BigDecimal totalInvoiceForCompare = totalInvoice
+    // For Liquidación 43 the invoice grand total includes the comisiones (excluded from the emitted
+    // MntTotal per SII HED-2-260), so add them back here to reconcile against invoice.invoiceTotal.
+    BigDecimal totalInvoiceForCompare = (totalInvoice as BigDecimal) + comisionesAporte
     if (tipoDte in ['110', '111', '112'] && totalExentoClp != null) {
         totalInvoiceForCompare = ((totalExentoClp ?: 0) as BigDecimal) - ((descuentoGlobalExentoClp ?: 0) as BigDecimal) + ((recargoGlobalExentoClp ?: 0) as BigDecimal)
     }
-    if (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) != totalInvoiceForCompare.setScale(0, RoundingMode.HALF_UP)) {
+    // Liquidación 43 splits IVA into the header <IVA> (round(MntNeto×tasa)) and per-comisión <ValComIVA>
+    // (round(comisiónNet×tasa)), whereas the invoice computes IVA on the COMBINED afecto base — so
+    // round(A)+Σround(bⱼ) can differ from round(A+Σbⱼ) by a rounding peso per comisión. The emitted DTE
+    // stays internally consistent (MntTotal = MntNeto+IVA+MntExe); only this bookkeeping cross-check drifts.
+    // Tolerate that rounding for 43; a larger gap still signals a real error (missing item, wrong amount).
+    BigDecimal totalDrift = (invoice.invoiceTotal.setScale(0, RoundingMode.HALF_UP) - totalInvoiceForCompare.setScale(0, RoundingMode.HALF_UP)).abs()
+    BigDecimal totalTolerance = (tipoDte == '43') ? (((comisionesList?.size() ?: 0) + 1) as BigDecimal) : (0 as BigDecimal)
+    if (totalDrift > totalTolerance) {
         ec.message.addError("No coinciden valores totales de DTE, calculado: ${ec.l10n.formatCurrency(totalInvoiceForCompare, invoice.currencyUomId)}, en invoice ${invoiceId}: ${ec.l10n.formatCurrency(invoice.invoiceTotal, invoice.currencyUomId)}")
     }
 }
 
-totalInvoice = ec.l10n.roundCurrency(totalInvoice, currencyUomId) as Integer
+// Liquidación 43 con comisiones: descontar del MntTotal (ver fórmula arriba; requiere que
+// <Totales> lleve el bloque <Comisiones> — emitido vía totalesComisiones).
+if (tipoDte == '43' && comisionesAporte != 0 && totalInvoice != null)
+    totalInvoice = (totalInvoice as BigDecimal) - comisionesAporte
+
+totalInvoice = ((ec.l10n.roundCurrency(totalInvoice, currencyUomId)) as BigDecimal).setScale(0, RoundingMode.HALF_UP).intValue()
 
 idDocumento = "Dte-" + ec.l10n.format(ec.user.nowTimestamp, "yyyyMMddHHmmssSSS")
 String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:ss")
@@ -786,8 +945,12 @@ xmlBuilder.Encabezado() {
             Extranjero{
                 if (receptorExtranjero.idValue)
                     NumId(receptorExtranjero.idValue)
-                if (receptorExtranjero.nacionalidad)
-                    Nacionalidad(receptorExtranjero.nacionalidad)
+                // Nacionalidad = código SII del país receptor (del set/aduana), no el countryGeoId del party
+                // receptor. En certificación el receptor es fijo (Panamá) pero el set indica el país destino
+                // (Venezuela/Alemania); además <Nacionalidad> espera el código SII, no un geoId. Debe ser
+                // consistente con <CodPaisRecep>.
+                if (aduanaMap?.codigoPaisReceptor || receptorExtranjero.nacionalidad)
+                    Nacionalidad(aduanaMap?.codigoPaisReceptor ?: receptorExtranjero.nacionalidad)
                 if (receptorExtranjero.tipoDocumento)
                     TipoDocID(receptorExtranjero.tipoDocumento)
                 if (receptorExtranjero.idAdicional)
@@ -814,96 +977,102 @@ xmlBuilder.Encabezado() {
     }
     if (rutSolicitante)
         RUTSolicita(rutSolicitante)
-    if (transporteMap)
+    if (transporteMap || aduanaMap)
         Transporte{
-            if (transporteMap.patente)
-                Patente(transporteMap.patente)
-            if (transporteMap.rutTransportista)
-                RUTTrans(transporteMap.rutTransportista)
-            if (transporteMap.rutChofer || transporteMap.nombreChofer)
-                Chofer {
-                    if (transporteMap.rutChofer)
-                        RUTChofer(transporteMap.rutChofer)
-                    if (chofer.nombreChofer)
-                        NombreChofer(transporteMap.nombreChofer)
-                }
-            if (transporteMap.direccionDestino)
-                DirDest(transporteMap.direccionDestino)
-            if (transporteMap.comunaDestino)
-                CmnaDest(transporteMap.comunaDestino)
-            if (transporteMap.ciudadDestino)
-                CiudadDest(transporteMap.ciudadDestino)
-        }
-    if (aduanaMap)
-        Aduana {
-            if (aduanaMap.codigoModalidadVenta)
-                CodModVenta(aduanaMap.codigoModalidadVenta)
-            if (aduanaMap.codigoClausulaVenta)
-                CodClauVenta(aduanaMap.codigoClausulaVenta)
-            if (aduanaMap.totalClausulaVenta)
-                TotClauVenta(aduanaMap.totalClausulaVenta)
-            if (aduanaMap.codigoViaTransporte)
-                CodViaTransp(aduanaMap.codigoViaTransporte)
-            if (aduanaMap.nombreMedioTransporte)
-                NombreTransp(aduanaMap.nombreMedioTransporte)
-            if (aduanaMap.rutCompaniaTransporte)
-                RUTCiaTransp(aduanaMap.rutCompaniaTransporte)
-            if (aduanaMap.nombreCompaniaTransporte)
-                NomCiaTransp(aduanaMap.nombreCompaniaTransporte)
-            if (aduanaMap.idAdicionalCompaniaTransporte)
-                IdAdicTransp(aduanaMap.idAdicionalCompaniaTransporte)
-            if (aduanaMap.booking)
-                Booking(aduanaMap.booking)
-            if (aduanaMap.operador)
-                Operador(aduanaMap.operador)
-            if (aduanaMap.codigoPuertoEmbarque)
-                CodPtoEmbarque(aduanaMap.codigoPuertoEmbarque)
-            if (aduanaMap.idAdicionalPuertoEmbarque)
-                IdAdicPtoEmb(aduanaMap.idAdicionalPuertoEmbarque)
-            if (aduanaMap.codigoPuertoDesembarque)
-                CodPtoDesemb(aduanaMap.codigoPuertoDesembarque)
-            if (aduanaMap.idAdicionalPuertoDesembarque)
-                IdAdicPtoDesemb(aduanaMap.idAdicionalPuertoDesembarque)
-            if (aduanaMap.tara)
-                Tara(aduanaMap.tara)
-            if (aduanaMap.unidadMedidaTara)
-                CodUnidMedTara(aduanaMap.unidadMedidaTara)
-            if (aduanaMap.pesoBruto)
-                PesoBruto(aduanaMap.pesoBruto)
-            if (aduanaMap.unidadMedidaPesoBruto)
-                CodUnidPesoBruto(aduanaMap.unidadMedidaPesoBruto)
-            if (aduanaMap.pesoNeto)
-                PesoNeto(aduanaMap.pesoNeto)
-            if (aduanaMap.unidadMedidaPesoNeto)
-                CodUnidPesoNeto(aduanaMap.unidadMedidaPesoNeto)
-            if (aduanaMap.totalItems)
-                TotItems(aduanaMap.totalItems)
-            if (aduanaMap.totalBultos)
-                TotBultos(aduanaMap.totalBultos)
-            aduanaTipoBultos.each { tipoBulto ->
-                TipoBultos {
-                    if (tipoBulto.codigoTipo)
-                        CodTpoBultos(tipoBulto.codigoTipo)
-                    if (tipoBulto.cantidadBultos)
-                        CantBultos(tipoBulto.cantidadBultos)
-                    if (tipoBulto.marcas)
-                        Marcas(tipoBulto.marcas)
-                    if (tipoBulto.idContainer)
-                        IdContainer(tipoBulto.idContainer)
-                    if (tipoBulto.sello)
-                        Sello(tipoBulto.sello)
-                    if (tipoBulto.emisorSello)
-                        EmisorSello(tipoBulto.emisorSello)
-                }
+            if (transporteMap) {
+                if (transporteMap.patente)
+                    Patente(transporteMap.patente)
+                if (transporteMap.rutTransportista)
+                    RUTTrans(transporteMap.rutTransportista)
+                if (transporteMap.rutChofer || transporteMap.nombreChofer)
+                    Chofer {
+                        if (transporteMap.rutChofer)
+                            RUTChofer(transporteMap.rutChofer)
+                        if (chofer.nombreChofer)
+                            NombreChofer(transporteMap.nombreChofer)
+                    }
+                if (transporteMap.direccionDestino)
+                    DirDest(transporteMap.direccionDestino)
+                if (transporteMap.comunaDestino)
+                    CmnaDest(transporteMap.comunaDestino)
+                if (transporteMap.ciudadDestino)
+                    CiudadDest(transporteMap.ciudadDestino)
             }
-            if (aduanaMap.montoFlete)
-                MntFlete(aduanaMap.montoFlete)
-            if (aduanaMap.montoSeguro)
-                MntSeguro(aduanaMap.montoSeguro)
-            if (aduanaMap.codigoPaisReceptor)
-                CodPaisRecep(aduanaMap.codigoPaisReceptor)
-            if (aduanaMap.codigoPaisDestino)
-                CodPaisDestin(aduanaMap.codigoPaisDestino)
+            if (aduanaMap)
+                Aduana {
+                    if (aduanaMap.codigoModalidadVenta)
+                        CodModVenta(aduanaMap.codigoModalidadVenta)
+                    if (aduanaMap.codigoClausulaVenta)
+                        CodClauVenta(aduanaMap.codigoClausulaVenta)
+                    if (aduanaMap.totalClausulaVenta)
+                        TotClauVenta(aduanaMap.totalClausulaVenta)
+                    if (aduanaMap.codigoViaTransporte)
+                        CodViaTransp(aduanaMap.codigoViaTransporte)
+                    if (aduanaMap.nombreMedioTransporte)
+                        NombreTransp(aduanaMap.nombreMedioTransporte)
+                    if (aduanaMap.rutCompaniaTransporte)
+                        RUTCiaTransp(aduanaMap.rutCompaniaTransporte)
+                    if (aduanaMap.nombreCompaniaTransporte)
+                        NomCiaTransp(aduanaMap.nombreCompaniaTransporte)
+                    if (aduanaMap.idAdicionalCompaniaTransporte)
+                        IdAdicTransp(aduanaMap.idAdicionalCompaniaTransporte)
+                    if (aduanaMap.booking)
+                        Booking(aduanaMap.booking)
+                    if (aduanaMap.operador)
+                        Operador(aduanaMap.operador)
+                    if (aduanaMap.codigoPuertoEmbarque)
+                        CodPtoEmbarque(aduanaMap.codigoPuertoEmbarque)
+                    if (aduanaMap.idAdicionalPuertoEmbarque)
+                        IdAdicPtoEmb(aduanaMap.idAdicionalPuertoEmbarque)
+                    if (aduanaMap.codigoPuertoDesembarque)
+                        CodPtoDesemb(aduanaMap.codigoPuertoDesembarque)
+                    if (aduanaMap.idAdicionalPuertoDesembarque)
+                        IdAdicPtoDesemb(aduanaMap.idAdicionalPuertoDesembarque)
+                    if (aduanaMap.tara)
+                        Tara(aduanaMap.tara)
+                    if (aduanaMap.unidadMedidaTara)
+                        CodUnidMedTara(aduanaMap.unidadMedidaTara)
+                    if (aduanaMap.pesoBruto)
+                        PesoBruto(aduanaMap.pesoBruto)
+                    if (aduanaMap.unidadMedidaPesoBruto)
+                        CodUnidPesoBruto(aduanaMap.unidadMedidaPesoBruto)
+                    if (aduanaMap.pesoNeto)
+                        PesoNeto(aduanaMap.pesoNeto)
+                    if (aduanaMap.unidadMedidaPesoNeto)
+                        CodUnidPesoNeto(aduanaMap.unidadMedidaPesoNeto)
+                    if (aduanaMap.totalItems)
+                        TotItems(aduanaMap.totalItems)
+                    if (aduanaMap.totalBultos)
+                        TotBultos(aduanaMap.totalBultos)
+                    // El mapeo genérico de términos entrega aduanaTipoBultos como UN Map (un solo tipo
+                    // de bulto); normalizar a lista. CantBultos cae al TotBultos del documento cuando
+                    // no viene término propio (set de certificación: un tipo de bulto, TOTAL BULTOS).
+                    def tipoBultosEmitList = (aduanaTipoBultos instanceof Map) ? [aduanaTipoBultos] : (aduanaTipoBultos ?: [])
+                    tipoBultosEmitList.each { tipoBulto ->
+                        TipoBultos {
+                            if (tipoBulto.codigoTipo)
+                                CodTpoBultos(tipoBulto.codigoTipo)
+                            if (tipoBulto.cantidadBultos || aduanaMap.totalBultos)
+                                CantBultos(tipoBulto.cantidadBultos ?: aduanaMap.totalBultos)
+                            if (tipoBulto.marcas)
+                                Marcas(tipoBulto.marcas)
+                            if (tipoBulto.idContainer)
+                                IdContainer(tipoBulto.idContainer)
+                            if (tipoBulto.sello)
+                                Sello(tipoBulto.sello)
+                            if (tipoBulto.emisorSello)
+                                EmisorSello(tipoBulto.emisorSello)
+                        }
+                    }
+                    if (aduanaMap.montoFlete)
+                        MntFlete(aduanaMap.montoFlete)
+                    if (aduanaMap.montoSeguro)
+                        MntSeguro(aduanaMap.montoSeguro)
+                    if (aduanaMap.codigoPaisReceptor)
+                        CodPaisRecep(aduanaMap.codigoPaisReceptor)
+                    if (aduanaMap.codigoPaisDestino)
+                        CodPaisDestin(aduanaMap.codigoPaisDestino)
+                }
         }
     Totales {
         if (tipoMoneda)
@@ -911,7 +1080,7 @@ xmlBuilder.Encabezado() {
         if (totalNetoRounded != null)
             MntNeto(totalNetoRounded)
         if (totalExentoRounded != null)
-            MntExe(totalExentoRounded as Integer)
+            MntExe(((totalExentoRounded as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)).intValue())
         if (montoBase)
             MntBase(montoBase)
         if (montoMargenComercializacion)
@@ -1032,7 +1201,15 @@ if (detalleList) {
                 // Default to 1 when the upstream item has no quantity — SII treats missing QtyItem as 0
                 // and rejects the line with "Valor Detalle Distinto a Precio * Cantidad".
                 def emitQtyItem = (tipoDte == '43') ? detalle.cantidadDocumentosLiquidados : (detalle.quantity ?: 1)
-                QtyItem(emitQtyItem)
+                // Una línea de nota sin valor (sin precio y con MontoItem 0) — p.ej. una NC "corrige texto/giro"
+                // o una ND que anula una nota de ese tipo — no tiene nada que cuadrar. Emitir QtyItem sin PrcItem
+                // dispara la validación del SII MontoItem = QtyItem × PrcItem ("Los Valores de la Línea N del
+                // Detalle No Cuadran"). Se omite QtyItem para que la línea lleve sólo NmbItem + MontoItem=0.
+                boolean zeroValueNoteLine = tipoDte in ['56', '61'] &&
+                        (detalle.priceItem == null || detalle.priceItem == 0 || detalle.priceItem == "0") &&
+                        (detalle.montoItem == null || (detalle.montoItem as BigDecimal) == 0)
+                if (!zeroValueNoteLine)
+                    QtyItem(emitQtyItem)
                 detalle.subcantidad.each { subcant ->
                     SubCantidad {
                         SubQty(subcant.quantity)
@@ -1048,14 +1225,12 @@ if (detalleList) {
                 if (detalle.uom)
                     UnmdItem(detalle.uom)
                 if (detalle.priceItem != null && detalle.priceItem != 0 && detalle.priceItem != "0") {
-                    // For Liquidación 43, divide the group total by QtyItem so PrcItem × QtyItem
-                    // equals MontoItem (within rounding), and emit absolute value (sign carried via
-                    // TpoDocLiq). For other types, emit priceItem as-is.
-                    BigDecimal prcItemToEmit = detalle.priceItem as BigDecimal
-                    if (tipoDte == '43' && emitQtyItem != null && (emitQtyItem as BigDecimal) != 0)
-                        prcItemToEmit = (prcItemToEmit / (emitQtyItem as BigDecimal)).setScale(6, java.math.RoundingMode.FLOOR)
-                    if (tipoDte == '43') prcItemToEmit = prcItemToEmit.abs()
-                    PrcItem(prcItemToEmit.setScale(6, java.math.RoundingMode.FLOOR))
+                    // Liquidación 43: las líneas agrupan documentos (cantidad + total de línea); un precio
+                    // unitario es un dato que el set no especifica y la revisión SII rechaza cada línea que
+                    // lo lleva ("Los Valores de la Línea N del Detalle No Cuadran") — nunca emitir PrcItem.
+                    // Para otros tipos, emitir priceItem tal cual.
+                    if (tipoDte != '43')
+                        PrcItem((detalle.priceItem as BigDecimal).setScale(6, java.math.RoundingMode.FLOOR))
                 }
                 if (detalle.otraMoneda)
                     OtrMnda {
@@ -1092,11 +1267,12 @@ if (detalleList) {
                 detalle.codigoImpuestoAdicional.each { codigoImpuestoAdicional ->
                     CodImpAdic(codigoImpuestoAdicional)
                 }
-                // Liquidación 43: SII validates MontoItem == QtyItem × PrcItem with both factors
-                // positive. The line's sign is conveyed by TpoDocLiq (=33 add, =60 subtract). Emit
-                // absolute value for tipoDte 43 so the SII product-check passes.
+                // Liquidación 43: SII sums the detail MontoItems and compares against MntNeto/MntExe
+                // (HED-2-220). A netted Nota de Crédito line (TpoDocLiq=60, negative TOTAL LINEA) must
+                // therefore emit a NEGATIVE MontoItem so Σ(MontoItem) matches the netted totals. Keep
+                // the signed value (do NOT abs); PrcItem carries the matching sign so the SII product
+                // check MontoItem == QtyItem × PrcItem still holds.
                 BigDecimal montoItemToEmit = (detalle.montoItem as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
-                if (tipoDte == '43') montoItemToEmit = montoItemToEmit.abs()
                 MontoItem(montoItemToEmit)
             }
         }

@@ -7,6 +7,7 @@ import org.moqui.util.StringUtilities
 import org.xml.sax.SAXParseException
 
 ExecutionContext ec = context.ec
+wafBlocked = false
 
 envio = ec.entity.find("mchile.dte.DteEnvio").condition("envioId", envioId).one()
 if (envio == null) {
@@ -91,9 +92,26 @@ try {
 
     RestResponse response = restClient.call()
     xmlResponse = response.text()
+    httpStatus = response.statusCode
 } finally {
     requestFactory.destroy()
     proxyFactory?.destroy()
+}
+
+// Detect the SII F5 WAF block page (HTML, not the normal <RECEPCIONDTE> XML). This is a transient
+// infrastructure block under rate/reputation throttling; parsing it as XML fails on <br>, so
+// intercept it here and keep the envío retryable instead of misreporting a schema failure.
+wafBlocked = false
+boolean isWafBlock = xmlResponse != null && (xmlResponse =~ /(?i)Solicitud Bloqueada|URL fue Bloqueada/)
+if (isWafBlock) {
+    def sm = (xmlResponse =~ /(?i)ID de soporte[^0-9]*([0-9]+)/)
+    String supportId = sm ? sm[0][1] : 'N/D'
+    wafBlocked = true
+    ec.logger.warn("WAF block al enviar envío ${envioId}: supportId=${supportId} httpStatus=${httpStatus} body=${xmlResponse}")
+    ec.message.addMessage("El SII bloqueó temporalmente el envío ${envioId} (WAF: URL Bloqueada, HTTP ${httpStatus}). ID de soporte SII: ${supportId}. Es un bloqueo transitorio de infraestructura del SII, no un problema del DTE; se reintentará espaciando los envíos.", "warning")
+    attemptCount = (envio.attemptCount?:0) + 1
+    ec.service.sync().name("update#mchile.dte.DteEnvio").requireNewTransaction(true).parameters([envioId:envioId, attemptCount:attemptCount, lastAttempt:ec.user.nowTimestamp]).call()
+    return
 }
 
 groovy.xml.XmlParser parser = new groovy.xml.XmlParser(false, true)
