@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="migrate" noun="ReuseNaReferenceVendors">
+        <description>Synchronous catch-up migration for already-provisioned databases (e.g. USACH prod) that received
+            the CHL reference parties (banks, mutuales, ISAPRE/FONASA, AFP, APV, CCAF, AFC, ex-reparto, etc.) from an
+            older DataBase.xml seed WITHOUT the CHLReferenceEntity marker role and the Supplier/Vendor roles that make
+            them selectable in the DTE vendor/receptor pickers. Those DBs only ever receive migrations, never a fresh
+            seed reload, so this migration reproduces the seed change (MoquiChile/data/DataBase.xml, same ticket).
+
+            Steps, all idempotent (skip-if-present):
+            (1) create the new CHLReferenceEntity RoleType + its es LocalizedEntityField (the PartyRole rows below FK to
+                it, so it must exist first) and conform parentTypeId=CHLReferenceEntity on the reusable reference roles;
+            (2) for every mantle.party.Party owned by _NA_ or with a null ownerPartyId that carries at least one
+                reference role (CHLBank, CentralBank, CHLMutual, CHLExInstReparto, CHLAfc, CHLCCAF, CHLHealthInsurance +
+                its descendants CHLIsapre/CHLFonasa/..., CHLAfp, CHLApv + its descendants CHLApvAfp/CHLApvSegVida/...),
+                create the missing CHLReferenceEntity, Supplier and Vendor PartyRole rows;
+            (3) reindex the affected parties into the mantle_party OpenSearch index the pickers query (see below).
+
+            Why synchronous (default executionMode), not background: the affected set is the fixed seed catalog
+            (~123 parties), bounded and small, so it finishes in one pass at boot; there is no large backlog to batch or
+            checkpoint. Idempotent, so a re-run (or a fresh clean DB where the seed already carries the roles) is a no-op.
+
+            Reindex rationale: the vendor/receptor pickers call moitutils.OpenSearchServices.search#Party, which queries
+            the OpenSearch index physically named "mantle_party" (ElasticFacade derives the index name from the
+            dataDocumentId MantleParty via camelCase->underscore, NOT from the DataDocument.indexName "mantle" logical
+            field). Adding PartyRole rows via entity-create does NOT push a real-time feed for those parties on a
+            provisioned DB, so the new roles would be invisible to the picker until a full rebuild. We re-feed the
+            MantleParty document of the MantleSearch DataFeed through the framework service
+            org.moqui.search.SearchServices.index#DataFeedDocuments (dataFeedId=MantleSearch, dataDocumentId=MantleParty),
+            which re-runs feedDataDocuments for every MantleParty doc into that same physical "mantle_party" index —
+            index-name-agnostic and exactly the index search#Party reads.
+
+            authenticate stays at the default: a direct anonymous call is rejected; the synchronous migration runner
+            invokes it under an authorized frame. All entity access is disable-authz because reference parties are
+            _NA_-owned and must be visited regardless of the caller's org filter.</description>
+        <out-parameters>
+            <parameter name="partiesUpdated" type="Integer"/>
+            <parameter name="rolesCreated" type="Integer"/>
+            <parameter name="documentsIndexed" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <!-- (1) RoleType + l10n + parentTypeId catch-up (the PartyRole FK below needs CHLReferenceEntity to exist) -->
+            <service-call name="migrate.MoquiChile.V1_5_14-ReuseNaReferenceVendors-MigrationServices.ensure#ReferenceEntityRoleType"
+                          transaction="force-new"/>
+
+            <set field="referenceRootRoleList" from="['CHLBank', 'CentralBank', 'CHLMutual', 'CHLExInstReparto',
+                    'CHLAfc', 'CHLCCAF', 'CHLHealthInsurance', 'CHLAfp', 'CHLApv']"/>
+
+            <!-- Expand roots to include descendants (CHLHealthInsurance -> CHLIsapre/CHLFonasa/...; CHLApv -> CHLApvAfp/CHLApvSegVida/...) -->
+            <set field="referenceRoleIdSet" from="new HashSet(referenceRootRoleList)"/>
+            <entity-find entity-name="mantle.party.RoleType" list="descendantRoleList">
+                <econdition field-name="parentTypeId" operator="in" from="referenceRootRoleList"/>
+            </entity-find>
+            <iterate list="descendantRoleList" entry="descRole"><script>referenceRoleIdSet.add(descRole.roleTypeId)</script></iterate>
+
+            <!-- Parties owning a reference role, owned by _NA_ or null (reference catalog is _NA_-owned) -->
+            <entity-find entity-name="mantle.party.PartyRole" list="refRoleList" distinct="true" disable-authz="true">
+                <field-map field-name="partyId"/>
+                <econdition field-name="roleTypeId" operator="in" from="referenceRoleIdSet"/>
+            </entity-find>
+            <set field="candidatePartyIds" from="refRoleList*.partyId.unique()"/>
+
+            <set field="partiesUpdated" from="0"/>
+            <set field="rolesCreated" from="0"/>
+            <set field="affectedPartyIds" from="[]"/>
+            <iterate list="candidatePartyIds" entry="partyId">
+                <entity-find-one entity-name="mantle.party.Party" value-field="party" cache="false"/>
+                <if condition="party == null"><continue/></if>
+                <if condition="party.ownerPartyId &amp;&amp; party.ownerPartyId != '_NA_'"><continue/></if>
+
+                <service-call name="migrate.MoquiChile.V1_5_14-ReuseNaReferenceVendors-MigrationServices.add#PartyMarkerRoles"
+                              in-map="[partyId:partyId]" out-map="oneResult" transaction="force-new"/>
+                <if condition="oneResult.created > 0">
+                    <set field="partiesUpdated" from="partiesUpdated + 1"/>
+                    <set field="rolesCreated" from="rolesCreated + oneResult.created"/>
+                    <script>affectedPartyIds.add(partyId)</script>
+                </if>
+            </iterate>
+
+            <!-- (3) Reindex the MantleParty document so the new roles are searchable by the pickers.
+                 Re-feeds every MantleParty doc into the physical "mantle_party" index search#Party queries. -->
+            <if condition="affectedPartyIds">
+                <service-call name="org.moqui.search.SearchServices.index#DataFeedDocuments" out-map="reindexResult"
+                              in-map="[dataFeedId:'MantleSearch', dataDocumentId:'MantleParty']"/>
+                <set field="documentsIndexed" from="reindexResult.documentsIndexed"/>
+            </if>
+
+            <log level="info" message="ReuseNaReferenceVendors migration: ${partiesUpdated} parties updated, ${rolesCreated} PartyRole rows created, ${documentsIndexed ?: 0} MantleParty documents reindexed"/>
+        </actions>
+    </service>
+
+    <service verb="ensure" noun="ReferenceEntityRoleType">
+        <description>Idempotently create the CHLReferenceEntity RoleType and its es LocalizedEntityField, and conform
+            parentTypeId=CHLReferenceEntity on the reusable reference roles. Mirrors the DataBase.xml seed change so
+            provisioned DBs (which never reload seed) gain the new role the PartyRole rows FK to.</description>
+        <actions>
+            <entity-find-one entity-name="mantle.party.RoleType" value-field="refRole"
+                             auto-field-map="[roleTypeId:'CHLReferenceEntity']"/>
+            <if condition="refRole == null">
+                <entity-create entity-name="mantle.party.RoleType">
+                    <field-map field-name="roleTypeId" value="CHLReferenceEntity"/>
+                    <field-map field-name="description" value="Reusable Chilean reference entity (bank, mutual, insurer, etc.)"/>
+                </entity-create>
+            </if>
+            <entity-find-one entity-name="moqui.basic.LocalizedEntityField" value-field="refRoleL10n"
+                             auto-field-map="[entityName:'mantle.party.RoleType', fieldName:'description', pkValue:'CHLReferenceEntity', locale:'es']"/>
+            <if condition="refRoleL10n == null">
+                <entity-create entity-name="moqui.basic.LocalizedEntityField">
+                    <field-map field-name="entityName" value="mantle.party.RoleType"/>
+                    <field-map field-name="fieldName" value="description"/>
+                    <field-map field-name="pkValue" value="CHLReferenceEntity"/>
+                    <field-map field-name="locale" value="es"/>
+                    <field-map field-name="localized" value="Entidad de referencia reutilizable de Chile (banco, mutual, aseguradora, etc.)"/>
+                </entity-create>
+            </if>
+
+            <set field="reparentRoleList" from="['CHLBank', 'CentralBank', 'CHLMutual', 'CHLExInstReparto',
+                    'CHLAfc', 'CHLCCAF', 'CHLHealthInsurance', 'CHLAfp', 'CHLApv']"/>
+            <iterate list="reparentRoleList" entry="roleTypeId">
+                <entity-find-one entity-name="mantle.party.RoleType" value-field="role"/>
+                <if condition="role != null &amp;&amp; role.parentTypeId != 'CHLReferenceEntity'">
+                    <set field="role.parentTypeId" from="'CHLReferenceEntity'"/>
+                    <entity-update value-field="role"/>
+                </if>
+            </iterate>
+        </actions>
+    </service>
+
+    <service verb="add" noun="PartyMarkerRoles">
+        <description>Per-party unit of migrate#ReuseNaReferenceVendors, run in its own transaction (force-new) so a
+            single bad party fails alone. Creates the CHLReferenceEntity, Supplier and Vendor PartyRole rows that are
+            not already present on the party.</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="created" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <set field="created" from="0"/>
+            <iterate list="['CHLReferenceEntity', 'Supplier', 'Vendor']" entry="roleTypeId">
+                <entity-find-one entity-name="mantle.party.PartyRole" value-field="existing"
+                                 auto-field-map="[partyId:partyId, roleTypeId:roleTypeId]"/>
+                <if condition="existing == null">
+                    <entity-create entity-name="mantle.party.PartyRole">
+                        <field-map field-name="partyId" from="partyId"/>
+                        <field-map field-name="roleTypeId" from="roleTypeId"/>
+                    </entity-create>
+                    <set field="created" from="created + 1"/>
+                </if>
+            </iterate>
+        </actions>
+    </service>
+
+</services>
