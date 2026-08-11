@@ -141,6 +141,11 @@ if (tipoDte == '39') {
     referenciaList = refMap.referenciaList
 }
 
+if (!detalleList) {
+    ec.message.addError("La boleta debe incluir al menos un ítem de detalle; la lista de ítemes está vacía")
+    return
+}
+
 //Obtención de folio y CAF -->
 if (draft) {
     folio = "1"
@@ -184,6 +189,8 @@ descuentoORecargoGlobalList.each { dor ->
     }
     if (valor == null)
         ec.message.addError("Valor no está presente para recargo o descuento")
+    if (!(dor.tipoValor in ['%', '$']))
+        ec.message.addError("tipoValor en descuento o recargo global debe ser '%' o '\$', recibido: ${dor.tipoValor}")
     if (dor.tipoValor == "%")
         esPorcentaje = true
     else
@@ -198,6 +205,8 @@ descuentoORecargoGlobalList.each { dor ->
             recargoGlobalAfecto = (recargoGlobalAfecto?:0.0) + (valor * (esPorcentaje ? (0.01 * totalNeto) : 1.0))
         else
             recargoGlobalExento = (recargoGlobalExento?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
+    } else {
+        ec.message.addError("tipo en descuento o recargo global debe ser 'D' o 'R', recibido: ${dor.tipo}")
     }
 }
 
@@ -296,7 +305,7 @@ MarkupBuilder xmlBuilder = new MarkupBuilder(xmlWriter)
 
 if (giroReceptor && giroReceptor.length() > 39)
     giroReceptor = giroReceptor.substring(0,39)
-razonSocialReceptorTimbre = razonSocialReceptor.length() > 39? razonSocialReceptor.substring(0,39): razonSocialReceptor
+razonSocialReceptorTimbre = razonSocialReceptor && razonSocialReceptor.length() > 39? razonSocialReceptor.substring(0,39): razonSocialReceptor
 
 // Timbre
 String detalleIt1 = detalleList.get(0).nombreItem

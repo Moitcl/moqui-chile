@@ -466,6 +466,11 @@ if (tipoDte in ['33', '46', '43']) {
     ec.message.addError("Cálculo de totales no implementado para tipo ${tipoDte}")
 }
 
+if (!detalleList) {
+    ec.message.addError("El DTE debe incluir al menos un ítem de detalle; la lista de ítemes está vacía")
+    return
+}
+
 //Obtención de folio y CAF -->
 if (draft) {
     folio = "1"
@@ -501,6 +506,8 @@ descuentoORecargoGlobalList.each { dor ->
         ec.message.addError("indicadorExento en lista de descuento o recargo global debe tener valor nulo, 1 o 2")
     BigDecimal valor = null
     BigDecimal valorOrigin = null
+    if (!(dor.tipoValor in ['%', '$']))
+        ec.message.addError("tipoValor en descuento o recargo global debe ser '%' o '\$', recibido: ${dor.tipoValor}")
     if (dor.tipoValor == "%")
         esPorcentaje = true
     else
@@ -548,6 +555,8 @@ descuentoORecargoGlobalList.each { dor ->
             } else {
                 recargoGlobalExento = (recargoGlobalExento?:0.0) + (valor * (esPorcentaje ? (0.01 * totalExento) : 1.0))
             }
+    } else {
+        ec.message.addError("tipo en descuento o recargo global debe ser 'D' o 'R', recibido: ${dor.tipo}")
     }
 }
 
@@ -793,15 +802,10 @@ if (giroReceptor == null && fiscalTaxDocumentTypeEnumId in ['Ftdt-33','Ftdt-34',
 
 if (giroReceptor && giroReceptor.length() > 39)
     giroReceptor = giroReceptor.substring(0,39)
-razonSocialReceptorTimbre = razonSocialReceptor.length() > 39? razonSocialReceptor.substring(0,39): razonSocialReceptor
+razonSocialReceptorTimbre = razonSocialReceptor && razonSocialReceptor.length() > 39? razonSocialReceptor.substring(0,39): razonSocialReceptor
 
 StringWriter xmlWriter = new StringWriter()
 MarkupBuilder xmlBuilder = new MarkupBuilder(new IndentPrinter(new PrintWriter(xmlWriter), "", false))
-
-if (detalleList.size() == 0) {
-    ec.message.addError("DTE debe tener al menos 1 ítem")
-    return
-}
 
 // Timbre
 String detalleIt1 = detalleList.get(0).nombreItem
