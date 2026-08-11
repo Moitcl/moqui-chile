@@ -466,6 +466,11 @@ if (tipoDte in ['33', '46', '43']) {
     ec.message.addError("Cálculo de totales no implementado para tipo ${tipoDte}")
 }
 
+if (!detalleList) {
+    ec.message.addError("El DTE debe incluir al menos un ítem de detalle; la lista de ítemes está vacía")
+    return
+}
+
 //Obtención de folio y CAF -->
 if (draft) {
     folio = "1"
@@ -797,11 +802,6 @@ razonSocialReceptorTimbre = razonSocialReceptor.length() > 39? razonSocialRecept
 
 StringWriter xmlWriter = new StringWriter()
 MarkupBuilder xmlBuilder = new MarkupBuilder(new IndentPrinter(new PrintWriter(xmlWriter), "", false))
-
-if (detalleList.size() == 0) {
-    ec.message.addError("DTE debe tener al menos 1 ítem")
-    return
-}
 
 // Timbre
 String detalleIt1 = detalleList.get(0).nombreItem

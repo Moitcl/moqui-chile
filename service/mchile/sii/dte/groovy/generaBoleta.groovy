@@ -141,6 +141,11 @@ if (tipoDte == '39') {
     referenciaList = refMap.referenciaList
 }
 
+if (!detalleList) {
+    ec.message.addError("La boleta debe incluir al menos un ítem de detalle; la lista de ítemes está vacía")
+    return
+}
+
 //Obtención de folio y CAF -->
 if (draft) {
     folio = "1"
