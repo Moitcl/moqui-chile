@@ -106,8 +106,10 @@ documentEvList.each { EntityValue dte ->
                 .condition("fiscalTaxDocumentTypeEnumId", EntityCondition.ComparisonOperator.NOT_EQUAL, 'Ftdt-0').list()
         if (referenceList.size() > 1)
             ec.message.addError("More than 1 DT referenced in DTE ${dte.fiscalTaxDocumentId}")
-        if (referenceList.size() < 1)
+        if (referenceList.size() < 1) {
             ec.message.addError("Less than 1 DT referenced in DTE ${dte.fiscalTaxDocumentId}")
+            return
+        }
         EntityValue reference = referenceList.get(0)
         if ((reference.fiscalTaxDocumentTypeEnumId as String) in compraDteTypeList) {
             doc.emisor = '1'

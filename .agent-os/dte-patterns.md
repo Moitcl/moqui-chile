@@ -341,6 +341,29 @@ Understanding all combinations is essential for correct expected value calculati
 // Fix: Apply fixes to both services, or fix in prepareDetails() which is shared
 ```
 
+### 7. Assuming the Caller Sent Items (empty `detalleList`)
+
+```groovy
+// Symptom: POST /emisiondte/v1.1.3/emitir/boleta returns opaque HTTP 400
+//          "Index 0 out of bounds for length 0"
+// Cause:  the TED/timbre reads the first item's name — generaBoleta.groovy:302 /
+//         generaFactura.groovy ~807 do detalleList.get(0).nombreItem with no
+//         empty-list guard. An empty detalleList crashes there.
+// Real trigger (QA): client sent the item array under "detalleList" (Spanish) but
+//         the API param is "detailList" (English). Moqui silently DROPS the
+//         mis-named key -> detailList arrives empty -> internal detalleList empty.
+// Fix (ticket 103523): guard !detalleList BEFORE requesting the folio in BOTH
+//         generaBoleta.groovy and generaFactura.groovy, with a clear addError
+//         ("debe incluir al menos un ítem de detalle"); factura's pre-existing
+//         guard was moved earlier so a zero-item request no longer burns a folio.
+//         Optional add-on: validate detailList non-empty at the REST boundary
+//         (IssuingRestApiServices V1_1_2/V1_1_3) for an even earlier message.
+```
+
+Neutral doctrine: `moqui-agent-os/standards/backend/service-parameters.md` § "Validate Caller-Supplied
+Collections at the API Boundary" and `error-handling.md` § "Never Let a Raw Runtime Exception Reach the
+Caller".
+
 ---
 
 ## Testing Recommendations
