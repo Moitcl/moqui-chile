@@ -3099,6 +3099,10 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         if (codigosActividadEconomica != null) params.codigosActividadEconomica = codigosActividadEconomica
         Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#FacturaInternal")
             .parameters(params).call()
+        // Surface the real service error to the log: a failing `!ec.message.hasError()` condition renders
+        // MessageFacadeImpl as "inaccessible" under JDK strong encapsulation, hiding the cause in CI.
+        if (ec.message.hasError())
+            logger.warn("callFacturaInternalWithActeco(${codigosActividadEconomica}) failed: ${ec.message.errorsString}")
         if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
         return result
     }
@@ -3125,7 +3129,7 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map result = callFacturaInternalWithActeco("620100, 631100")
 
         then: "the emitted XML carries exactly the caller's codes, not the configured 999999"
-        !ec.message.hasError()
+        assert !ec.message.hasError() : "factura generation failed: ${ec.message.errorsString}"
         result.fiscalTaxDocumentId
         getEmisorActecoValues(result.fiscalTaxDocumentId) == ["620100", "631100"]
 
@@ -3138,7 +3142,7 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         Map result = callFacturaInternalWithActeco(null)
 
         then: "the emitted XML carries the configured code"
-        !ec.message.hasError()
+        assert !ec.message.hasError() : "factura generation failed: ${ec.message.errorsString}"
         result.fiscalTaxDocumentId
         getEmisorActecoValues(result.fiscalTaxDocumentId) == ["999999"]
 
