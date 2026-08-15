@@ -118,6 +118,58 @@ Two callers in particular were rewired to pass the **CAF owner** rather than the
 
 A `generate#Boleta` (or any DTE generation) request logs *several* `Código de Asignación de Folios (CAF) <id> utilizado completo, marcando como inactivo` lines in succession, then ends with `No hay folios disponibles para DTE tipo …`. The fresh `Caf` rows had valid ranges and were just registered — but their placeholders are owned by a different party than the CAF.
 
+## Reading Back: Which Issued DTEs Consumed a Given Party's CAFs
+
+The invariants above are the **write** side. There is a matching **read** rule. Because `get#Folio`
+rebinds `issuerPartyId` from the CAF owner to the actual issuer at issuance time (Invariant 1,
+`DteFolioServices.xml:302-308`), an **issued** `FiscalTaxDocument.issuerPartyId` identifies the *issuer
+sub-unit*, **not** the CAF owner. So any query that wants "the DTEs that consumed folios from a specific
+party's CAF pool" — e.g. a consumption-rate / folio-runway estimate — **cannot** filter by
+`issuerPartyId = thatParty`: that misses every DTE a `PrtOrgRollup` descendant issued from the parent's
+shared CAF (the row's `issuerPartyId` is now the descendant), and, if broadened to the RUT, wrongly
+includes DTEs a sibling issued from its *own* CAF under the same RUT.
+
+The only durable link from an issued DTE back to its CAF owner is the **folio number**: it falls inside
+the `[desde, hasta]` range of the `Caf` that owns it. Folios are unique only **within a RUT** (see the
+RUT-scoped-PK section above), so the correct scoping is **RUT + the party's own CAF folio ranges**:
+
+1. `issuerPartyIdValue = <resolved RUT>` (folios are unique per RUT, so this bounds the search), **and**
+2. `fiscalTaxDocumentNumber` ∈ the union of `[desde, hasta]` of `Caf` rows where `issuerPartyId =
+   <thatParty>` for the doc type — **all statuses**, since a 90-day-old issuance may come from a
+   now-exhausted/inactive CAF.
+
+Never scope such a read by `issuerPartyId`. Build the range union with the condition factory (an
+`OR` of per-CAF `desde ≤ n ≤ hasta` conjunctions):
+
+```groovy
+// mchile.dte.FiscalTaxDocument issued from CAFs owned by `organizationPartyId` (consumption-rate scan)
+def EC = org.moqui.entity.EntityCondition   // aliased: nested <script>, no import allowed
+def ecf = ec.entity.conditionFactory
+def ranges = ec.entity.find("mchile.dte.Caf")
+        .condition("issuerPartyId", organizationPartyId)
+        .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+        .selectField("desde").selectField("hasta").list()
+if (!ranges) { issuedDteList = []; return }
+def find = ec.entity.find("mchile.dte.FiscalTaxDocument")
+        .condition("issuerPartyIdValue", rutSinFormato)               // RUT scope, NOT issuerPartyId
+        .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+        .condition("statusId", "Ftd-Issued")
+        .condition("date", EC.GREATER_THAN_EQUAL_TO, sinceTs)
+def rangeConds = ranges.collect { r ->
+    ecf.makeCondition([ ecf.makeCondition("fiscalTaxDocumentNumber", EC.GREATER_THAN_EQUAL_TO, r.desde),
+                        ecf.makeCondition("fiscalTaxDocumentNumber", EC.LESS_THAN_EQUAL_TO,  r.hasta) ], EC.AND)
+}
+find.condition(ecf.makeCondition(rangeConds, EC.OR))
+issuedDteList = find.list()
+```
+
+Live instance: `moit.erp.sii.dte.DteHealthCheckServices.get#FolioDetail` (the CafAutoRequest "Check
+Folio Detail" report) uses exactly this to estimate `expectedDailyIssuance`; scoping it by `issuerPartyId`
+undercounts descendant issuance and inflates the "will expire before use" forecast. For the condition-
+factory API (`EC.AND`/`EC.OR` static fields, and why a nested `<script>` can't `import`), see
+`framework-guide.md` § "`conditionFactory.makeCondition` Requires the `ComparisonOperator` Enum" and
+§ "Gotcha: A Bare Groovy `continue` Inside an `<iterate>` `<script>`".
+
 ## Related
 
 - `MoquiChile/service/mchile/sii/dte/DteFolioServices.xml` — `load#CafInternal` (line ~109), `get#Folio` (line ~174)
