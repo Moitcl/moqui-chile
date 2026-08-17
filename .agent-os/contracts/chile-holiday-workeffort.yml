@@ -62,6 +62,16 @@ findings:
     tests run per-test-transaction and roll back, so the year-sized fixture is created and discarded per test.
     Concrete test data: year 2026; 2026-09-18 = CHL_2026_HChlINDE (Independencia); a non-holiday weekday for the
     negative case.
+  - Adding a NEW holiday to an ALREADY-generated year is NOT auto-backfilled (consequence of the
+    yearholidays-idempotent invariant): create#YearHolidays short-circuits as soon as any CHL_<year>_%
+    WepHoliday/WetEvent row exists, so a newly-added HolidaysChile enum never reaches provisioned DBs via
+    that path. To add a holiday: (1) add the HolidaysChile enum AND a matching
+    mchile.HolidayServices.calculate#<enumId> service — the ids MUST match (calculate#Holidays iterates the
+    enums and calls calculate#${enumId}); year-gate one-offs with `if (year == YYYY)` per the HChlELECA /
+    HChlFN2022 precedent; and (2) backfill provisioned DBs with a migration OR a direct calculate#Holidays(year)
+    call — calculate#Holidays is idempotent per-holiday (entity-find-one on CHL_<year>_<enumId>, creates only
+    the missing row), whereas create#YearHolidays is NOT usable for this. Worked example: HChlFN2022 (Ley
+    21.482, 16-Sep-2022) + migration MoquiChile-20260817-Holiday2022Sep16-001 (ticket 101668).
 
 enforcement:
   spock: ChileHolidayWorkEffortContractTests
