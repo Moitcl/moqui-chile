@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="backfill" noun="Holiday2022Sep16">
+        <description>Migration: create the 16-Sep-2022 national holiday (Ley 21.482, enum HChlFN2022) on
+            already-provisioned databases. The HChlFN2022 enumeration and calculate#HChlFN2022 service ship
+            in seed/code, but create#YearHolidays short-circuits as soon as ANY CHL_2022_% holiday exists,
+            so databases that had already generated their 2022 holidays never receive the new one. This
+            asserts the exact end-state calculate#Holidays would produce for this holiday: WorkEffort
+            CHL_2022_HChlFN2022 (WepHoliday / WetEvent, allDayStart 2022-09-16) plus the WorkEffortCategoryAppl
+            rows HolidayChl and HolidayChlCivil (civil, renunciable — no HolidayChlIrrenunciable, since the law
+            declares only "feriado nacional"). Idempotent via createOrUpdate; the lookup runs disableAuthz and
+            the writes run within the migration's own disableAuthz frame (per the
+            V1_3_0-HolidayReligiousCategory precedent); a no-op where the row exists.</description>
+        <actions>
+            <script><![CDATA[
+                def weId = "CHL_2022_HChlFN2022"
+                def existing = ec.entity.find("mantle.work.effort.WorkEffort")
+                        .condition("workEffortId", weId).disableAuthz().one()
+                if (existing != null) {
+                    ec.logger.info("Migration backfill#Holiday2022Sep16: ${weId} already present, no-op")
+                    return
+                }
+
+                Calendar cal = Calendar.instance
+                cal.clear()
+                cal.set(2022, 8, 16)   // Calendar month is 0-based: 8 == September
+                java.sql.Timestamp allDayStart = new java.sql.Timestamp(cal.timeInMillis)
+
+                ec.entity.makeValue("mantle.work.effort.WorkEffort")
+                        .set("workEffortId", weId)
+                        .set("workEffortTypeEnumId", "WetEvent")
+                        .set("purposeEnumId", "WepHoliday")
+                        .set("visibilityEnumId", "WevAllUsers")
+                        .set("workEffortName", "Feriado Nacional 16 de Septiembre de 2022")
+                        .set("allDayStart", allDayStart)
+                        .createOrUpdate()
+
+                for (catId in ["HolidayChl", "HolidayChlCivil"]) {
+                    ec.entity.makeValue("mantle.work.effort.WorkEffortCategoryAppl")
+                            .set("workEffortId", weId)
+                            .set("workEffortCategoryId", catId)
+                            .createOrUpdate()
+                }
+
+                ec.logger.info("Migration backfill#Holiday2022Sep16: created ${weId} (16-Sep-2022) with categories HolidayChl, HolidayChlCivil")
+            ]]></script>
+        </actions>
+    </service>
+
+</services>
