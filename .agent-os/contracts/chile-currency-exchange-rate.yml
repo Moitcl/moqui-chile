@@ -13,6 +13,15 @@ description: >
   conversion (originAmount * factor) across MoquiChile, mercadopublico, moit-dte,
   moit-erp and moit-utils.
 
+# READ-SIDE CROSS-CONVERSION (get#ExchangeRate): stored rows target CLP only (see clp-target-only),
+# but the get#ExchangeRate scalar read DOES serve non-CLP targets by PIVOTING THROUGH CLP —
+# for toCurrencyUomId != 'CLP' it returns value = get#ExchangeRate(from->CLP) / get#ExchangeRate(to->CLP).
+# So a non-CLP <-> non-CLP conversion (e.g. USD->DOP) requires BOTH X->CLP rows to exist; a direct
+# from->to Exchangerate row is NEVER consulted. Missing pivot rate -> null value (caller sees a blank)
+# and the failed lookup marks the tx rollback-only (call with .requireNewTransaction(true)). Consumers
+# in non-CLP economies (e.g. USD/DOP: moit-erp Inventory Administration report, ticket 103404) MUST
+# maintain X->CLP rates for cross-currency conversion to resolve.
+
 # ─────────────────────────────────────────────────────────────────────────────
 # kind: payload  (the get#ExchangerateValues rate-range payload — produced locally
 #   and consumed remotely via https://moqui.moit.cl/.../exchangerateValues, then
