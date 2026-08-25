@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="resolve" noun="DtePaymentTerms">
+        <description>
+            Canonical resolver for the four SII IdDoc payment axes of a domestic factura DTE
+            (FmaPago/MedioPago, the TermPago* group and FchVenc). Each axis is resolved by a
+            precedence chain: per-document override &gt; actual payment data &gt; generic default
+            (SettlementTerm / issuer PartyDteParams) &gt; fallback. resolutionSource records which
+            tier won each axis for diagnostics.
+
+            Only invoked on the factura path (Ftdt-33/34/43/46 and the notas 56/61/111/112).
+            Export types (Ftdt-110/111/112) use FmaPagExp handled elsewhere: FmaPago/formaPagoEnumId
+            are left null. Guía (Ftdt-52) and boletas (Ftdt-39/41) do not call this resolver.
+        </description>
+        <in-parameters>
+            <parameter name="invoiceId" required="true"/>
+            <parameter name="fiscalTaxDocumentTypeEnumId" required="true"/>
+            <parameter name="issuerPartyId"/>
+            <parameter name="receiverPartyId"/>
+            <parameter name="medioPagoOverride"/>
+            <parameter name="formaPagoEnumIdOverride"/>
+            <parameter name="terminoPagoGlosaOverride"><text-length max="100"/></parameter>
+            <parameter name="terminoPagoDiasOverride" type="Integer"><number-range min="1" max="999"/></parameter>
+            <parameter name="terminoPagoCodigoOverride"><text-length max="4"/></parameter>
+            <parameter name="fechaVencimientoOverride" type="Date"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="medioPago"/>
+            <parameter name="formaPagoEnumId"/>
+            <parameter name="formaPago"><description>enumCode string ("1"/"2"/"3") of formaPagoEnumId, emitted as &lt;FmaPago&gt;</description></parameter>
+            <parameter name="terminoPagoGlosa"/>
+            <parameter name="terminoPagoDias" type="Integer"/>
+            <parameter name="terminoPagoCodigo"/>
+            <parameter name="fechaVencimiento" type="Date"/>
+            <parameter name="resolutionSource" type="Map"/>
+        </out-parameters>
+        <actions>
+            <set field="resolutionSource" from="[:]"/>
+
+            <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
+            <if condition="!invoice"><return error="true" message="No existe invoice ${invoiceId}"/></if>
+
+            <set field="settlementTerm" from="null"/>
+            <if condition="invoice.settlementTermId">
+                <entity-find-one entity-name="mantle.account.invoice.SettlementTerm" value-field="settlementTerm">
+                    <field-map field-name="settlementTermId" from="invoice.settlementTermId"/>
+                </entity-find-one>
+            </if>
+
+            <!-- Issuer defaults (PartyDteParams, child-overrides-parent) -->
+            <set field="issuerDefaults" from="null"/>
+            <if condition="issuerPartyId">
+                <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                              in-map="[partyId:issuerPartyId]" out-map="effectiveLookup"/>
+                <set field="issuerDefaults" from="effectiveLookup?.dteParams"/>
+            </if>
+
+            <set field="isExport" from="fiscalTaxDocumentTypeEnumId in ['Ftdt-110', 'Ftdt-111', 'Ftdt-112']"/>
+
+            <!-- ===== formaPagoEnumId (FmaPago) ===== -->
+            <if condition="isExport"><then>
+                <!-- Export uses FmaPagExp elsewhere; leave forma de pago null -->
+                <set field="resolutionSource.formaPagoEnumId" value="export-bypass"/>
+            </then><else-if condition="formaPagoEnumIdOverride">
+                <set field="formaPagoEnumId" from="formaPagoEnumIdOverride"/>
+                <set field="resolutionSource.formaPagoEnumId" value="override"/>
+            </else-if><else>
+                <!-- Tier 2: actual payment data -->
+                <if condition="invoice.invoiceTotal == 0"><then>
+                    <set field="formaPagoEnumId" value="Ftdfp-Gratuita"/>
+                    <set field="resolutionSource.formaPagoEnumId" value="payment-data-gratuita"/>
+                </then><else>
+                    <set field="paidInFull" from="false"/>
+                    <if condition="invoice.unpaidTotal == 0">
+                        <set field="payAppCondition" from="ec.entity.conditionFactory.makeCondition([
+                                ec.entity.conditionFactory.makeCondition('invoiceId', org.moqui.entity.EntityCondition.EQUALS, invoiceId),
+                                ec.entity.conditionFactory.makeCondition('toInvoiceId', org.moqui.entity.EntityCondition.EQUALS, invoiceId)],
+                                org.moqui.entity.EntityCondition.OR)"/>
+                        <set field="paidApp" from="ec.entity.find('mantle.account.payment.PaymentApplication').condition(payAppCondition).condition('appliedDate', org.moqui.entity.EntityCondition.NOT_EQUAL, null).list().first"/>
+                        <set field="paidInFull" from="paidApp != null"/>
+                    </if>
+                    <if condition="paidInFull"><then>
+                        <set field="formaPagoEnumId" value="Ftdfp-Contado"/>
+                        <set field="resolutionSource.formaPagoEnumId" value="payment-data-contado"/>
+                    </then><else>
+                        <!-- Tier 3: generic default (SettlementTerm receiver, else issuer PartyDteParams) -->
+                        <set field="defaultFormaPagoEnumId" from="settlementTerm?.formaPagoEnumId ?: issuerDefaults?.defaultFormaPagoEnumId"/>
+                        <if condition="defaultFormaPagoEnumId"><then>
+                            <!-- Guard: a generic term must never assert Contado (already-paid → non-cedible) -->
+                            <if condition="defaultFormaPagoEnumId == 'Ftdfp-Contado'"><then>
+                                <set field="formaPagoEnumId" value="Ftdfp-Credito"/>
+                                <set field="resolutionSource.formaPagoEnumId" value="default-contado-guarded-to-credito"/>
+                            </then><else>
+                                <set field="formaPagoEnumId" from="defaultFormaPagoEnumId"/>
+                                <set field="resolutionSource.formaPagoEnumId" from="settlementTerm?.formaPagoEnumId ? 'default-settlement-term' : 'default-party-dte-params'"/>
+                            </else></if>
+                        </then><else>
+                            <!-- Tier 4: fallback -->
+                            <set field="formaPagoEnumId" value="Ftdfp-Credito"/>
+                            <set field="resolutionSource.formaPagoEnumId" value="fallback-credito"/>
+                        </else></if>
+                    </else></if>
+                </else></if>
+            </else></if>
+
+            <!-- Derive formaPago (enumCode) from the enum, per contract ftd-forma-pago-enum -->
+            <if condition="formaPagoEnumId">
+                <entity-find-one entity-name="moqui.basic.Enumeration" value-field="formaPagoEnum" cache="true">
+                    <field-map field-name="enumId" from="formaPagoEnumId"/>
+                    <select-field field-name="enumCode"/>
+                </entity-find-one>
+                <set field="formaPago" from="formaPagoEnum?.enumCode"/>
+            </if>
+
+            <!-- ===== medioPago ===== -->
+            <if condition="medioPagoOverride"><then>
+                <set field="medioPago" from="medioPagoOverride"/>
+                <set field="resolutionSource.medioPago" value="override"/>
+            </then><else>
+                <!-- get#PaymentMethodInfo returns PE (default) when no payment is applied; that generic
+                     PE is not an instrument signal, so only take its medioPago when a payment is actually
+                     applied to this invoice. -->
+                <set field="hasAppliedPayment" from="ec.entity.find('mantle.account.payment.PaymentApplication').condition('invoiceId', invoiceId).count() &gt; 0"/>
+                <if condition="hasAppliedPayment"><then>
+                    <service-call name="mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfo"
+                                  in-map="[invoiceId:invoiceId]" out-map="paymentMethodInfo"/>
+                    <set field="medioPago" from="paymentMethodInfo?.medioPago"/>
+                    <set field="resolutionSource.medioPago" value="applied-payment-instrument"/>
+                </then><else-if condition="issuerDefaults?.defaultMedioPago">
+                    <set field="medioPago" from="issuerDefaults.defaultMedioPago"/>
+                    <set field="resolutionSource.medioPago" value="default-party-dte-params"/>
+                </else-if><else>
+                    <set field="medioPago" value="PE"/>
+                    <set field="resolutionSource.medioPago" value="fallback-pe"/>
+                </else></if>
+            </else></if>
+
+            <!-- ===== terminoPagoGlosa (fixes the dead glosaPagos) ===== -->
+            <if condition="terminoPagoGlosaOverride"><then>
+                <set field="terminoPagoGlosa" from="terminoPagoGlosaOverride"/>
+                <set field="resolutionSource.terminoPagoGlosa" value="override"/>
+            </then><else-if condition="settlementTerm?.description">
+                <set field="terminoPagoGlosa" from="settlementTerm.description"/>
+                <set field="resolutionSource.terminoPagoGlosa" value="settlement-term-description"/>
+            </else-if></if>
+
+            <!-- ===== terminoPagoDias ===== -->
+            <if condition="terminoPagoDiasOverride != null"><then>
+                <set field="terminoPagoDias" from="terminoPagoDiasOverride"/>
+                <set field="resolutionSource.terminoPagoDias" value="override"/>
+            </then><else-if condition="settlementTerm?.termValue != null &amp;&amp; settlementTerm.termTypeEnumId == 'TtFinPaymentDays'">
+                <!-- Only a whole-day term maps to TermPagoDias -->
+                <if condition="settlementTerm.termValue.stripTrailingZeros().scale() &lt;= 0">
+                    <set field="terminoPagoDias" from="settlementTerm.termValue.intValueExact()"/>
+                    <set field="resolutionSource.terminoPagoDias" value="settlement-term-value"/>
+                </if>
+            </else-if></if>
+
+            <!-- ===== terminoPagoCodigo ===== -->
+            <if condition="terminoPagoCodigoOverride">
+                <set field="terminoPagoCodigo" from="terminoPagoCodigoOverride"/>
+                <set field="resolutionSource.terminoPagoCodigo" value="override"/>
+            </if>
+
+            <!-- ===== fechaVencimiento ===== -->
+            <if condition="fechaVencimientoOverride != null"><then>
+                <set field="fechaVencimiento" from="fechaVencimientoOverride"/>
+                <set field="resolutionSource.fechaVencimiento" value="override"/>
+            </then><else>
+                <set field="fechaVencimiento" from="invoice.dueDate"/>
+                <set field="resolutionSource.fechaVencimiento" value="invoice-due-date"/>
+            </else></if>
+        </actions>
+    </service>
+
+</services>

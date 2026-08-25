@@ -1,0 +1,86 @@
+contract: dte-payment-terms-resolution
+kind: domain-invariant
+status: enforced
+description: >
+  The four SII Encabezado/IdDoc payment fields emitted on a factura DTE —
+  MedioPago, FmaPago (persisted as FiscalTaxDocument.formaPagoEnumId), the
+  TermPago triple (TermPagoGlosa/TermPagoDias/TermPagoCdg) and FchVenc — are
+  computed by ONE canonical resolver with a fixed precedence per axis, not
+  re-derived per call site. "Cond. pago"/"Vencimiento" on the PDF are the render
+  of these fields. MedioPago (medio de pago) and the FmaPago/term/venc triple
+  (condición de venta) are two orthogonal axes. Complies with ftd-forma-pago-enum
+  (FmaPago<->formaPagoEnumId enumCode) and payment-instrument-chile-enum (the
+  applied-payment instrument -> medioPago mapping).
+
+invariant: >
+  Every domestic factura DTE (Ftdt-33/34/43/46) resolves its payment fields
+  through resolve#DtePaymentTerms with this precedence:
+  - formaPagoEnumId: per-document override > actual payment data
+    (invoiceTotal==0 -> Ftdfp-Gratuita; unpaidTotal==0 AND a real
+    PaymentApplication.appliedDate exists -> Ftdfp-Contado; else fall through)
+    > generic issuer/receiver default (SettlementTerm.formaPagoEnumId, else
+    PartyDteParams.defaultFormaPagoEnumId) > Ftdfp-Credito fallback.
+  - medioPago: per-document override > applied-payment instrument
+    (get#PaymentMethodInfo, only when a PaymentApplication exists) >
+    PartyDteParams.defaultMedioPago > 'PE'.
+  - terminoPagoGlosa/Dias/Codigo, fechaVencimiento: override > resolved
+    SettlementTerm (description / whole-day termValue) / invoice.dueDate.
+  GUARD (load-bearing): the generic-default tier must NEVER yield Ftdfp-Contado.
+  Ftdfp-Contado asserts the amount is already paid -> the DTE is non-cedible
+  (is#CedibleDte == formaPagoEnumId=='Ftdfp-Credito') and admits no future cobro;
+  so a 0-day / "contado" SettlementTerm must not auto-promote to Contado. Contado
+  is permitted ONLY from the per-document override or the actual-payment tier.
+  PARITY: the persisted formaPagoEnumId.enumCode equals the emitted <FmaPago>,
+  and the persisted FiscalTaxDocumentAttributes.medioPago equals the emitted
+  <MedioPago>. BYPASS: guías (Ftdt-52) keep their hard-coded PE/2; boletas
+  (Ftdt-39/41) do not carry these fields; exports (Ftdt-110/111/112) use FmaPagExp,
+  not FmaPago, so the resolver leaves formaPago(EnumId) null for them.
+
+canonical_read:
+  type: finder-service
+  name: mchile.sii.dte.DtePaymentTermsServices.resolve#DtePaymentTerms
+  consumers:
+    - service/mchile/sii/dte/DteGenerationServices.xml   # generate#DteFromInvoice (factura path) — ROUTED
+
+canonical_writers:
+    - mchile.sii.dte.groovy.generaFactura   # emits <FmaPago>/<MedioPago>/<TermPago*>/<FchVenc>; persists
+                                            # dteEv.formaPagoEnumId + FiscalTaxDocumentAttributes.medioPago
+
+complies_with:
+    - ftd-forma-pago-enum            # formaPagoEnumId.enumCode == SII FmaPago; formaPago derived via that enum
+    - payment-instrument-chile-enum  # applied-payment instrument -> medioPago via get#PaymentMethodInfoForInstrument
+
+forbidden_writes: >
+  Callers on the factura path must NOT compute MedioPago/FmaPago/TermPago*/FchVenc
+  independently of resolve#DtePaymentTerms, nor stamp Ftdfp-Contado from a
+  SettlementTerm/issuer default (the 0-day guard), nor hard-code the FmaPago
+  1/2/3 mapping outside the ftd-forma-pago-enum enumCode. Guía (Ftdt-52) keeps
+  its own PE/2 (bypass, not a violation); export FmaPagExp is a separate element.
+
+invariants:
+  - id: formapago-precedence
+    assert: resolve#DtePaymentTerms returns the override when given, else the actual-payment result, else the guarded generic default, else Ftdfp-Credito
+    test: DtePaymentTermsResolutionContractTests#formaPagoFollowsPrecedence
+  - id: zero-day-never-contado
+    assert: a SettlementTerm/issuer default of Ftdfp-Contado (or a 0-day term) does NOT make the resolver return Ftdfp-Contado for an unpaid invoice — it yields Ftdfp-Credito; Contado only from override or a real PaymentApplication
+    test: DtePaymentTermsResolutionContractTests#zeroDayTermNeverContado
+  - id: mediopago-precedence-and-pe-fallback
+    assert: medioPago follows override > applied-instrument > issuer default > 'PE'
+    test: DtePaymentTermsResolutionContractTests#medioPagoFollowsPrecedence
+  - id: persist-emit-parity
+    assert: for an emitted factura the persisted formaPagoEnumId.enumCode equals the XML <FmaPago> and FiscalTaxDocumentAttributes.medioPago equals the XML <MedioPago>
+    test: DtePaymentTermsResolutionContractTests#persistedEqualsEmitted
+  - id: type-bypass
+    assert: the resolver leaves formaPago/formaPagoEnumId null for export types (Ftdt-110/111/112) and is not invoked for guía/boleta paths
+    test: DtePaymentTermsResolutionContractTests#exportTypesBypassFmaPago
+
+findings:
+  - Issuer defaults are read via resolve#EffectivePartyDteParams (which returns the effective
+    child-overrides-parent PartyDteParams row carrying defaultMedioPago/defaultFormaPagoEnumId),
+    not load#DteConfig — load#DteConfig declares those as auto-parameters but never explicitly sets
+    them, so they would come back null. Lighter and avoids the certificate/PDF-template work.
+  - Guía (Ftdt-52) passes only the numeric formaPago '2' to generate#Factura; generaFactura backfills
+    formaPagoEnumId from it via get#FormaPagoEnumIdFromFmaPago (ftd-forma-pago-enum mapper), preserving
+    the prior persisted Ftdfp-Credito and generate->persist parity without editing the guía path.
+  - ENFORCED 2026-08-24: DtePaymentTermsResolutionContractTests is green (5/5) and the MoquiChile
+    validateContracts gate resolves this contract's references.

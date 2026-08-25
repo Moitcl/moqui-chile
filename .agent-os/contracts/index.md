@@ -18,6 +18,7 @@ Contracts authored alongside a feature (not from a discovery pass).
 | Slug | Kind | Status | Description |
 |------|------|--------|-------------|
 | `dte-sii-event-eligibility` | domain-invariant | documented | Whether a received DTE may take an SII aceptación/reclamo event (doc-type 33/34/43 · not contado/gratuito · within 8-day plazo · not already actioned) and the receiver-response status it produces. Canonical read: `get#DteSiiEventEligibility`. Related: `dte-cedible-eligibility` (commercial-acceptance side, `is#AcceptanceEligibleDteType`) and `dte-sent-rec-status` (`get#TieneReclamos`). Downstream: moit-dte `DteProcessing` must route through the canonical read. `documented` until MoquiChile's `validateContracts` gate is wired + the Spock test is green. |
+| `dte-payment-terms-resolution` | domain-invariant | **ENFORCED** | ✅ The 4 SII IdDoc payment fields on a factura (MedioPago; FmaPago=`formaPagoEnumId`; TermPagoGlosa/Dias/Cdg; FchVenc) are resolved by ONE canonical read `resolve#DtePaymentTerms` with precedence per-doc override > actual payment data > guarded issuer/receiver default > fallback. Load-bearing GUARD: a 0-day/"contado" term never auto-promotes to `Ftdfp-Contado` (Contado ⇒ paid ⇒ non-cedible). Complies with `ftd-forma-pago-enum` + `payment-instrument-chile-enum`. Ticket 103576. 5 invariants green. |
 
 ### Seed contracts (`/contract-bootstrap`)
 
