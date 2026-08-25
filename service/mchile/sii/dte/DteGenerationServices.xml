@@ -35,6 +35,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="invoiceId"/>
             <parameter name="shipmentId"/>
             <parameter name="medioPago"/>
+            <parameter name="formaPago"/>
+            <parameter name="formaPagoEnumId"/>
             <parameter name="referenciaList" type="List"/>
             <parameter name="glosaPagos"/>
             <parameter name="indTrasladoEnumId"/>
@@ -102,6 +104,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="invoiceId"/>
             <parameter name="shipmentId"/>
             <parameter name="medioPago"/>
+            <parameter name="formaPago">
+                <description>Se emite como &lt;FmaPago&gt; en el DTE (IdDoc). enumCode ("1"/"2"/"3") resuelto por resolve#DtePaymentTerms.</description>
+            </parameter>
+            <parameter name="formaPagoEnumId">
+                <description>enumId de FiscalTaxDocumentFormaPago resuelto por resolve#DtePaymentTerms; se persiste en FiscalTaxDocument.formaPagoEnumId (define cedibilidad).</description>
+            </parameter>
             <parameter name="referenciaList" type="List"/>
             <parameter name="glosaPagos"/>
             <parameter name="terminoPagoCodigo">
@@ -257,6 +265,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="skipSalesTaxCalculation" type="Boolean" default="false"/>
             <parameter name="skipIvaMismatchCalculation" type="Boolean" default="false"/>
             <parameter name="indicadorServicio"/>
+            <!-- Per-document payment-term overrides (see resolve#DtePaymentTerms) -->
+            <parameter name="medioPagoOverride"/>
+            <parameter name="formaPagoEnumIdOverride"/>
+            <parameter name="terminoPagoGlosaOverride"/>
+            <parameter name="terminoPagoDiasOverride" type="Integer"/>
+            <parameter name="terminoPagoCodigoOverride"/>
+            <parameter name="fechaVencimientoOverride" type="Date"/>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -268,7 +283,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, statusId:invoiceToStatusId]"/>
             </if>
 
-            <service-call name="mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfo" in-map="[invoiceId:invoiceId]" out-map="context"/>
+            <!-- Canonical resolution of the four SII IdDoc payment axes (FmaPago/MedioPago, TermPago*,
+                 FchVenc) on the factura path only. Boletas (Ftdt-39/41) do not carry these fields.
+                 Its fechaVencimiento supersedes the one produced by get#InvoiceIssuingInfo. -->
+            <if condition="!(fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
+                <service-call name="mchile.sii.dte.DtePaymentTermsServices.resolve#DtePaymentTerms"
+                              in-map="[invoiceId:invoiceId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId,
+                                       issuerPartyId:issuerPartyId, receiverPartyId:receiverPartyId,
+                                       medioPagoOverride:medioPagoOverride, formaPagoEnumIdOverride:formaPagoEnumIdOverride,
+                                       terminoPagoGlosaOverride:terminoPagoGlosaOverride, terminoPagoDiasOverride:terminoPagoDiasOverride,
+                                       terminoPagoCodigoOverride:terminoPagoCodigoOverride, fechaVencimientoOverride:fechaVencimientoOverride]"
+                              out-map="context"/>
+            </if>
 
             <!-- Skip enforce for gross mode DTEs: net rounding adjustments break gross MontoItem calculations -->
             <set field="useGrossMode" from="false"/>
@@ -696,9 +722,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="receiverPartyId"/>
             <parameter name="fechaVencimiento" type="Timestamp"/>
             <parameter name="fechaEmision" type="Timestamp"/>
-            <parameter name="medioPago"/>
-            <parameter name="formaPago"/>
-            <parameter name="glosaPagos"/>
         </out-parameters>
         <actions>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
@@ -761,18 +784,6 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="fechaVencimiento" from="invoice.dueDate"/>
             <set field="fechaEmision" from="invoice.invoiceDate"/>
 
-            <!-- Get notes for credit payment (glosa) -->
-            <set field="glosaPagos" value=""/>
-            <if condition="invoice.settlementTermId">
-                <entity-find-one entity-name="mantle.account.invoice.SettlementTerm" value-field="settlementField">
-                    <field-map field-name="settlementTermId" from="invoice.settlementTermId"/>
-                    <select-field field-name="description"/>
-                </entity-find-one>
-                <if condition="!settlementField">
-                    <return error="true" message="Credit terms do not exist"/>
-                </if>
-                <set field="glosaPagos" from="settlementField.description"/>
-            </if>
             <if condition="!receiverPartyId"><return error="true" message="No receiver found for invoice ${invoiceId}"/></if>
             <if condition="!issuerPartyId"><return error="true" message="No issuer found for invoice ${invoiceId}"/></if>
         </actions>

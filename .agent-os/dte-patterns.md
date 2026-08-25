@@ -160,6 +160,33 @@ generate#DteFromInvoice
 
 **Idempotent**: `enforce#RoundedTotalInvoiceItem` deletes all existing `ItemDteRoundingAdjust` items before creating new ones (net mode only), safe for DTE generation retries.
 
+### The IVA-Mismatch Guard and the "Verbatim / No-Normalize" Contract
+
+The generator **always derives IVA from the details** (`calculatedIva = round(totalNetoRounded × vatTaxRate)`); a caller/detail-supplied `totalIva` is only used to **validate**, never to override. In `generaFactura.groovy` the finalization block rejects an over-stated IVA:
+
+```groovy
+} else if (!skipIvaMismatchCalculation && (totalIva - calculatedIva) > 0) {
+    ec.message.addError("Error en Iva, recibido de detalles: ${totalIva}, calculado: ${calculatedIva}")
+}
+```
+
+Note the guard fires **only when `totalIva > calculatedIva`** (over-, not under-statement), and only when `skipIvaMismatchCalculation` is false. (Type 43 / liquidación is a special case just above it: the net-derived value always wins and drift only warns; exports 110/111/112 and full-retention 46/61/56 skip the default-to-`calculatedIva` entirely.)
+
+**Two flags together = the "verbatim / literal" (no-normalize) mode.** They are independent and address different stages, so a true "trust my totals" emission needs **both**:
+
+| Flag | Consumed at | Effect |
+|------|-------------|--------|
+| `skipSalesTaxCalculation` | `generate#DteFromInvoice` (`DteGenerationServices.xml`) | Skip `calculate#SalesTaxForInvoice` — do NOT regenerate the IVA `InvoiceItem` line from the net; keep the invoice's existing tax rows |
+| `skipIvaMismatchCalculation` | `generaFactura.groovy` finalization | Skip the over-IVA rejection above — emit the stored IVA even if it differs from `neto × tasa` |
+
+`skipSalesTaxCalculation` also short-circuits implicitly under `useGrossMode && hasExistingVat` or `hasExistingRetention` (see the gross-mode section above) — the explicit flag is the manual override.
+
+**Who sets them today:**
+- **UI** — `CreditMemoDetail.xml` (and the ND twin) offer paired buttons: *"Crear Nota de Crédito"* (normalize, no flags) vs *"Crear Nota de Crédito (literal)"* (`createCreditNoteVerbatim`, both flags). Same pairing for the draft-PDF download. "literal" is the ES localization of "Verbatim" (`l10n-moit-erp.xml`).
+- **Programmatic** — `cancel#Dte` hardcodes both flags when generating the annulment NC/ND (the memo's lines are copied verbatim from the original document via `copyItemsFromReference`, so they must not be re-normalized).
+
+**When to use:** verbatim mode is for documents whose totals are authoritative and must be emitted to the peso — items copied verbatim from a referenced document, hand-adjusted rounding, or totals computed by an external system. Default (normalize) for everything else. See also the SII's own tolerance for content-level IVA mismatches in `moit-erp/.agent-os/modules/dte-sii-module.md` — the SII accepts them, but this generator still rejects an over-IVA unless the flag is set. The REST **API Emisión does not expose either flag** (only the UI and `cancel#Dte` do); exposing a controlled `montosLiterales` parameter is proposed in ticket 103562.
+
 ### NC/ND Gross Mode Inheritance via Invoice.montosBrutos
 
 When generating a Nota de Crédito or Nota de Débito, the document must use the same gross/net mode as the referenced DTE. This is tracked by the `Invoice.montosBrutos` field (text-indicator: `"Y"` = gross, `"N"` = net).
@@ -523,6 +550,39 @@ To re-send, reset `sentAuthStatusId → Ftd-NotSentAuth` (clear `validationError
 and re-trigger `create#PendingEnvioDteForSii` (scope with `fiscalTaxDocumentIdList`). Because `FchResol`
 lives only in the **regenerated** Carátula, the signed DTEs are untouched — **no new folios are
 consumed**. (Support 103296.)
+
+## Payment Fields — Condición de Pago (Medio de Pago vs Forma de Pago)
+
+The printed **"Cond. pago" / "Vencimiento"** on a factura are the render of **four independent SII
+`Encabezado/IdDoc` fields on two orthogonal axes** — do not conflate them:
+
+- **Medio de pago** — `MedioPago` (`EF` Efectivo, `CH` Cheque, `CF` Cheque a Fecha, `LT` Letra,
+  **`PE` = "Pago a Cta. Corriente"**, `TC` Tarjeta Crédito, `TD` Tarjeta Débito, `OT` Otro). This is
+  the field that prints "Pago a Cta. Corriente".
+- **Condición de venta** — `FmaPago` (1 Contado / 2 Crédito / 3 Sin costo) + `TermPagoGlosa` +
+  `FchVenc`, driven by the customer's `SettlementTerm`.
+
+All four resolve through one canonical read **`resolve#DtePaymentTerms`** (contract
+`dte-payment-terms-resolution`): precedence **per-document override > actual payment data > guarded
+issuer/receiver default > `Ftdfp-Credito`**. Three things to know:
+
+1. **Contado ⇒ non-cedible — the 0-day guard is load-bearing.** `FmaPago=1` (`Ftdfp-Contado`) asserts the
+   amount is **already paid**, so `is#CedibleDte` (`DteContentServices.xml`) treats the DTE as **not
+   cedible** (no future cobro). A 0-day / "al contado" `SettlementTerm` means *exigible de inmediato*,
+   NOT *pagado* — so a term/default must **never** auto-promote to Contado; only a real
+   `PaymentApplication` (or an explicit per-document override) may. The resolver enforces this
+   (`resolutionSource: default-contado-guarded-to-credito`).
+2. **`regenerate#Pdf` renders from the frozen stored `Ftdct-Xml`, not by re-resolving.** Resolved values
+   are baked into the XML at emission; regenerating the PDF re-renders that XML. Persist any per-DTE
+   resolved value (e.g. `FiscalTaxDocumentAttributes.medioPago`) at **emission** if you need it for audit,
+   and never wire a re-resolve into regen.
+3. **Issuer defaults on `PartyDteParams` need an explicit `<set>` in `load#DteConfig`.** Declaring a new
+   field only via `<auto-parameters>` out-param does **not** populate it (comes back null); each field is
+   set explicitly (`DteInternalServices.xml`). The resolver reads issuer defaults via
+   `resolve#EffectivePartyDteParams` (child-overrides-parent) instead. Caller-supplied params survive the
+   `putAll(load#DteConfig)` merge via the save-then-restore pattern at `generaFactura.groovy:47-55`.
+
+(Ticket 103576.)
 
 ## Related Files
 
