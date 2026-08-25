@@ -233,6 +233,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="envioIdList" type="List"/>
             <parameter name="estadoRecepDte" type="Integer"><description>Reception verdict of the (last) DTE in the file: 0=ACEPTADO OK, 1=CON DISCREPANCIAS, 2=RECHAZADO. For a single-DTE file this is exact; for a multi-DTE SetDTE it is the last DTE processed.</description></parameter>
             <parameter name="recepDteGlosa"><description>Human-readable reason/glosa for the (last) DTE's verdict (e.g. "RECHAZADO, Errores: ..."). Lets callers log WHY a document was rejected or accepted-with-discrepancies, not just the count.</description></parameter>
+            <parameter name="tipoDte" type="Integer"><description>Tipo DTE of the (last) document. Exact for a single-DTE file; last DTE processed for a multi-DTE SetDTE. Lets callers identify the document by tipo/folio/RUT, not just the archive filename.</description></parameter>
+            <parameter name="folioDte" type="Integer"><description>Folio of the (last) document (fiscalTaxDocumentNumber).</description></parameter>
+            <parameter name="rutEmisor"><description>Issuer RUT of the (last) document.</description></parameter>
+            <parameter name="rutReceptor"><description>Receiver RUT of the (last) document.</description></parameter>
+            <parameter name="fiscalTaxDocumentId"><description>Id of the FiscalTaxDocument created/matched for the (last) document, when one was materialized; null if the DTE was rejected before a row was persisted.</description></parameter>
         </out-parameters>
         <actions>
             <script><![CDATA[
@@ -250,6 +255,11 @@ along with this software (see the LICENSE.md file). If not, see
                 amountRejected = 0
                 estadoRecepDte = null
                 recepDteGlosa = null
+                tipoDte = null
+                folioDte = null
+                rutEmisor = null
+                rutReceptor = null
+                fiscalTaxDocumentId = null
                 importedEnvios = 0
                 envioIdList = []
                 processingParameters = [createUnknownIssuer:createUnknownIssuer, requireIssuerInternalOrg:requireIssuerInternalOrg, createUnknownReceiver:createUnknownReceiver,
@@ -311,6 +321,11 @@ along with this software (see the LICENSE.md file). If not, see
                             outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters(context + [domNode: docElem]).call()
                         estadoRecepDte = outMap.estadoRecepDte
                         recepDteGlosa = outMap.recepDteGlosa
+                        tipoDte = outMap.tipoDte
+                        folioDte = outMap.folioDte
+                        rutEmisor = outMap.rutEmisor
+                        rutReceptor = outMap.rutReceptor
+                        fiscalTaxDocumentId = outMap.fiscalTaxDocumentId
                         def cls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
                                 .parameters([estadoRecepDte: outMap.estadoRecepDte]).call()
                         if (cls.isAccepted)
@@ -334,6 +349,11 @@ along with this software (see the LICENSE.md file). If not, see
                             outMap = ec.service.sync().name("mchile.sii.dte.DteLoadServices.load#DteFromDom").parameters(context + [domNode: domNode]).requireNewTransaction(true).call()
                             estadoRecepDte = outMap.estadoRecepDte
                             recepDteGlosa = outMap.recepDteGlosa
+                            tipoDte = outMap.tipoDte
+                            folioDte = outMap.folioDte
+                            rutEmisor = outMap.rutEmisor
+                            rutReceptor = outMap.rutReceptor
+                            fiscalTaxDocumentId = outMap.fiscalTaxDocumentId
                             def cls = ec.service.sync().name("mchile.sii.dte.DteLoadServices.classify#EstadoRecepDte")
                                     .parameters([estadoRecepDte: outMap.estadoRecepDte]).call()
                             if (cls.isAccepted)
