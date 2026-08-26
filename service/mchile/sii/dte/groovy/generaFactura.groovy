@@ -129,13 +129,15 @@ if (invoiceId) {
     }
 }
 
-// Formas de pago
-if (invoice != null && invoice.invoiceTotal == 0) {
-    formaPago = 3 // Sin costo
-    formaPagoEnumId = 'Ftdfp-Gratuita'
-} else if (invoice != null && invoice.unpaidTotal == 0) {
-    formaPago = 1 // Contado (ya pagado)
-    formaPagoEnumId = 'Ftdfp-Contado'
+// formaPago / formaPagoEnumId / medioPago / terminoPago* / fechaVencimiento arrive already
+// resolved (resolve#DtePaymentTerms) and are emitted as-is. Only the FchCancel date still needs
+// to be derived here for the already-paid case, so it can feed <FchCancel>.
+// Backfill formaPagoEnumId when a caller supplies only the numeric formaPago (e.g. guía path,
+// hard-coded formaPago '2'): keep generate->persist parity via the ftd-forma-pago-enum mapper.
+if (!formaPagoEnumId && formaPago)
+    formaPagoEnumId = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#FormaPagoEnumIdFromFmaPago")
+        .parameters([fmaPago: formaPago as String]).call()?.formaPagoEnumId
+if (formaPagoEnumId == 'Ftdfp-Contado' && invoice != null && invoice.unpaidTotal == 0) {
     EntityCondition invoiceCondition = ec.entity.conditionFactory.makeCondition([ec.entity.conditionFactory.makeCondition("invoiceId", EntityCondition.EQUALS, invoiceId),
                         ec.entity.conditionFactory.makeCondition("toInvoiceId", EntityCondition.EQUALS, invoiceId)], EntityCondition.OR)
     EntityValue lastPaymentApplication = ec.entity.find("mantle.account.payment.PaymentApplication").condition(invoiceCondition).orderBy("-appliedDate").list().first
@@ -144,9 +146,6 @@ if (invoice != null && invoice.invoiceTotal == 0) {
         ec.message.addError("Invoice pagada, no se encuentra fecha de cancelación")
         return
     }
-} else {
-    formaPago = 2 // Crédito (usar GlosaPagos)
-    formaPagoEnumId = 'Ftdfp-Credito'
 }
 
 currencyUomId = 'CLP'
@@ -1616,7 +1615,7 @@ if (draft) {
 
     // Creación de registro en FiscalTaxDocumentAttributes
     createMap = [fiscalTaxDocumentId:dteEv.fiscalTaxDocumentId, amount:totalInvoice, fechaEmision:fechaEmision, fechaVencimiento:fechaVencimiento, anulaBoleta:anulaBoleta, folioAnulaBoleta:folioAnulaBoleta, montoNeto:totalNeto, tasaImpuesto:19,
-                 montoExento:totalExento, montoIVARecuperable:montoIVARecuperable, razonSocialEmisor:razonSocialOrganizacion, razonSocialReceptor:razonSocialReceptor]
+                 montoExento:totalExento, montoIVARecuperable:montoIVARecuperable, razonSocialEmisor:razonSocialOrganizacion, razonSocialReceptor:razonSocialReceptor, medioPago:medioPago]
     ec.context.putAll(ec.service.sync().name("create#mchile.dte.FiscalTaxDocumentAttributes").parameters(createMap).call())
     fiscalTaxDocumentId = dteEv.fiscalTaxDocumentId
 

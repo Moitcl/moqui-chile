@@ -551,6 +551,39 @@ and re-trigger `create#PendingEnvioDteForSii` (scope with `fiscalTaxDocumentIdLi
 lives only in the **regenerated** Carátula, the signed DTEs are untouched — **no new folios are
 consumed**. (Support 103296.)
 
+## Payment Fields — Condición de Pago (Medio de Pago vs Forma de Pago)
+
+The printed **"Cond. pago" / "Vencimiento"** on a factura are the render of **four independent SII
+`Encabezado/IdDoc` fields on two orthogonal axes** — do not conflate them:
+
+- **Medio de pago** — `MedioPago` (`EF` Efectivo, `CH` Cheque, `CF` Cheque a Fecha, `LT` Letra,
+  **`PE` = "Pago a Cta. Corriente"**, `TC` Tarjeta Crédito, `TD` Tarjeta Débito, `OT` Otro). This is
+  the field that prints "Pago a Cta. Corriente".
+- **Condición de venta** — `FmaPago` (1 Contado / 2 Crédito / 3 Sin costo) + `TermPagoGlosa` +
+  `FchVenc`, driven by the customer's `SettlementTerm`.
+
+All four resolve through one canonical read **`resolve#DtePaymentTerms`** (contract
+`dte-payment-terms-resolution`): precedence **per-document override > actual payment data > guarded
+issuer/receiver default > `Ftdfp-Credito`**. Three things to know:
+
+1. **Contado ⇒ non-cedible — the 0-day guard is load-bearing.** `FmaPago=1` (`Ftdfp-Contado`) asserts the
+   amount is **already paid**, so `is#CedibleDte` (`DteContentServices.xml`) treats the DTE as **not
+   cedible** (no future cobro). A 0-day / "al contado" `SettlementTerm` means *exigible de inmediato*,
+   NOT *pagado* — so a term/default must **never** auto-promote to Contado; only a real
+   `PaymentApplication` (or an explicit per-document override) may. The resolver enforces this
+   (`resolutionSource: default-contado-guarded-to-credito`).
+2. **`regenerate#Pdf` renders from the frozen stored `Ftdct-Xml`, not by re-resolving.** Resolved values
+   are baked into the XML at emission; regenerating the PDF re-renders that XML. Persist any per-DTE
+   resolved value (e.g. `FiscalTaxDocumentAttributes.medioPago`) at **emission** if you need it for audit,
+   and never wire a re-resolve into regen.
+3. **Issuer defaults on `PartyDteParams` need an explicit `<set>` in `load#DteConfig`.** Declaring a new
+   field only via `<auto-parameters>` out-param does **not** populate it (comes back null); each field is
+   set explicitly (`DteInternalServices.xml`). The resolver reads issuer defaults via
+   `resolve#EffectivePartyDteParams` (child-overrides-parent) instead. Caller-supplied params survive the
+   `putAll(load#DteConfig)` merge via the save-then-restore pattern at `generaFactura.groovy:47-55`.
+
+(Ticket 103576.)
+
 ## Related Files
 
 ### Envío / Send
