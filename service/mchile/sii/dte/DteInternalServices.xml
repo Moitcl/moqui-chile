@@ -1068,14 +1068,17 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <set field="errorMessages" from="[]"/>
 
-            <!-- RUT (DteGenerationServices.xml:319 "Emisor no tiene RUT definido") -->
+            <!-- RUT -->
             <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:partyId, failIfNotFound:false]" out-map="rutOut"/>
             <if condition="!rutOut?.rutSinFormato"><script>errorMessages.add("Falta RUT del emisor")</script></if>
 
-            <!-- PartyDteParams basic fields -->
-            <entity-find-one entity-name="mchile.dte.PartyDteParams" value-field="dteParams">
-                <field-map field-name="partyId"/>
-            </entity-find-one>
+            <!-- PartyDteParams fields: check the EFFECTIVE (inheritance-aware) params, matching the actual
+                 generation path (load#DteConfig -> resolve#EffectivePartyDteParams). A sub-unit that inherits
+                 resolución / origen / actividad / certificado from its parent org (PrtOrgRollup) is thus
+                 considered ready — exactly as it emits in practice. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                          in-map="[partyId:partyId]" out-map="effectiveOut"/>
+            <set field="dteParams" from="effectiveOut?.dteParams"/>
             <if condition="!dteParams"><then>
                 <script>errorMessages.add("No hay parámetros DTE configurados (PartyDteParams)")</script>
             </then><else>
@@ -1088,26 +1091,38 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="!dteParams.certData &amp;&amp; !dteParams.useCertificateFromPartyId">
                     <script>errorMessages.add("Falta Certificado Digital")</script>
                 </if>
+                <if condition="!dteParams.codigosActividadEconomica"><script>errorMessages.add("Faltan códigos de Actividad Económica")</script></if>
             </else></if>
-
-            <!-- Códigos de Actividad Económica: use effective (inheritance-aware) params, matching the
-                 generation path via resolve#EffectivePartyDteParams. -->
-            <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
-                          in-map="[partyId:partyId]" out-map="effectiveOut"/>
-            <if condition="!effectiveOut?.dteParams?.codigosActividadEconomica">
-                <script>errorMessages.add("Faltan códigos de Actividad Económica")</script>
-            </if>
 
             <!-- Giro (required for Boletas and Facturas) -->
             <service-call name="mchile.sii.dte.DteInternalServices.get#GiroPrimario"
                           in-map="[partyId:partyId, failIfNotFound:false]" out-map="giroOut"/>
             <if condition="!giroOut?.giroId"><script>errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")</script></if>
 
-            <!-- PostalTax address: required for Factura/NC/ND, NOT for Boletas (Ftdt-39/41). -->
+            <!-- PostalTax: required for Factura/NC/ND, NOT for Boletas (Ftdt-39/41). Inheritance-aware:
+                 the issuer's PostalTax is not consumed by generation (the emisor address comes from
+                 DirOrigen / PartyDteParams), so a sub-unit that inherits its parent org's tax address is
+                 ready. Resolve own, else walk PrtOrgRollup up to the parent org. -->
             <if condition="!(fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
-                <service-call name="mantle.party.ContactServices.get#PartyContactInfo"
-                              in-map="[partyId:partyId, postalContactMechPurposeId:'PostalTax']" out-map="postalTaxOut"/>
-                <if condition="!postalTaxOut?.postalContactMechId"><script>errorMessages.add("Falta dirección con propósito PostalTax (requerida para Facturas)")</script></if>
+                <script><![CDATA[
+                    def pid = partyId
+                    boolean hasPostal = false
+                    int depth = 0
+                    while (pid != null && depth < 5) {
+                        def c = ec.service.sync().name("mantle.party.ContactServices.get#PartyContactInfo")
+                                    .parameters([partyId: pid, postalContactMechPurposeId: 'PostalTax'])
+                                    .disableAuthz().call()
+                        if (c?.postalContactMechId) { hasPostal = true; break }
+                        def rel = ec.entity.find("mantle.party.PartyRelationship")
+                                    .condition("fromPartyId", pid)
+                                    .condition("relationshipTypeEnumId", "PrtOrgRollup")
+                                    .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
+                                    .disableAuthz().orderBy("-fromDate").list().getFirst()
+                        pid = rel?.toPartyId
+                        depth++
+                    }
+                    if (!hasPostal) errorMessages.add("Falta dirección con propósito PostalTax (requerida para Facturas)")
+                ]]></script>
             </if>
         </actions>
     </service>
