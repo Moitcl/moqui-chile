@@ -1161,4 +1161,51 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- Tiendas (ProductStore) cuyo organizationPartyId es un área del usuario efectivamente configurada
+         para emitir (pasa check#IssuerDteReadiness) para el tipo de documento dado. Cada unidad emisora
+         tiene su propia tienda, así que seleccionar la tienda determina el emisor (organizationPartyId).
+         Puebla el dropdown de "Unidad de Emisión" con SOLO tiendas emisoras válidas. -->
+    <service verb="get" noun="EligibleProductStores">
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+            <parameter name="agentRoleTypeIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="storeList" type="List"/>
+            <parameter name="productStoreIds" type="List"/>
+            <parameter name="defaultProductStoreId"/>
+        </out-parameters>
+        <actions>
+            <if condition="!agentRoleTypeIdList"><set field="agentRoleTypeIdList" from="['Agent', 'DteIssuingAgent']"/></if>
+            <service-call name="moitutils.tenant.UserOrgInfoServices.setup#UserOrganizationInfo"
+                          in-map="[agentRoleTypeId:agentRoleTypeIdList]" out-map="uoiOut" disable-authz="true"/>
+            <set field="candidateList" from="uoiOut.userOrgList ?: []"/>
+            <set field="storeList" from="[]"/>
+            <set field="productStoreIds" from="[]"/>
+            <set field="defaultProductStoreId" from="null"/>
+            <iterate list="candidateList" entry="cand">
+                <entity-find entity-name="mantle.product.store.ProductStore" list="orgStores" disable-authz="true">
+                    <econdition field-name="organizationPartyId" from="cand.partyId"/>
+                    <order-by field-name="storeName"/>
+                </entity-find>
+                <if condition="orgStores">
+                    <service-call name="mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness"
+                                  in-map="[partyId:cand.partyId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]"
+                                  out-map="rdyOut" disable-authz="true"/>
+                    <if condition="!rdyOut.errorMessages">
+                        <set field="orgLabel" from="cand.partyName ?: cand.organizationName ?: cand.partyId"/>
+                        <iterate list="orgStores" entry="st"><script><![CDATA[
+                            storeList.add([productStoreId: st.productStoreId, storeName: st.storeName,
+                                           organizationPartyId: st.organizationPartyId, partyName: orgLabel])
+                            productStoreIds.add(st.productStoreId)
+                            if (defaultProductStoreId == null && cand.partyId == uoiOut.activeOrgId) {
+                                defaultProductStoreId = st.productStoreId
+                            }
+                        ]]></script></iterate>
+                    </if>
+                </if>
+            </iterate>
+        </actions>
+    </service>
+
 </services>
