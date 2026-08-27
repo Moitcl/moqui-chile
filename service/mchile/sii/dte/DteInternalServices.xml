@@ -99,10 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="found" from="true"/>
             </else></if>
 
-            <!-- Mapa explícito: in-map="context" filtraba flags que desactivaban la herencia de RUT por
-                 PrtOrgRollup, así una sub-unidad (emite bajo el RUT del org padre) no resolvía RUT. -->
-            <service-call name="mchile.GeneralServices.get#RutForParty" out-map="rutMap"
-                          in-map="[partyId:partyId, failIfNotFound:failIfNotFound, inheritFromParent:true]"/>
+            <service-call name="mchile.GeneralServices.get#RutForParty" in-map="context" out-map="rutMap"/>
             <set field="rutOrganizacion" from="rutMap.rutSinFormato"/>
             <set field="rutOrganizacionFormatted" from="rutMap.rut"/>
             <set field="rutOrganizacionSinDv" from="rutMap.rutSinDv"/>
@@ -1177,6 +1174,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="storeList" type="List"/>
             <parameter name="productStoreIds" type="List"/>
             <parameter name="defaultProductStoreId"/>
+            <parameter name="currentTenantId"/>
         </out-parameters>
         <actions>
             <!-- Se usan TODAS las áreas del usuario (get#UserOrganizationInfo, el mismo origen que el
@@ -1185,17 +1183,11 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="moitutils.tenant.UserOrgInfoServices.get#UserOrganizationInfo"
                           in-map="[checkValidActiveOrgId:true]" out-map="uoiOut" disable-authz="true"/>
             <set field="candidateList" from="uoiOut.userOrgList ?: []"/>
+            <set field="currentTenantId" from="uoiOut.currentTenantId"/>
             <set field="storeList" from="[]"/>
             <set field="productStoreIds" from="[]"/>
             <set field="defaultProductStoreId" from="null"/>
             <iterate list="candidateList" entry="cand">
-                <if condition="cand.partyId == 'VITACURA_AMANDA' &amp;&amp; fiscalTaxDocumentTypeEnumId == 'Ftdt-39'">
-                    <service-call name="mchile.GeneralServices.get#RutForParty" out-map="rtp"
-                                  in-map="[partyId:'VITACURA_AMANDA', failIfNotFound:false, inheritFromParent:true]"/>
-                    <service-call name="mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness" out-map="rdp"
-                                  in-map="[partyId:'VITACURA_AMANDA', fiscalTaxDocumentTypeEnumId:'Ftdt-39']"/>
-                    <log level="warn" message="PROBE-VA rut=${rtp.rutSinFormato} readyErrors=${rdp.errorMessages} storeCount=${ec.entity.find('mantle.product.store.ProductStore').condition('organizationPartyId','VITACURA_AMANDA').disableAuthz().count()}"/>
-                </if>
                 <entity-find entity-name="mantle.product.store.ProductStore" list="orgStores" disable-authz="true">
                     <econdition field-name="organizationPartyId" from="cand.partyId"/>
                     <order-by field-name="storeName"/>
