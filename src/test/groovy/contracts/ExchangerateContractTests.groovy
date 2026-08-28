@@ -23,8 +23,11 @@
  * date = ec.user.nowTimestamp (current period). A current-period date is REQUIRED:
  * get#ExchangeRate (CurrencyServices.xml:57-58) computes lastPeriod from "now" and
  * rejects any date later than lastPeriod.thruDate, so a future (e.g. 2099) date would
- * fail the read. The store# inside a rolled-back transaction makes any PK overlap with
- * seeded/other rows harmless (overwrite is reverted on rollback).
+ * fail the read. set#ExchangerateValue writes a today-dated single-day row, which does NOT
+ * overwrite a differently-dated seeded row (e.g. the broad 2020-2035 USD->CLP demo rate loaded
+ * by moit-demo in CI) — both would then be valid at "now" and get#ExchangeRate returns an
+ * arbitrary one (no order-by). setup() deletes any pre-existing from->CLP rows first (reverted
+ * on rollback) so each round-trip sees only what the test wrote.
  *
  * MUTATES the Exchangerate entity: per-test transaction begin/rollback isolation.
  */
@@ -57,6 +60,14 @@ class ExchangerateContractTests extends Specification {
         ec.message.clearAll()
         ec.artifactExecution.disableAuthz()
         ec.transaction.begin(null)
+        // Isolate the round-trip from any pre-existing from->CLP rate (e.g. the broad 2020-2035
+        // demo rate loaded by moit-demo in CI). set# writes a today-dated row that does not
+        // overwrite a differently-dated seeded row, so get#ExchangeRate's date-filter would
+        // otherwise match both and return an arbitrary one. Reverted on rollback (cleanup).
+        ec.entity.find("mchile.currency.Exchangerate")
+                .condition("fromCurrencyUomId", fromCurrency)
+                .condition("toCurrencyUomId", toCurrency)
+                .deleteAll()
     }
 
     def cleanup() {
