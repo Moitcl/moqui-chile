@@ -3177,4 +3177,65 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         where:
         invalidCodes << ["62A100", "1234567", "0", "620100,-1"]
     }
+
+    def "OVR-001 - generate#DteFromInvoice fechaEmisionOverride sets DTE date and syncs invoice date"() {
+        // Backs ticket 101724: the devolución NC date-override threads through generate#DteFromInvoice's
+        // new optional fechaEmisionOverride. Tested at the Ftdt-33 level because the override applies
+        // before any per-type branching. The no-override path (date = invoice date) is covered by RT-002.
+        given: "A Ftdt-33 factura imported back into an InvoiceSales invoice"
+        List detailList = [
+            [description: "Override Test Product", quantity: 1, amount: 100000],
+            [itemTypeEnumId: 'ItemVatTax', quantity: 1, amount: 19000]
+        ]
+        Map generateResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test Override Receiver",
+                giroReceptor: "Test Business",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Test Address 123",
+                comunaReceptor: "Santiago",
+                detailList: detailList,
+                sendToSii: false
+            ]).call()
+        String originalFtdId = generateResult.fiscalTaxDocumentId
+        createdFiscalTaxDocumentIds.add(originalFtdId)
+
+        Document originalDoc = getDteXml(originalFtdId)
+        Element originalDteElement = originalDoc.getDocumentElement()
+        Map parseResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.parse#Dte")
+            .parameters([dte: originalDteElement]).call()
+        Map invoiceResult = ec.service.sync().name("mchile.sii.dte.DteLoadServices.create#InvoiceFromDte")
+            .parameters([fiscalTaxDocumentId: originalFtdId, parsedDteXmlMap: parseResult, invoiceStatusId: "InvoiceReceived"]).call()
+        String invoiceId = invoiceResult.invoiceId
+        createdInvoiceIds.add(invoiceId)
+
+        when: "generate#DteFromInvoice runs with fechaEmisionOverride set to a past date"
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd")
+        java.sql.Timestamp overrideDate = new java.sql.Timestamp(sdf.parse("2025-03-10").getTime())
+        Map regenResult = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#DteFromInvoice")
+            .parameters([
+                invoiceId: invoiceId,
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                fechaEmisionOverride: overrideDate,
+                sendToSii: false
+            ]).call()
+        String regenFtdId = regenResult.fiscalTaxDocumentId
+        createdFiscalTaxDocumentIds.add(regenFtdId)
+
+        then: "the regenerated DTE issue date and the invoice date both equal the override"
+        !ec.message.hasError()
+        regenFtdId != null
+        Map attrs = getDteAttributes(regenFtdId)
+        EntityValue invoice = ec.entity.find("mantle.account.invoice.Invoice").condition("invoiceId", invoiceId).one()
+        sdf.format(attrs.date) == "2025-03-10"
+        sdf.format(invoice.invoiceDate) == "2025-03-10"
+
+        cleanup:
+        totalFieldsChecked += 2
+        logger.info("✓ fechaEmisionOverride sets DTE date + invoice date")
+    }
 }

@@ -272,6 +272,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="terminoPagoDiasOverride" type="Integer"/>
             <parameter name="terminoPagoCodigoOverride"/>
             <parameter name="fechaVencimientoOverride" type="Date"/>
+            <!-- Issue-date override: when set, supersedes the invoice date for both the DTE FchEmis and
+                 the invoice's own invoiceDate (kept in sync, as the empty/prefilled NC flows do). -->
+            <parameter name="fechaEmisionOverride" type="Timestamp"/>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -281,6 +284,14 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="mchile.sii.dte.DteGenerationServices.get#InvoiceIssuingInfo" in-map="context" out-map="context"/>
             <if condition="invoiceToStatusId &amp;&amp; !draft">
                 <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, statusId:invoiceToStatusId]"/>
+            </if>
+
+            <!-- Caller-supplied issue date: override the fechaEmision that get#InvoiceIssuingInfo derived
+                 from invoice.invoiceDate, and persist it back onto the invoice so the invoice date and the
+                 DTE FchEmis stay equal — done before get#InvoiceDisplayInfo re-reads the invoice below. -->
+            <if condition="fechaEmisionOverride != null">
+                <set field="fechaEmision" from="fechaEmisionOverride"/>
+                <service-call name="update#mantle.account.invoice.Invoice" in-map="[invoiceId:invoiceId, invoiceDate:fechaEmisionOverride]"/>
             </if>
 
             <!-- Canonical resolution of the four SII IdDoc payment axes (FmaPago/MedioPago, TermPago*,
