@@ -37,6 +37,7 @@ import org.moqui.Moqui
     DTE.DteHalfPesoIntegrationTests.class,               // Half-peso unit price integration tests (API and Order paths)
     DTE.DteNetBrutoEquivalenceTests.class,               // Net/Bruto input equivalence tests + NC/ND gross mode inheritance
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
+    DTE.DteConstituyeVentaGuardTests.class,              // Ticket 101726: duplicate-sale guard (guía Ftdt-52 constituye venta only with IndTraslado-1/9)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
     DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
