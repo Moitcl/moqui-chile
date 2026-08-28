@@ -39,6 +39,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="partyId" required="true"/>
             <parameter name="activateCaf" type="Boolean" default="true"/>
             <parameter name="markBlockedUpTo" type="Integer"/>
+            <parameter name="skipFrmaValidation" type="Boolean" default="false">
+                <description>Internal use only: bypass the SII FRMA + key-pair validation. Set true ONLY by
+                    synthetic/non-SII CAF generators (e.g. generate#TestCaf for dev folio seeding). The real
+                    upload path (load#Caf from the screen) never sets this, so registration stays validated.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="cafId"/>
@@ -140,9 +145,91 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
             <check-errors/>
 
+            <!-- Ticket 101737: verify the SII's FRMA signature over DA + the CAF's embedded key pair.
+                 Enforcement mode (enforce|warn|off) is a runtime setting; the SII keys are data keyed by
+                 IDK. Both are overridable without a redeploy (see the CAF-validation operator runbook). -->
+            <service-call name="moitutils.PartyServices.get#PartyOrParentSetting" out-map="frmaSettingOut"
+                          in-map="[partySettingTypeId:'moit.dte.CafFrmaEnforcement', partyId:partyId]"/>
+            <set field="frmaEnforcement" from="frmaSettingOut.settingValue ?: 'enforce'"/>
+            <script><![CDATA[
+                def vLog = org.slf4j.LoggerFactory.getLogger("mchile.dte.CafValidation")
+                frmaVerified = 'N'
+                frmaVerifyStatus = null
+                String failMsg = null
+
+                if (skipFrmaValidation) {
+                    frmaVerifyStatus = 'validation-skipped'
+                } else if (frmaEnforcement == 'off') {
+                    frmaVerifyStatus = 'not-verified'
+                } else {
+                    // Extract DA/FRMA/IDK exactly as delivered by the SII — never re-serialize the parsed XML
+                    def daMatch = (cafDataString =~ /(?s)<DA>.*?<\/DA>/)
+                    def frmaMatch = (cafDataString =~ /(?s)<FRMA[^>]*>(.*?)<\/FRMA>/)
+                    if (!daMatch.find() || !frmaMatch.find()) {
+                        frmaVerifyStatus = 'malformed'
+                        failMsg = "El CAF no contiene los elementos DA/FRMA requeridos para validar la firma del SII."
+                    } else {
+                        byte[] daBytes = daMatch.group(0).getBytes('ISO-8859-1')
+                        String frmaB64 = frmaMatch.group(1)
+                        def idkMatch = (daMatch.group(0) =~ /<IDK>(\d+)<\/IDK>/)
+                        String idk = idkMatch.find() ? idkMatch.group(1) : null
+                        def siiKey = idk == null ? null : ec.entity.find("mchile.dte.SiiPublicKey")
+                                .condition("idk", idk).condition("active", "Y").disableAuthz().one()
+                        if (idk == null) {
+                            frmaVerifyStatus = 'malformed'
+                            failMsg = "El CAF no contiene el identificador de llave (IDK) del SII."
+                        } else if (siiKey == null) {
+                            frmaVerifyStatus = 'unknown-idk'
+                            failMsg = ("No hay una llave pública del SII registrada para IDK ${idk}. Si el SII rotó su llave, " +
+                                    "registre el nuevo certificado en mchile.dte.SiiPublicKey (IDK ${idk}) o cambie la configuración " +
+                                    "moit.dte.CafFrmaEnforcement a 'warn'/'off' mientras se resuelve.").toString()
+                        } else {
+                            boolean frmaOk = false
+                            try {
+                                frmaOk = cl.moit.dte.MoquiDTEUtils.verifyFrma(daBytes, frmaB64, siiKey.publicKey)
+                            } catch (Exception e) {
+                                vLog.warn("FRMA verify error (IDK ${idk}, party ${partyId}): ${e.message}")
+                            }
+                            if (!frmaOk) {
+                                frmaVerifyStatus = 'invalid-signature'
+                                failMsg = "La firma del SII sobre el CAF (FRMA) no es válida. El archivo puede estar corrupto o adulterado."
+                            } else if (keyType == 'RSA') {
+                                boolean keypairOk = false
+                                try {
+                                    byte[] mod = Base64.mimeDecoder.decode(datosAutorizacion.RSAPK.M.text())
+                                    byte[] exp = Base64.mimeDecoder.decode(datosAutorizacion.RSAPK.E.text())
+                                    keypairOk = cl.moit.dte.MoquiDTEUtils.verifyKeyPair(privateKey, mod, exp)
+                                } catch (Exception e) {
+                                    vLog.warn("CAF key pair verify error (party ${partyId}): ${e.message}")
+                                }
+                                if (!keypairOk) {
+                                    frmaVerifyStatus = 'keypair-mismatch'
+                                    failMsg = "El par de llaves del CAF no es válido: la firma generada con la llave privada no se verifica con la llave pública."
+                                } else {
+                                    frmaVerified = 'Y'; frmaVerifyStatus = 'verified'
+                                }
+                            } else {
+                                // Non-RSA (legacy DSA) key pair check not supported; FRMA already validated
+                                frmaVerified = 'Y'; frmaVerifyStatus = 'verified-frma-only'
+                            }
+                        }
+                    }
+                    if (frmaVerified != 'Y') {
+                        if (frmaEnforcement == 'warn') {
+                            vLog.warn("CAF FRMA validation (${frmaVerifyStatus}) party ${partyId} file ${filename}: ${failMsg} [modo warn: se registra igual]")
+                            ec.message.addMessage("Advertencia: ${failMsg} (validación en modo 'warn'; el CAF se registró de todas formas)")
+                        } else {
+                            ec.message.addError(failMsg)
+                        }
+                    }
+                }
+            ]]></script>
+            <check-errors/>
+
             <set field="createMap"
                  from="[filename:filename, desde:desde, hasta:hasta, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId, fechaAutorizacion:fechaAutorizacion,rut:rut, issuerPartyId:partyId,
-                  cafData:cafDataString, publicKey:publicKey, privateKey:privateKey, keyType:keyType, cafFragment:cafFragment]"/>
+                  cafData:cafDataString, publicKey:publicKey, privateKey:privateKey, keyType:keyType, cafFragment:cafFragment,
+                  frmaVerified:frmaVerified, frmaVerifyStatus:frmaVerifyStatus]"/>
             <service-call name="create#mchile.dte.Caf" out-map="context" in-map="createMap"/>
 
 

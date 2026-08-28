@@ -1,0 +1,107 @@
+= CAF registration validation — operator runbook
+:toc: macro
+:icons: font
+
+// Ticket 101737. Operator/runbook doc: how CAF registration validation works and how to override it
+// WITHOUT a redeploy when it blocks a legitimate CAF (e.g. the SII rotates its signing key).
+
+When a taxpayer registers a CAF (Código de Autorización de Folios), the system verifies it is genuinely
+issued by the SII before accepting it:
+
+. **SII signature (`FRMA`)** over the CAF's `DA` block, checked with the SII public key selected by the
+  CAF's key id (`IDK`).
+. **Key pair** — the CAF's private key (`RSASK`) is used to sign a nonce that is verified with the
+  SII-certified public key.
+
+The outcome is recorded on every `Caf` row (`frmaVerified`, `frmaVerifyStatus`) regardless of mode.
+
+toc::[]
+
+== The two override levers (no redeploy)
+
+Both levers are ordinary database rows, so an operator changes them on the running system — **no code
+deploy, no restart**.
+
+=== 1. Enforcement mode — `moit.dte.CafFrmaEnforcement`
+
+A `PartySettingType` read per-emisor with parent-org rollup (falls back to its `defaultValue`):
+
+[cols="1,3"]
+|===
+| Value | Behaviour at CAF registration
+
+| `enforce` (default) | Reject a CAF whose SII signature or key pair fails validation.
+| `warn`              | Register anyway, log a warning and show a message; the `Caf` row is flagged `frmaVerified = N`.
+| `off`               | Skip validation entirely (`frmaVerifyStatus = not-verified`).
+|===
+
+**Global override** (all emisores): set the `defaultValue` on the `PartySettingType`
+`moit.dte.CafFrmaEnforcement`.
+
+**Per-emisor override**: create/update a `PartySetting` for that `partyId` +
+`partySettingTypeId = moit.dte.CafFrmaEnforcement` with the desired value.
+
+Example — temporarily relax to `warn` globally while investigating:
+
+[source]
+----
+update mantle.party.PartySettingType
+   set defaultValue = 'warn'
+ where partySettingTypeId = 'moit.dte.CafFrmaEnforcement'
+----
+
+(Prefer the entity/admin tools over raw SQL so the entity cache is cleared; if you use raw SQL, clear
+caches at `/apps/system/Cache`.)
+
+=== 2. SII key store — `mchile.dte.SiiPublicKey`
+
+The SII public keys used to verify `FRMA`, keyed by `IDK` (which equals the SII certificate serial
+number). Seeded with:
+
+[cols="1,1,3"]
+|===
+| IDK | Environment | Notes
+
+| 100 | certificación (maullín) | example/cert-environment CAFs
+| 300 | producción (palena)     | production CAFs
+|===
+
+`publicKey` holds the SII X.509 certificate as **base64-encoded DER** (one line). The certificate's
+own validity dates are ignored — only the RSA public key is used (the SII keys are long-expired as
+X.509 but still in active signing use).
+
+== When the SII rotates its signing key
+
+Symptom: legitimate CAFs are rejected at registration with
+
+  No hay una llave pública del SII registrada para IDK <n>. …
+
+i.e. `frmaVerifyStatus = unknown-idk`. The CAF declares an `IDK` we have no key for.
+
+**Fix (no redeploy):** register the new SII key.
+
+. Obtain the SII certificate for the new IDK (serial number = IDK).
+. Convert it to base64 DER (one line):
++
+[source,console]
+----
+openssl x509 -in <new>.cer -outform DER | base64 | tr -d '\n'
+----
+. Insert a `mchile.dte.SiiPublicKey` row: `idk = <n>`, `active = Y`,
+  `environment = production|certification`, `publicKey = <the base64 DER>`.
+. Retry the CAF upload — it now validates. No restart required.
+
+**Stop-gap** while sourcing the certificate: set `moit.dte.CafFrmaEnforcement` to `warn` (or `off`) so
+registration is not blocked; the outcome is still recorded on the `Caf` row for later audit.
+
+== Reading the outcome
+
+`Caf.frmaVerifyStatus` values: `verified`, `verified-frma-only` (non-RSA key pair, FRMA only),
+`invalid-signature`, `keypair-mismatch`, `unknown-idk`, `malformed`, `not-verified` (mode `off`),
+`validation-skipped` (synthetic CAF from the dev test generator). `Caf.frmaVerified` is `Y` only when
+fully verified.
+
+== Rollout guidance
+
+Ship as `enforce`. If false negatives or a key rotation surface in production, flip to `warn` (records
+the failures without blocking) while the SII key store is corrected, then return to `enforce`.
