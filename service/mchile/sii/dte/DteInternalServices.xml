@@ -177,6 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="razonSocialOrganizacion" from="dteParamsMap?.razonSocialOrganizacion"/>
             <set field="siiPass" from="dteParams?.siiPass"/>
             <set field="codigoSucursalSii" from="dteParams?.codigoSucursalSii"/>
+            <set field="sucursal" from="dteParams?.sucursal"/>
             <set field="direccionOrigen" from="dteParams?.direccionOrigen"/>
             <set field="comunaOrigen" from="dteParams?.comunaOrigen"/>
             <set field="ciudadOrigen" from="dteParams?.ciudadOrigen"/>
@@ -584,7 +585,7 @@ along with this software (see the LICENSE.md file). If not, see
             </then><else>
                 <service-call name="create#mchile.dte.PartyDteParams" in-map="[partyId:partyId, templatePdf:templatePdf, templatePdfBoleta:templatePdfBoleta,
                                   templatePdfBoletaContinua:templatePdfBoletaContinua, logo:logo, fechaResolucionSii:fechaResolucionSii, numeroResolucionSii:numeroResolucionSii,
-                                  rutEnviador:rutEnviador, razonSocialOrganizacion:razonSocialOrganizacion, codigoSucursalSii:codigoSucursalSii, direccionOrigen:direccionOrigen, comunaOrigen:comunaOrigen, ciudadOrigen:ciudadOrigen,
+                                  rutEnviador:rutEnviador, razonSocialOrganizacion:razonSocialOrganizacion, codigoSucursalSii:codigoSucursalSii, sucursal:sucursal, commentAfterDetalle:commentAfterDetalle, direccionOrigen:direccionOrigen, comunaOrigen:comunaOrigen, ciudadOrigen:ciudadOrigen,
                                   passCert:passCert, nombreContacto:nombreContacto, mailContacto:mailContacto, fonoContacto:fonoContacto,
                                   codigosActividadEconomica:codigosActividadEconomica, oficinaSII:oficinaSII, noFacturableWithCedible:noFacturableWithCedible,
                                   defaultMedioPago:defaultMedioPago, defaultFormaPagoEnumId:defaultFormaPagoEnumId]"/>
@@ -1049,6 +1050,165 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="indTrasladoEnumId in ['IndTraslado-1', 'IndTraslado-9'] &amp;&amp; !invoiceId">
                 <return error="true" message="No se puede generar una Guía de Despacho que constituye venta sin un invoiceId"/>
             </if>
+        </actions>
+    </service>
+
+    <!-- MOVED here from moit.dte.DteProcessingServices so the DTE core (MoquiChile) owns it and every
+         component (moit-erp, dte-site, moit-dte) can call it without a reverse dependency.
+         Doc-type-aware: PostalTax is required only for non-boletas (facturas/NC/ND). Aggregates the same
+         validations the runtime DTE generation enforces. errorMessages empty = ready. -->
+    <service verb="check" noun="IssuerDteReadiness">
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="errorMessages" type="List"/>
+        </out-parameters>
+        <actions>
+            <set field="errorMessages" from="[]"/>
+
+            <!-- RUT -->
+            <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:partyId, failIfNotFound:false]" out-map="rutOut"/>
+            <if condition="!rutOut?.rutSinFormato"><script>errorMessages.add("Falta RUT del emisor")</script></if>
+
+            <!-- PartyDteParams fields: check the EFFECTIVE (inheritance-aware) params, matching the actual
+                 generation path (load#DteConfig -> resolve#EffectivePartyDteParams). A sub-unit that inherits
+                 resolución / origen / actividad / certificado from its parent org (PrtOrgRollup) is thus
+                 considered ready — exactly as it emits in practice. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                          in-map="[partyId:partyId]" out-map="effectiveOut"/>
+            <set field="dteParams" from="effectiveOut?.dteParams"/>
+            <if condition="!dteParams"><then>
+                <script>errorMessages.add("No hay parámetros DTE configurados (PartyDteParams)")</script>
+            </then><else>
+                <if condition="!dteParams.razonSocialOrganizacion"><script>errorMessages.add("Falta Razón Social Organización")</script></if>
+                <if condition="!dteParams.fechaResolucionSii"><script>errorMessages.add("Falta Fecha de Resolución SII")</script></if>
+                <if condition="!dteParams.numeroResolucionSii"><script>errorMessages.add("Falta Número de Resolución SII")</script></if>
+                <if condition="!dteParams.direccionOrigen"><script>errorMessages.add("Falta Dirección de Origen")</script></if>
+                <if condition="!dteParams.comunaOrigen"><script>errorMessages.add("Falta Comuna de Origen")</script></if>
+                <if condition="!dteParams.ciudadOrigen"><script>errorMessages.add("Falta Ciudad de Origen")</script></if>
+                <if condition="!dteParams.certData &amp;&amp; !dteParams.useCertificateFromPartyId">
+                    <script>errorMessages.add("Falta Certificado Digital")</script>
+                </if>
+                <if condition="!dteParams.codigosActividadEconomica"><script>errorMessages.add("Faltan códigos de Actividad Económica")</script></if>
+            </else></if>
+
+            <!-- Giro (required for Boletas and Facturas) -->
+            <service-call name="mchile.sii.dte.DteInternalServices.get#GiroPrimario"
+                          in-map="[partyId:partyId, failIfNotFound:false]" out-map="giroOut"/>
+            <if condition="!giroOut?.giroId"><script>errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")</script></if>
+
+            <!-- PostalTax: required for Factura/NC/ND, NOT for Boletas (Ftdt-39/41). Inheritance-aware:
+                 the issuer's PostalTax is not consumed by generation (the emisor address comes from
+                 DirOrigen / PartyDteParams), so a sub-unit that inherits its parent org's tax address is
+                 ready. Resolve own, else walk PrtOrgRollup up to the parent org. -->
+            <if condition="!(fiscalTaxDocumentTypeEnumId in ['Ftdt-39', 'Ftdt-41'])">
+                <script><![CDATA[
+                    def pid = partyId
+                    boolean hasPostal = false
+                    int depth = 0
+                    while (pid != null && depth < 5) {
+                        def c = ec.service.sync().name("mantle.party.ContactServices.get#PartyContactInfo")
+                                    .parameters([partyId: pid, postalContactMechPurposeId: 'PostalTax'])
+                                    .disableAuthz().call()
+                        if (c?.postalContactMechId) { hasPostal = true; break }
+                        def rel = ec.entity.find("mantle.party.PartyRelationship")
+                                    .condition("fromPartyId", pid)
+                                    .condition("relationshipTypeEnumId", "PrtOrgRollup")
+                                    .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
+                                    .disableAuthz().orderBy("-fromDate").list().getFirst()
+                        pid = rel?.toPartyId
+                        depth++
+                    }
+                    if (!hasPostal) errorMessages.add("Falta dirección con propósito PostalTax (requerida para Facturas)")
+                ]]></script>
+            </if>
+        </actions>
+    </service>
+
+    <!-- Áreas del usuario (rol DteIssuingAgent) que están efectivamente configuradas para emitir
+         (pasan check#IssuerDteReadiness) para el tipo de documento dado. Puebla el dropdown
+         "Unidad de Emisión" mostrando SOLO emisores válidos (evita opciones que fallarían al generar). -->
+    <service verb="get" noun="EligibleIssuerParties">
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+            <parameter name="agentRoleTypeIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="issuerPartyList" type="List"/>
+            <parameter name="issuerPartyIds" type="List"/>
+            <parameter name="activeOrgId"/>
+        </out-parameters>
+        <actions>
+            <if condition="!agentRoleTypeIdList"><set field="agentRoleTypeIdList" from="['Agent', 'DteIssuingAgent']"/></if>
+            <service-call name="moitutils.tenant.UserOrgInfoServices.setup#UserOrganizationInfo"
+                          in-map="[agentRoleTypeId:agentRoleTypeIdList]" out-map="uoiOut" disable-authz="true"/>
+            <set field="candidateList" from="uoiOut.userOrgList ?: []"/>
+            <set field="issuerPartyList" from="[]"/>
+            <set field="issuerPartyIds" from="[]"/>
+            <iterate list="candidateList" entry="cand">
+                <service-call name="mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness"
+                              in-map="[partyId:cand.partyId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]"
+                              out-map="rdyOut" disable-authz="true"/>
+                <if condition="!rdyOut.errorMessages"><script><![CDATA[
+                    issuerPartyList.add([partyId: cand.partyId, partyName: (cand.partyName ?: cand.organizationName ?: cand.partyId)])
+                    issuerPartyIds.add(cand.partyId)
+                ]]></script></if>
+            </iterate>
+            <!-- Pre-select the single-área default ONLY if it is itself eligible -->
+            <set field="activeOrgId" from="issuerPartyIds.contains(uoiOut.activeOrgId) ? uoiOut.activeOrgId : null"/>
+        </actions>
+    </service>
+
+    <!-- Tiendas (ProductStore) cuyo organizationPartyId es un área del usuario efectivamente configurada
+         para emitir (pasa check#IssuerDteReadiness) para el tipo de documento dado. Cada unidad emisora
+         tiene su propia tienda, así que seleccionar la tienda determina el emisor (organizationPartyId).
+         Puebla el dropdown de "Unidad de Emisión" con SOLO tiendas emisoras válidas. -->
+    <service verb="get" noun="EligibleProductStores">
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentTypeEnumId"/>
+            <parameter name="agentRoleTypeIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="storeList" type="List"/>
+            <parameter name="productStoreIds" type="List"/>
+            <parameter name="defaultProductStoreId"/>
+            <parameter name="currentTenantId"/>
+        </out-parameters>
+        <actions>
+            <!-- Sólo áreas donde el usuario es agente de emisión (DteIssuingAgent), igual que el contexto
+                 de filtro del EmisionDte; readiness + tienda propia acotan a emisores válidos. -->
+            <if condition="!agentRoleTypeIdList"><set field="agentRoleTypeIdList" from="['Agent', 'DteIssuingAgent']"/></if>
+            <service-call name="moitutils.tenant.UserOrgInfoServices.get#UserOrganizationInfo"
+                          in-map="[agentRoleTypeId:agentRoleTypeIdList, checkValidActiveOrgId:true]" out-map="uoiOut" disable-authz="true"/>
+            <set field="candidateList" from="uoiOut.userOrgList ?: []"/>
+            <set field="currentTenantId" from="uoiOut.currentTenantId"/>
+            <set field="storeList" from="[]"/>
+            <set field="productStoreIds" from="[]"/>
+            <set field="defaultProductStoreId" from="null"/>
+            <iterate list="candidateList" entry="cand">
+                <entity-find entity-name="mantle.product.store.ProductStore" list="orgStores" disable-authz="true">
+                    <econdition field-name="organizationPartyId" from="cand.partyId"/>
+                    <order-by field-name="storeName"/>
+                </entity-find>
+                <if condition="orgStores">
+                    <service-call name="mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness"
+                                  in-map="[partyId:cand.partyId, fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]"
+                                  out-map="rdyOut" disable-authz="true"/>
+                    <if condition="!rdyOut.errorMessages">
+                        <set field="orgLabel" from="cand.partyName ?: cand.organizationName ?: cand.partyId"/>
+                        <iterate list="orgStores" entry="st"><script><![CDATA[
+                            storeList.add([productStoreId: st.productStoreId, storeName: st.storeName,
+                                           organizationPartyId: st.organizationPartyId, partyName: orgLabel])
+                            productStoreIds.add(st.productStoreId)
+                            if (defaultProductStoreId == null && cand.partyId == uoiOut.activeOrgId) {
+                                defaultProductStoreId = st.productStoreId
+                            }
+                        ]]></script></iterate>
+                    </if>
+                </if>
+            </iterate>
         </actions>
     </service>
 
