@@ -157,6 +157,11 @@ of the same enum — a different fact. No overlap with codigo-referencia, gross-
   but `DteGenerationServices.xml`/`DteLoadServices.xml:580` constituye-venta-style list →
   `['Ftdt-101,102,109,110,111,112,30,32,33,34,35,38,39,41,43,46']` (adds 111,112,43,46). Same business
   question, two answers.
+- *The named `dteConstituyeVentaTypeList` literal is itself duplicated and drifted*:
+  `generaFactura.groovy:21` and `generaBoleta.groovy:15` each hard-code their own copy of the SAME
+  named list (plus a stale copy in `DeprecatedDTEServices/…/generaCasoPruebaBoleta.groovy`). They had
+  silently diverged — the boleta copy carried a `'Ftd-41'` typo (dropping `Ftdt-41` from the guard)
+  until ticket 101726 fixed it. Two copies of one named list is exactly the drift a single finder prevents.
 - *Screen type-lists diverge*: `FindDTE.xml:73` →
   `['Ftdt-33,34,61,56,52,110,112']` vs `EmittedDTE.xml:81` → `['Ftdt-33,34,61,56,52,110']` (drops 112).
 - *Ventas vs compras electronic-info lists* in `generaLibroCV.groovy:49-50` are independent literals that
@@ -167,6 +172,12 @@ of the same enum — a different fact. No overlap with codigo-referencia, gross-
 parent group (electronic/paper/ref derived from `parentEnumId`) plus the business sublists
 (constituyeVenta, compra, boleta, guia, nota, export). Refactor the inline literal IN-lists in the
 services/groovy/screens above to call it (or to read `parentEnumId` where the grouping is the parent).
+**`constituyeVenta` is conditional, not a flat set**: a Guía de Despacho (`Ftdt-52`) constitutes venta
+only when `indTrasladoEnumId in ['IndTraslado-1','IndTraslado-9']` (operación constituye venta / venta
+para exportación); other traslados are exempt (see the `generaFactura.groovy` duplicate-sale guard and
+the `DteInternalServices.xml` sale-requires-invoice rule, ticket 101726). The finder must therefore gate
+`Ftdt-52` on `IndTraslado` (e.g. an optional `indTrasladoEnumId` param) instead of returning
+`constituyeVenta` as a plain type list.
 Add `DteDocTypeClassificationContractTests` asserting every Ftdt-NN has a grouping parent and that the
 service result matches the seeded groupings, then promote draft → enforced and wire `validateContracts`.
 Reconcile the two divergent constituye-venta lists and the FindDTE/EmittedDTE lists as part of the refactor.
