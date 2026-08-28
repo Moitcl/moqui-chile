@@ -1,10 +1,18 @@
 package cl.moit.dte;
 
+import java.io.ByteArrayInputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
 public class KeyHelper {
@@ -13,6 +21,9 @@ public class KeyHelper {
     private final static String PKCS_1_PEM_FOOTER = "-----END RSA PRIVATE KEY-----";
     private final static String PKCS_8_PEM_HEADER = "-----BEGIN PRIVATE KEY-----";
     private final static String PKCS_8_PEM_FOOTER = "-----END PRIVATE KEY-----";
+    private final static String CERT_PEM_HEADER = "-----BEGIN CERTIFICATE-----";
+    private final static String PUBLIC_KEY_PEM_HEADER = "-----BEGIN PUBLIC KEY-----";
+    private final static String PUBLIC_KEY_PEM_FOOTER = "-----END PUBLIC KEY-----";
 
     public static PrivateKey parseKey(String privateKeyData) throws GeneralSecurityException {
         PrivateKey key = null;
@@ -58,6 +69,42 @@ public class KeyHelper {
         System.arraycopy(byteArray1, 0, bytes, 0, byteArray1.length);
         System.arraycopy(byteArray2, 0, bytes, byteArray1.length, byteArray2.length);
         return bytes;
+    }
+
+    /**
+     * Parse an RSA public key from PEM. Accepts an X.509 CERTIFICATE (the SII CAF-signing certs are
+     * distributed this way) or an X.509 SubjectPublicKeyInfo ("PUBLIC KEY") block. For a certificate,
+     * only the contained public key is returned; the certificate's validity dates are intentionally
+     * ignored (the SII CAF-signing certificates are long expired as X.509 but the key is still in use).
+     */
+    public static PublicKey parsePublicKey(String publicKeyData) throws GeneralSecurityException {
+        if (publicKeyData.contains(CERT_PEM_HEADER)) {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate cert = (X509Certificate) cf.generateCertificate(
+                    new ByteArrayInputStream(publicKeyData.getBytes(StandardCharsets.ISO_8859_1)));
+            return cert.getPublicKey();
+        } else if (publicKeyData.contains(PUBLIC_KEY_PEM_HEADER)) {
+            String base64 = publicKeyData.replace(PUBLIC_KEY_PEM_HEADER, "").replace(PUBLIC_KEY_PEM_FOOTER, "");
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+            return keyFactory.generatePublic(new X509EncodedKeySpec(Base64.getMimeDecoder().decode(base64)));
+        } else {
+            // No PEM header: treat as a base64-encoded X.509 certificate (DER). This is how SII CAF-signing
+            // certs are seeded — one line, no attribute-newline hazards.
+            byte[] der = Base64.getMimeDecoder().decode(publicKeyData.trim());
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate cert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(der));
+            return cert.getPublicKey();
+        }
+    }
+
+    /**
+     * Build an RSA public key from raw modulus and exponent bytes (as carried, base64-encoded, in a
+     * CAF's DA/RSAPK M and E elements). Used to verify the CAF key pair works: sign with RSASK, verify
+     * with the SII-certified public key.
+     */
+    public static PublicKey buildRsaPublicKey(byte[] modulus, byte[] exponent) throws GeneralSecurityException {
+        RSAPublicKeySpec spec = new RSAPublicKeySpec(new BigInteger(1, modulus), new BigInteger(1, exponent));
+        return KeyFactory.getInstance("RSA").generatePublic(spec);
     }
 
 }

@@ -938,6 +938,39 @@ class MoquiDTEUtils {
     }
 
     /**
+     * Verify the SII's FRMA signature over a CAF's DA block. {@code daBytes} MUST be the exact
+     * {@code <DA>…</DA>} substring as delivered by the SII (ISO-8859-1, no re-serialization), and
+     * {@code siiCertPem} the SII CAF-signing certificate (selected by the CAF's IDK). SHA1withRSA per
+     * the SII spec. Returns true iff the signature is valid. Throws on a malformed cert/signature.
+     */
+    public static boolean verifyFrma(byte[] daBytes, String frmaBase64, String siiCertPem) throws GeneralSecurityException {
+        PublicKey siiKey = cl.moit.dte.KeyHelper.parsePublicKey(siiCertPem)
+        Signature sig = Signature.getInstance("SHA1withRSA")
+        sig.initVerify(siiKey)
+        sig.update(daBytes)
+        return sig.verify(Base64.mimeDecoder.decode(frmaBase64))
+    }
+
+    /**
+     * Verify that the CAF's key pair works: sign a nonce with the private key (RSASK) and verify it
+     * with the SII-certified public key, given as the DA/RSAPK modulus and exponent (base64 bytes).
+     * Returns true iff the round-trip succeeds. Throws on a malformed key.
+     */
+    public static boolean verifyKeyPair(String privateKeyData, byte[] modulusBytes, byte[] exponentBytes) throws GeneralSecurityException {
+        PrivateKey priv = cl.moit.dte.KeyHelper.parseKey(privateKeyData)
+        PublicKey pub = cl.moit.dte.KeyHelper.buildRsaPublicKey(modulusBytes, exponentBytes)
+        byte[] nonce = "MOIT-CAF-keypair-check".getBytes("ISO-8859-1")
+        Signature signer = Signature.getInstance("SHA1withRSA")
+        signer.initSign(priv)
+        signer.update(nonce)
+        byte[] signed = signer.sign()
+        Signature verifier = Signature.getInstance("SHA1withRSA")
+        verifier.initVerify(pub)
+        verifier.update(nonce)
+        return verifier.verify(signed)
+    }
+
+    /**
      * Obtiene el RUT desde un certificado digital. Busca en la extension
      * 2.5.29.17
      *
