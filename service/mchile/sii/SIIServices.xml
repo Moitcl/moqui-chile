@@ -48,13 +48,31 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <service-call name="mchile.sii.SIIServices.get#Captcha" out-map="captcha"/>
             <script><![CDATA[import org.moqui.util.RestClient
+            import cl.moit.net.ClientAuthRequestFactory
+            import javax.net.ssl.SSLHandshakeException
 
             location = "https://zeus.sii.cl/cvc_cgi/stc/getstc"
-            situacionTributariaRequestJson = groovy.json.JsonOutput.toJson([RUT: rut, DV: dv.toUpperCase(), PRG: 'STC', OPC: 'NOR', txt_code:captcha.code, txt_captcha: captcha.txtCaptcha])
-            //ec.logger.warn("requestJson: ${situacionTributariaRequestJson}")
-            situacionTributaria = ec.service.rest().uri(location).contentType('application/x-www-form-urlencoded').acceptContentType('application/json').method('POST').text("RUT=${rut}&DV=${dv.toUpperCase()}&PRG=STC&OPC=NOR&txt_code=${captcha.code}&txt_captcha=${captcha.txtCaptcha}").call()
-
-            String situacionTributariaHtml = situacionTributaria.text()
+            String bodyText = "RUT=${rut}&DV=${dv.toUpperCase()}&PRG=STC&OPC=NOR&txt_code=${captcha.code}&txt_captcha=${captcha.txtCaptcha}"
+            // zeus.sii.cl's cluster intermittently emits a TLS handshake signature the JDK rejects
+            // (~40% per connection); retry lands on a healthy node. Force TLS 1.2 (no client cert needed).
+            String situacionTributariaHtml = null
+            int maxAttempts = 8
+            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                ClientAuthRequestFactory requestFactory = new ClientAuthRequestFactory(null, null, null, 0, true)
+                try {
+                    def situacionTributaria = new RestClient().withRequestFactory(requestFactory).uri(location).contentType('application/x-www-form-urlencoded').acceptContentType('application/json').method('POST').text(bodyText).call()
+                    situacionTributariaHtml = situacionTributaria.text()
+                    break
+                } catch (Exception e) {
+                    boolean retryable = false
+                    for (Throwable t = e; t != null; t = t.cause) { if (t instanceof SSLHandshakeException || t instanceof java.io.EOFException) { retryable = true; break } }
+                    if (!retryable || attempt >= maxAttempts) throw e
+                    ec.logger.warn("SII getstc handshake attempt ${attempt}/${maxAttempts} failed (${e.message}); retrying")
+                    Thread.sleep(200)
+                } finally {
+                    requestFactory.destroy()
+                }
+            }
             //ec.logger.warn("situacionTributariaHtml: ${situacionTributariaHtml}")
 
             patternList = [
@@ -236,10 +254,33 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="code"/>
         </out-parameters>
         <actions>
-            <script><![CDATA[
+            <script><![CDATA[import org.moqui.util.RestClient
+                import cl.moit.net.ClientAuthRequestFactory
+                import javax.net.ssl.SSLHandshakeException
+
                 location = 'https://zeus.sii.cl/cvc_cgi/stc/CViewCaptcha.cgi'
 
-                captchaResponse = ec.service.rest().uri(location).contentType('application/x-www-form-urlencoded').acceptContentType('application/json').method('POST').text('oper=0').call()
+                // zeus.sii.cl's cluster intermittently fails the TLS handshake (~40% per connection);
+                // retry lands on a healthy node. Force TLS 1.2 (no client cert needed for the captcha).
+                def captchaResponse = null
+                int maxAttempts = 8
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                    ClientAuthRequestFactory requestFactory = new ClientAuthRequestFactory(null, null, null, 0, true)
+                    try {
+                        captchaResponse = new RestClient().withRequestFactory(requestFactory).uri(location)
+                                .contentType('application/x-www-form-urlencoded').acceptContentType('application/json')
+                                .method('POST').text('oper=0').call()
+                        break
+                    } catch (Exception e) {
+                        boolean retryable = false
+                        for (Throwable t = e; t != null; t = t.cause) { if (t instanceof SSLHandshakeException || t instanceof java.io.EOFException) { retryable = true; break } }
+                        if (!retryable || attempt >= maxAttempts) throw e
+                        ec.logger.warn("SII captcha handshake attempt ${attempt}/${maxAttempts} failed (${e.message}); retrying")
+                        Thread.sleep(200)
+                    } finally {
+                        requestFactory.destroy()
+                    }
+                }
                 jsonResponse = captchaResponse?.jsonObject()
                 txtCaptcha = jsonResponse?.txtCaptcha
                 code = new String(Base64.decoder.decode(txtCaptcha)).substring(36,40)
