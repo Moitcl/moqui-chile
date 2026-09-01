@@ -35,8 +35,8 @@ class CafFrmaValidationTests extends Specification {
     @Shared ExecutionContext ec
     @Shared long startTime = System.currentTimeMillis()
 
-    // 44444444-4: mod-11 DV — 4·(2+3+4+5+6+7+2+3)=4·32=128; 128 mod 11 = 7; DV = 11-7 = 4 ✓
-    @Shared String issuerRut = "44444444-4"
+    // 60600606-3: mod-11 DV — 6·2+0·3+6·4+0·5+0·6+6·7+0·2+6·3 = 96; 96 mod 11 = 8; DV = 11-8 = 3 ✓
+    @Shared String issuerRut = "60600606-3"
     @Shared String issuerPartyId
 
     @Shared KeyPair siiKeyPair          // the pretend-SII signing key (public seeded as IDK 9999)
