@@ -176,4 +176,45 @@ class ExchangerateContractTests extends Specification {
         result.value != null
         (result.value as BigDecimal) == factorIn
     }
+
+    def "overlapResolvesByMostRecentFromDate"() {
+        given: "two rows valid at the same date — a broad window and a daily row with a different factor"
+        // Deterministic tie-break invariant (ticket 103681): get#ExchangeRate applies order-by -fromDate,
+        // so when a broad overlapping window (e.g. the demo USD->CLP=950 2020-2035 rate) and a daily row
+        // are both valid at the queried date, the row with the GREATEST fromDate (most recent effective
+        // rate) wins — repeatably, regardless of DB row order. setup() already deleted pre-existing rows.
+        def date = ec.user.nowTimestamp
+        def broadFactor = 950 as BigDecimal
+        def dailyFactor = 999 as BigDecimal
+
+        def cal = Calendar.instance
+        cal.set(2020, Calendar.JANUARY, 1, 0, 0, 0); cal.set(Calendar.MILLISECOND, 0)
+        def broadFrom = new java.sql.Timestamp(cal.time.time)
+        cal.set(2035, Calendar.DECEMBER, 31, 23, 59, 59); cal.set(Calendar.MILLISECOND, 0)
+        def broadThru = new java.sql.Timestamp(cal.time.time)
+        ec.entity.makeValue("mchile.currency.Exchangerate")
+                .setAll([fromCurrencyUomId: fromCurrency, toCurrencyUomId: toCurrency,
+                         exchangerateTypeEnumId: "MchXrtDefault", fromDate: broadFrom,
+                         thruDate: broadThru, factor: broadFactor]).create()
+
+        when: "a daily row for today (a LATER fromDate) is stored with a different factor"
+        ec.service.sync().name("mchile.CurrencyServices.set#ExchangerateValue")
+                .parameters([fromCurrencyUomId: fromCurrency, toCurrencyUomId: toCurrency,
+                             value: dailyFactor, date: date]).call()
+
+        then: "stored without error (both rows now valid at the queried date)"
+        !ec.message.hasError()
+
+        when: "get#ExchangeRate resolves the rate for that date without a rate type"
+        def result = ec.service.sync().name("mchile.CurrencyServices.get#ExchangeRate")
+                .parameters([fromCurrencyUomId: fromCurrency, toCurrencyUomId: toCurrency,
+                             date: date]).call()
+
+        then: "the row with the greatest fromDate (most recent effective rate) wins, deterministically"
+        !ec.message.hasError()
+        result.value != null
+        (result.value as BigDecimal) == dailyFactor
+        result.fromDate != null
+        result.fromDate.time > broadFrom.time
+    }
 }
