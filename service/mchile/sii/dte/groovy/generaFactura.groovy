@@ -1533,6 +1533,10 @@ facturaXmlString = facturaXmlString.replaceAll("[^\\x00-\\xFF]", "")
 xmlWriter.close()
 
 Document doc2 = MoquiDTEUtils.parseDocument(facturaXmlString.getBytes())
+if (certificate == null) {
+    ec.message.addError("No se pudo resolver el certificado de firma para el emisor ${issuerPartyId}. Revise la configuración del certificado (propio o heredado vía useCertificateFromPartyId).")
+    return
+}
 try {
     certificate.checkValidity()
 } catch (CertificateExpiredException e) {
