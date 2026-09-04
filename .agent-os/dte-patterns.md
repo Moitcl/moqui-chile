@@ -605,6 +605,39 @@ issuer/receiver default > `Ftdfp-Credito`**. Three things to know:
 
 (Ticket 103576.)
 
+## Certificate delegation (`useCertificateFromPartyId`) shadows PrtOrgRollup inheritance
+
+`resolve#EffectivePartyDteParams` builds a party's *effective* `PartyDteParams` by overlaying its own
+non-null fields onto the nearest `PrtOrgRollup` ancestor's — so a sub-unit with no own `certData`
+**inherits** the ancestor's certificate. But `load#DteConfig` reads `useCertificateFromPartyId` as a
+**single-hop redirect** that runs *before* falling back to the effective `certData`:
+
+- If the (effective) `useCertificateFromPartyId` is set → it loads `certData`/`passCert` **only** from
+  that one referenced party, ignoring any inherited `certData`.
+- Only when it is unset does it use the effective (own-or-inherited) `certData`.
+
+Consequence: **a child's own `useCertificateFromPartyId` shadows the certificate it would otherwise
+inherit.** Hardcoding a cert source (e.g. `"MOIT"`) on a sub-unit that should inherit from the tenant
+root breaks emission on any environment where that referenced party holds no usable `certData` for the
+tenant — exactly the `delegation-target-exists` invariant of the `party-dte-certificate-delegation`
+contract (the target must hold a certificate). It surfaces in `generaBoleta`/`generaFactura` as a
+Groovy NPE `Cannot invoke method checkValidity() on null object` (the KeyStore block is skipped when
+`certData` is null, leaving `certificate` null).
+
+**Rule:** for a sub-unit that should sign under an ancestor's certificate, leave its `certData`,
+`passCert` and `useCertificateFromPartyId` **unset** and let inheritance resolve the cert — do not
+hardcode a redirect on the child. Set `useCertificateFromPartyId` only for genuine cross-party
+delegation to a party that actually holds a cert (gated by `allowCertificateUseByThirdParties`).
+
+**Gotcha — local masks it:** if the redirect target (e.g. `MOIT`) is seeded with a demo cert in a
+dev-only data file (`moit-dte/data/Updates-local.xml`), every redirect resolves locally, so the bug
+only appears on QA/prod where that party has no cert — the generic "live state ≠ seed data" trap
+applied to certificates. Verify cert config on the target environment, not from seed files.
+`generaBoleta`/`generaFactura` now guard `certificate == null` with an explicit issuer-named error
+instead of the NPE.
+
+(Ticket 103581.)
+
 ## Related Files
 
 ### Envío / Send
