@@ -38,6 +38,24 @@ Do **not** use `XmlNamespaceTranslator` to add namespace back. It fails with `NO
 
 Both Boletas and regular DTEs use `<DTE><Documento>` structure (confirmed by `EnvioBOLETA_v11.xsd` `BOLETADefType`). The XPath patterns are identical.
 
+## Gotcha: `Signature.verify()` Throws on a Wrong-Size Key (Doesn't Return `false`)
+
+`java.security.Signature.verify(sig)` does **not** always return `false` for a bad signature: when the
+signature length doesn't match the verifying key — e.g. a signature made with a 1024-bit key checked
+against a 512-bit key — it **throws** `SignatureException: Bad signature length: got N but was expecting
+M`. Any verification helper must therefore wrap `verify()` in `try/catch` and treat the exception as
+"not verified", or a mismatched-key document surfaces as an uncaught 500 instead of a clean "firma no
+válida".
+
+```groovy
+boolean ok = false
+try { ok = MoquiDTEUtils.verifyFrma(daBytes, frmaB64, siiCertPem) }
+catch (Exception e) { vLog.warn("FRMA verify error: ${e.message}"); ok = false }
+```
+
+Discovered adding CAF FRMA verification (ticket 101737): a CAF signed with a different key size threw
+rather than returning false. See `moquichile-caf-frma-validation.md`.
+
 ## See Also
 
 - `MoquiChile/service/mchile/sii/dte/groovy/parseDte.groovy` — Signature verification logic

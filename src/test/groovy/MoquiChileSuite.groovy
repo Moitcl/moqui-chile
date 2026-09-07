@@ -39,6 +39,7 @@ import org.moqui.Moqui
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
     DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
+    DTE.CafFrmaValidationTests.class,                    // CAF registration: SII FRMA signature + key-pair validation, enforce/warn/off (ticket 101737)
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
     DTE.DtePdfGenericTemplateSpec.class,                 // Received-DTE PDF generation via neutral generic templates (regression guard)
     DTE.DtePdfMultiPageSpec.class,                       // carta multi-page pagination + continuo sizing regression (ticket 103372)
