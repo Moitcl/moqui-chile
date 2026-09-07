@@ -116,6 +116,27 @@ Unlike orders (which use an EECA), invoices get rounding adjustments **during DT
 
 **Critical: enforce is SKIPPED for gross mode DTEs.** The gross conversion handles rounding naturally via `round(qty × grossPrice)`, and any residual ±1 peso error is corrected by the post-hoc adjustment.
 
+### Issue Date (`fechaEmisión` / FchEmis) derivation and override
+
+The DTE issue date is **not** a free parameter of `generate#DteFromInvoice` — it is derived from the
+source invoice. `get#InvoiceIssuingInfo` sets `fechaEmision = invoice.invoiceDate` (out-map into
+`context`), and that `context.fechaEmision` is what flows into `generate#FacturaInternal` /
+`generate#Boleta` as the XML `FchEmis`. So by default **DTE date = invoice date**.
+
+To let a caller override the issue date (e.g. NC de devolución "sobrescribir la fecha", ticket 101724),
+`generate#DteFromInvoice` accepts an optional **`fechaEmisionOverride`** (Timestamp). When set, it must
+be applied **right after `get#InvoiceIssuingInfo`** by (a) `set field="fechaEmision"` from the override
+(so the value threaded downstream is the override) and (b) persisting it back with
+`update#…Invoice invoiceDate:override` **before `get#InvoiceDisplayInfo` re-reads the invoice** — same
+ordering gotcha as `enforce#RoundedTotalInvoiceItem` above. This keeps the DTE `FchEmis` and the invoice
+date equal, matching the empty/prefilled NC flows (`create#CreditMemoFromExistingDte`, which threads its
+`fechaEmision` param straight to `invoiceDate`).
+
+**Naming convention:** per-document optional overrides on `generate#DteFromInvoice` use an `*Override`
+suffix — `fechaVencimientoOverride`, `medioPagoOverride`, `formaPagoEnumIdOverride`, and
+`fechaEmisionOverride`. All are optional and absent = derive-from-invoice; existing callers are
+unaffected.
+
 ### Tax Recalculation Must Be Skipped for Gross-Mode NC/ND
 
 In `generate#DteFromInvoice`, `calculate#SalesTaxForInvoice` is called for Credit/Debit Memos to compute IVA. **This must be skipped when `useGrossMode=true`.**
