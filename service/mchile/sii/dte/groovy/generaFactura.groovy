@@ -19,6 +19,10 @@ ExecutionContext ec = context.ec
 indicadorMontosBrutos = generarXmlMontosBrutos ? 1 : null
 
 dteConstituyeVentaTypeList = ['Ftdt-101', 'Ftdt-102', 'Ftdt-109', 'Ftdt-110', 'Ftdt-30', 'Ftdt-32', 'Ftdt-33', 'Ftdt-34', 'Ftdt-35', 'Ftdt-38', 'Ftdt-39', 'Ftdt-41']
+// Una Guía de Despacho (Ftdt-52) constituye venta sólo con IndTraslado-1 (operación constituye venta)
+// o IndTraslado-9 (venta para exportación); en otros traslados no documenta una venta.
+guiaVentaIndTrasladoList = ['IndTraslado-1', 'IndTraslado-9']
+guiaConstituyeVenta = fiscalTaxDocumentTypeEnumId == 'Ftdt-52' && indTrasladoEnumId in guiaVentaIndTrasladoList
 EntityValue invoice = null
 if (invoiceId) {
     invoice = ec.entity.find("mantle.account.invoice.Invoice").condition("invoiceId", invoiceId).forUpdate(true).one()
@@ -34,8 +38,15 @@ if (shipmentId) {
         return
     }
 }
-if (invoiceId != null && fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeList) {
-    existingDteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("invoiceId", invoiceId).condition("fiscalTaxDocumentTypeEnumId", "in", dteConstituyeVentaTypeList).list()
+if (invoiceId != null && (fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeList || guiaConstituyeVenta)) {
+    existingDteList = ec.entity.find("mchile.dte.FiscalTaxDocument").condition("invoiceId", invoiceId)
+            .condition("fiscalTaxDocumentTypeEnumId", "in", dteConstituyeVentaTypeList + ['Ftdt-52']).list()
+    // Descartar guías previas que no constituyen venta: sólo IndTraslado-1/9 documentan una venta.
+    existingDteList = existingDteList.findAll { existingDte ->
+        if (existingDte.fiscalTaxDocumentTypeEnumId != 'Ftdt-52') return true
+        existingGuia = ec.entity.find("mchile.dte.GuiaDespacho").condition("fiscalTaxDocumentId", existingDte.fiscalTaxDocumentId).one()
+        return existingGuia != null && existingGuia.indTrasladoEnumId in guiaVentaIndTrasladoList
+    }
     if (existingDteList) {
         existingFiscalTaxDocumentTypeEnumId = existingDteList.first.fiscalTaxDocumentTypeEnumId
         dteEnum = ec.entity.find("moqui.basic.Enumeration").condition("enumId", existingFiscalTaxDocumentTypeEnumId).one()
