@@ -162,35 +162,91 @@ documentEvList.each { EntityValue dte ->
     tot.totalMontoExento = (tot.totalMontoExento ?: 0) + doc.montoExento
     doc.montoNeto = ((dte.montoNeto ?: 0) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
     tot.totalMontoNeto = (tot.totalMontoNeto ?: 0) + doc.montoNeto
-    doc.montoIva = (((dte.montoIVARecuperable ?:0) + (dte.montoIVANoRecuperable ?: 0) + (dte.montoIVAUsoComun ?: 0) + (dte.montoIVAActivoFijo ?: 0)) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    // MntIVA = SOLO el IVA recuperable (incluye activo fijo). El IVA uso común y el no recuperable se informan
+    // en sus propios campos; el SII valida TasaImp*MntNeto = MntIVA + IVANoRec + IVAUsoComun (NO MntIVA=neto*tasa).
+    def ivaUsoComunDoc = ((dte.montoIVAUsoComun ?: 0) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    def ivaNoRecupDoc = ((dte.montoIVANoRecuperable ?: 0) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    doc.montoIva = (((dte.montoIVARecuperable ?:0) + (dte.montoIVAActivoFijo ?: 0)) as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+    // Documento afecto con neto pero sin NINGÚN IVA desglosado: asumir recuperable = MntNeto*TasaImp.
+    if (doc.tipoImpuesto == '1' && doc.montoNeto > 0 && doc.montoIva == 0 && ivaUsoComunDoc == 0 && ivaNoRecupDoc == 0)
+        doc.montoIva = (doc.montoNeto * (tasaImpuestoIva as BigDecimal) / 100).setScale(0, java.math.RoundingMode.HALF_UP)
+    // Liquidacion-Factura (43): MntIVA = IVA de la VENTA = round(MntNeto*TasaImp). El IVA de la comision va
+    // aparte en <Liquidaciones>/ValComIVA; el SII valida MntIVA = MntNeto*TasaImp tambien para el tipo 43.
+    if ((dte.fiscalTaxDocumentTypeEnumId as String) == 'Ftdt-43')
+        doc.montoIva = (doc.montoNeto * (tasaImpuestoIva as BigDecimal) / 100).setScale(0, java.math.RoundingMode.HALF_UP)
     tot.totalMontoIva = (tot.totalMontoIva ?: 0) + doc.montoIva
-    doc.montoTotal = doc.montoNeto + doc.montoExento + doc.montoIva
+    // MntTotal (IECV campo 25) = neto + exento + IVA recuperable + uso común + no recuperable − IVA retenido
+    // total/parcial. En factura de compra (45/46) el IVA recuperable está retenido (cambio de sujeto), así que
+    // se resta y el total pagable = neto (SII "El Monto Total No Cuadra" si no se resta).
+    BigDecimal ivaRetenidoTotalDoc = ((dte.fiscalTaxDocumentTypeEnumId as String) in compraDteTypeList) ? (doc.montoIva as BigDecimal) : (0 as BigDecimal)
+    doc.montoTotal = doc.montoNeto + doc.montoExento + doc.montoIva + ivaUsoComunDoc + ivaNoRecupDoc - ivaRetenidoTotalDoc
+    // Liquidación-Factura (43): las comisiones van en el bloque <Liquidaciones> (ValComNeto/Exe/IVA) y el MntTotal
+    // las RESTA (spec IEC Ventas campo 36). Los totales de comisión sólo existen en el XML del DTE emitido.
+    if ((dte.fiscalTaxDocumentTypeEnumId as String) == 'Ftdt-43') {
+        def xmlC = ec.entity.find("mchile.dte.FiscalTaxDocumentContent")
+            .condition("fiscalTaxDocumentId", dte.fiscalTaxDocumentId)
+            .condition("fiscalTaxDocumentContentTypeEnumId", "Ftdct-Xml").disableAuthz().one()
+        if (xmlC?.contentLocation) {
+            try {
+                def liqDom = ec.resource.getLocationReference(xmlC.contentLocation).openStream().withCloseable { new groovy.xml.XmlSlurper(false, false).parse(it) }
+                // Usar el AGREGADO <Totales><Comisiones> (ValCom* ya sumados y con signo), NO las <Comisiones> por línea del cuerpo.
+                def totales = liqDom.'**'.find { it.name() == 'Totales' }
+                def com = (totales != null && totales.Comisiones.size() > 0) ? totales.Comisiones : null
+                if (com != null) {
+                    BigDecimal valComNeto = ((com.ValComNeto.text() ?: '0') as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+                    BigDecimal valComExe  = ((com.ValComExe.text() ?: '0') as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+                    BigDecimal valComIva  = ((com.ValComIVA.text() ?: '0') as BigDecimal).setScale(0, java.math.RoundingMode.HALF_UP)
+                    doc.liquidaciones = [rutEmisor: dteConfig.rutOrganizacion, valorComisionesNeto: valComNeto, valorComisionesExento: valComExe, valorComisionesIva: valComIva]
+                    doc.montoTotal = doc.montoTotal - valComNeto - valComExe - valComIva
+                }
+            } catch (Exception liqEx) {
+                ec.logger.warn("LibroCV liquidación ${dte.fiscalTaxDocumentId}: no se pudo leer Comisiones del DTE: ${liqEx.message}")
+            }
+        }
+    }
     tot.totalMontoTotal = (tot.totalMontoTotal ?: 0) + doc.montoTotal
     if (dte.montoIVARecuperable > 0) {
         if (dte.fiscalTaxDocumentTypeEnumId in compraDteTypeList) {
-            tot.numeroOperacionesIvaRetenido = (tot.numeroOperacionesIvaRetenido ?: 0) + 1
-            tot.totalIvaRetenidoTotal = (tot.totalIvaRetenidoTotal ?: 0) + dte.montoIVARecuperable
+            if (tipoOperacion == 'COMPRA') {
+                // Factura de compra EMITIDA (comprador, cambio de sujeto) en el Libro de COMPRAS: la retención
+                // total va en <OtrosImp> con CodImp=15 "Retención Total" (IECV compras campo 21), TasaImp=tasa del
+                // impuesto y MntImp=lo retenido. El detalle de compras NO tiene <IVARetTotal> (ese campo es del
+                // Libro de Ventas / facturas de compra RECIBIDAS). El MntTotal (campo 25) resta la retención → neto.
+                if (doc.otrosImpuestos == null) doc.otrosImpuestos = []
+                doc.otrosImpuestos.add([codigo: '15', tasa: tasaImpuestoIva, monto: dte.montoIVARecuperable])
+                if (tot.totalOtrosImpuestos == null) tot.totalOtrosImpuestos = []
+                def totRetImp = tot.totalOtrosImpuestos.find { it.total == '15' }
+                if (totRetImp == null)
+                    tot.totalOtrosImpuestos.add([total: '15', totalMonto: dte.montoIVARecuperable])
+                else
+                    totRetImp.totalMonto = (totRetImp.totalMonto ?: 0) + dte.montoIVARecuperable
+            } else {
+                // Factura de compra RECIBIDA en el Libro de VENTAS (vendedor): la retención va en <IVARetTotal>.
+                tot.numeroOperacionesIvaRetenidoTotal = (tot.numeroOperacionesIvaRetenidoTotal ?: 0) + 1
+                tot.totalIvaRetenidoTotal = (tot.totalIvaRetenidoTotal ?: 0) + dte.montoIVARecuperable
+                doc.ivaRetenidoTotal = dte.montoIVARecuperable  // detalle IVARetTotal debe cuadrar con TotIVARetTotal del resumen
+            }
         } else {
             tot.numeroOperacionesIvaRecuperable = (tot.numeroOperacionesIvaRecuperable ?: 0) + 1
         }
     }
     if (dte.montoIVANoRecuperable > 0) {
-        Map ivaNoRecuperableMap = [codigo:dte.codigoIVANoRecuperable, monto:dte.montoIVANoRecuperable]
-        doc.ivaNorecuperable = [ivaNoRecuperableMap]
+        doc.ivaNorecuperable = [[codigo:dte.codigoIVANoRecuperable, monto:dte.montoIVANoRecuperable]]
         if (tot.totalIvaNoRecuperable == null)
             tot.totalIvaNoRecuperable = []
-        totalIvaNoRecuperableMap = tot.totalIvaNoRecuperable.find { codigo == dte.codigIVANoRecuperable }
-        if (totalIvaNoRecuperable == null) {
-            totalIvaNoRecuperableMap = [codigo:dte.codigoIVANoRecuperable, monto:dte.montoIVANoRecuperable]
-            tot.totalIvaNoRecuperable.add(totalIvaNoRecuperableMap)
+        def totalIvaNoRecuperableMap = tot.totalIvaNoRecuperable.find { it.codigo == dte.codigoIVANoRecuperable }
+        if (totalIvaNoRecuperableMap == null) {
+            tot.totalIvaNoRecuperable.add([codigo:dte.codigoIVANoRecuperable, numeroOperaciones:1, totalMonto:dte.montoIVANoRecuperable])
         } else {
-            totalIvaNoRecuperableMap.monto = totalIvaNoRecuperableMap.monto + dte.montoIVANoRecuperable
+            totalIvaNoRecuperableMap.numeroOperaciones = (totalIvaNoRecuperableMap.numeroOperaciones ?: 0) + 1
+            totalIvaNoRecuperableMap.totalMonto = (totalIvaNoRecuperableMap.totalMonto ?: 0) + dte.montoIVANoRecuperable
         }
     }
     if (dte.montoIVAUsoComun > 0) {
         tot.numeroOperacionesIvaUsoComun = (tot.numeroOperacionesIvaUsoComun ?: 0) + 1
         tot.totalMontoIvaUsoComun = (tot.totalMontoIvaUsoComun ?: 0) + dte.montoIVAUsoComun
-        tot.factorProporcionalidadIva = (proporcionalidadIvaUsoComunRate * 100).setScale(5, java.math.RoundingMode.HALF_UP)
+        doc.ivaUsoComun = dte.montoIVAUsoComun  // detalle IVAUsoComun debe cuadrar con TotIVAUsoComun del resumen
+        tot.factorProporcionalidadIva = (proporcionalidadIvaUsoComunRate as BigDecimal).setScale(2, java.math.RoundingMode.HALF_UP)
         tot.totalCreditoIvaUsoComun = (tot.totalCreditoIvaUsoComun ?:0) + (dte.montoIVAUsoComun * proporcionalidadIvaUsoComunRate).setScale(0, java.math.RoundingMode.HALF_UP)
     }
     if (dte.montoNetoActivoFijo > 0 || dte.montoIVAActivoFijo > 0) {
@@ -258,18 +314,18 @@ xmlBuilder.LibroCompraVenta(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'htt
                             TotOtrosImp {
                                 CodImp(otroImpuesto.total)
                                 TotMntImp(otroImpuesto.totalMonto)
-                                FctImpAdic(otroImpuesto.factorImpuestoAdicional)
-                                TotCredimp(otroImpuesto.totalCreditoImpuesto)
+                                if (otroImpuesto.factorImpuestoAdicional) FctImpAdic(otroImpuesto.factorImpuestoAdicional)
+                                if (otroImpuesto.totalCreditoImpuesto) TotCredImp(otroImpuesto.totalCreditoImpuesto)
                             }
                         }
                     if (totalesPorTipo.totalImpuestosSinCredito)
                         TotImpSinCredito(totalesPorTipo.totalImpuestosSinCredito)
                     if (totalesPorTipo.numeroOperacionesIvaRetenidoTotal)
-                        TotIVARetTotal(totalesPorTipo.numeroOperacionesIvaRetenidoTotal)
+                        TotOpIVARetTotal(totalesPorTipo.numeroOperacionesIvaRetenidoTotal)
                     if (totalesPorTipo.totalIvaRetenidoTotal)
                         TotIVARetTotal(totalesPorTipo.totalIvaRetenidoTotal)
                     if (totalesPorTipo.numeroOperacionesIvaRetenidoParcial)
-                        TotIVARetParcial(totalesPorTipo.numeroOperacionesIvaRetenidoParcial)
+                        TotOpIVARetParcial(totalesPorTipo.numeroOperacionesIvaRetenidoParcial)
                     if (totalesPorTipo.totalIvaRetenidoParcial)
                         TotIVARetParcial(totalesPorTipo.totalIvaRetenidoParcial)
                     if (totalesPorTipo.totalCreditoEmpresaConstructora)
@@ -332,7 +388,10 @@ xmlBuilder.LibroCompraVenta(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'htt
                 if (doc.folioDocumentoReferencia) FolioDocRef(doc.folioDocumentoReferencia)
                 if (doc.montoExento) MntExe(doc.montoExento)
                 if (doc.montoNeto) MntNeto(doc.montoNeto)
-                if (doc.montoIva) MntIVA(doc.montoIva)
+                // Afecto (tiene neto): MntIVA obligatorio, 0 si no hay IVA recuperable (spec campo 15). Uso común
+                // / no recuperable no van aquí (campos propios).
+                if (doc.montoNeto || doc.montoIva) MntIVA(doc.montoIva ?: 0)
+                if (!doc.montoExento && !doc.montoNeto && !doc.montoIva) MntNeto(0)  // el SII exige al menos un monto por Detalle
                 if (doc.montoNetoActivoFijo) MntActivoFijo(doc.montoNetoActivoFijo)
                 if (doc.montoIvaActivoFijo) MntIVAActivoFijo(doc.montoIvaActivoFijo)
                 doc.ivaNorecuperable.each { ivaNoRecuperable ->
@@ -361,12 +420,12 @@ xmlBuilder.LibroCompraVenta(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'htt
                 if (doc.depositoEnvase) DepEnvase(doc.depositoEnvase)
                 if (doc.liquidaciones)
                     Liquidaciones {
-                        RutEmisor(doc.liquidaciones.rutEmisor)
-                        ValComNeto(doc.liquidaciones.valorComisionesNeto)
-                        ValComExe(doc.liquidaciones.valorComisionesExento)
-                        ValComIVA(doc.liquidaciones.valorComisionesIva)
+                        RutEmisor(doc.liquidaciones.rutEmisor)  // requerido por el schema (primer elemento)
+                        ValComNeto(doc.liquidaciones.valorComisionesNeto ?: 0)
+                        ValComExe(doc.liquidaciones.valorComisionesExento ?: 0)
+                        ValComIVA(doc.liquidaciones.valorComisionesIva ?: 0)
                     }
-                if (doc.montoTotal) MntTotal(doc.montoTotal)
+                MntTotal(doc.montoTotal ?: 0)  // mandatory in LibroCV Detalle; emit 0 for zero-amount notes (corrige texto)
                 if (doc.ivaNoRetenido) IVANoRetenido(doc.ivaNoRetenido)
                 if (doc.montoNoFacturable) MntNoFact(doc.montoNoFacturable)
                 if (doc.montoPeriodo) MntPeriodo(doc.montoPeriodo)

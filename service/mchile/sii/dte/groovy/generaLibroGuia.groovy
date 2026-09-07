@@ -99,6 +99,7 @@ documentEvList.each { EntityValue guiaEv ->
             totTras.montoTotalGuias += guia.montoTotal
         }
     }
+    documentList.add(guia)
 
 }
 
@@ -206,5 +207,8 @@ if (MoquiDTEUtils.verifySignature(doc, "/sii:LibroGuia/sii:EnvioLibro", "./sii:T
     fileName = envioRr.fileName
     ec.logger.warn("Error al generar libro")
 }
+
+// out-parameter of generate#LibroGuias; callers read the stored path from here
+libroGuiaContentLocation = xmlContentLocation
 
 return

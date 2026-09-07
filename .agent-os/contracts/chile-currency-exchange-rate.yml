@@ -13,6 +13,15 @@ description: >
   conversion (originAmount * factor) across MoquiChile, mercadopublico, moit-dte,
   moit-erp and moit-utils.
 
+# READ-SIDE CROSS-CONVERSION (get#ExchangeRate): stored rows target CLP only (see clp-target-only),
+# but the get#ExchangeRate scalar read DOES serve non-CLP targets by PIVOTING THROUGH CLP —
+# for toCurrencyUomId != 'CLP' it returns value = get#ExchangeRate(from->CLP) / get#ExchangeRate(to->CLP).
+# So a non-CLP <-> non-CLP conversion (e.g. USD->DOP) requires BOTH X->CLP rows to exist; a direct
+# from->to Exchangerate row is NEVER consulted. Missing pivot rate -> null value (caller sees a blank)
+# and the failed lookup marks the tx rollback-only (call with .requireNewTransaction(true)). Consumers
+# in non-CLP economies (e.g. USD/DOP: moit-erp Inventory Administration report, ticket 103404) MUST
+# maintain X->CLP rates for cross-currency conversion to resolve.
+
 # ─────────────────────────────────────────────────────────────────────────────
 # kind: payload  (the get#ExchangerateValues rate-range payload — produced locally
 #   and consumed remotely via https://moqui.moit.cl/.../exchangerateValues, then
@@ -49,6 +58,9 @@ invariants:
   - id: payload-roundtrip
     assert: the canonical payload round-trips LOCALLY — set#ExchangerateValue stores a row that get#ExchangeRate reads back with the same factor (the persisted-shape round-trip the remote fetch ultimately feeds).
     test: ExchangerateContractTests#payloadRoundTrips
+  - id: overlap-tiebreak-fromdate
+    assert: when more than one Exchangerate row is valid at the queried date (e.g. a broad window overlapping a daily row, with different factors), get#ExchangeRate resolves it deterministically to the row with the greatest fromDate (the most recent effective rate), via order-by -fromDate on the date-filtered read.
+    test: ExchangerateContractTests#overlapResolvesByMostRecentFromDate
 
 findings:
   - The full remote round-trip get#ExchangerateValues -> fetch#ExchangerateValuesFromMoit -> set#ExchangerateValue
