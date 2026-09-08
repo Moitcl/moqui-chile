@@ -21,7 +21,7 @@ import mchile.test.DteCertificateGenerator
      - a gross-amount factura/other carries Encabezado/IdDoc/MntBruto = '1' (only when gross);
      - the element is OMITTED (never written as '0') when not applicable.
    On IMPORT (mchile.sii.dte.DteLoadServices.parse#Dte, groovy/parseDte.groovy:87-95):
-     - boleta-39: montosBrutos = NOT(IndMntNeto == '2');  (parser reads encabezado.IndMntNeto)
+     - boleta-39: montosBrutos = NOT(IndMntNeto == '2');  (parser reads encabezado.IdDoc.IndMntNeto)
      - other types: montosBrutos = (IdDoc/MntBruto == '1');
      - when the element is ABSENT: boleta-39 -> true (gross fallback); others -> false (net fallback).
 
@@ -44,15 +44,15 @@ import mchile.test.DteCertificateGenerator
    verification is attempted and only logged). montosBrutos is computed at parseDte.groovy:87-95 before any
    detail processing, and the parser tolerates absent Detalle/Totales/Referencia (defaults via ?:). For the
    import cases we therefore feed minimal hand-crafted, namespace-less <DTE><Documento><Encabezado>… XML
-   shaped EXACTLY as the parser reads it (boleta IndMntNeto directly under Encabezado; factura MntBruto
-   under IdDoc) plus an absent-element case to exercise the type-based fallback.
+   shaped EXACTLY as the parser reads it (both IndMntNeto and MntBruto under Encabezado/IdDoc) plus an
+   absent-element case to exercise the type-based fallback.
 
-   PARSER/EMITTER PATH NOTE (flagged in the report): the emitter writes IndMntNeto under Encabezado/IdDoc,
-   but the parser reads it as `encabezado.IndMntNeto` (a DIRECT child of Encabezado). A literal round-trip
-   of the emitted boleta XML through parse#Dte would therefore NOT find IndMntNeto and would fall back to
-   gross. To keep the import assertions faithful to the VERIFIED parser logic (not to a path the parser
-   never reads), method 3 uses crafted parser-shaped XML rather than round-tripping the emitted boleta.
-   MntBruto is read under IdDoc by both emitter and parser, so the factura side matches on both ends.
+   PARSER/EMITTER PATH (ticket 103802): both emitter and parser use Encabezado/IdDoc for the indicator —
+   the emitter writes IndMntNeto/MntBruto under IdDoc, and the parser reads encabezado.IdDoc.IndMntNeto
+   (boleta) and encabezado.IdDoc.MntBruto (other types). A literal round-trip of an emitted net boleta
+   therefore parses back to montosBrutos=false. (Before 103802 the parser read IndMntNeto as a DIRECT
+   child of Encabezado, so a net boleta round-tripped as gross and its already-net MontoItems were divided
+   by 1.19 a second time — see DteNetBrutoEquivalenceTests 016.)
 
    Fixture: mirrors InvoiceGrossNetModeContractTests' setupSpec exactly (issuer + receiver Party,
    Organization, PartyRole, RUT PartyIdentification, PartyDteParams w/ synthetic DteCertificateGenerator
@@ -224,9 +224,9 @@ class BoletaNetGrossXmlIndicatorContractTests extends Specification {
     // ==================== Helper methods ====================
 
     /** Build a minimal, namespace-less DTE the parser can read montosBrutos from.
-     *  encabezadoIndMntNeto is placed DIRECTLY under Encabezado (where the parser reads it for boletas);
-     *  idDocMntBruto is placed under IdDoc (where the parser reads it for other types). Pass null to omit. */
-    private static String craftDte(String tipoDte, String encabezadoIndMntNeto, String idDocMntBruto) {
+     *  Both indicators live under Encabezado/IdDoc (where the emitter writes them and the parser reads
+     *  them): IndMntNeto for boletas, MntBruto for other types. Pass null to omit. */
+    private static String craftDte(String tipoDte, String idDocIndMntNeto, String idDocMntBruto) {
         return """<?xml version="1.0" encoding="ISO-8859-1"?>
 <DTE version="1.0">
   <Documento ID="T${tipoDte}F1">
@@ -235,8 +235,8 @@ class BoletaNetGrossXmlIndicatorContractTests extends Specification {
         <TipoDTE>${tipoDte}</TipoDTE>
         <Folio>1</Folio>
         <FchEmis>2026-06-22</FchEmis>
-        <IndServicio>3</IndServicio>${idDocMntBruto ? "\n        ${idDocMntBruto}" : ""}
-      </IdDoc>${encabezadoIndMntNeto ? "\n      ${encabezadoIndMntNeto}" : ""}
+        <IndServicio>3</IndServicio>${idDocIndMntNeto ? "\n        ${idDocIndMntNeto}" : ""}${idDocMntBruto ? "\n        ${idDocMntBruto}" : ""}
+      </IdDoc>
       <Emisor>
         <RUTEmisor>78451200-2</RUTEmisor>
         <RznSocEmisor>Test Emisor</RznSocEmisor>

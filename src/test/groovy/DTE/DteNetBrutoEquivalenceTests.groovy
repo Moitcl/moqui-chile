@@ -845,6 +845,129 @@ MntTotal mismatch between bruto and neto input:
 """.trim()
     }
 
+    // ==================== Net-XML re-import round-trip (ticket 103802) ====================
+    // A Boleta emitted in NET-XML mode (generarXmlMontosNetos=true → net MontoItems + IndMntNeto=2,
+    // the API `montosNetos:true` path) must re-parse through the PRODUCTION parser without a totals
+    // discrepancy. Regression for the bug where parseDte read the indicator from the wrong node
+    // (encabezado.IndMntNeto instead of encabezado.IdDoc.IndMntNeto), forcing montosBrutos=true and
+    // dividing the already-net MontoItems by 1.19 a second time (calculado = MntNeto/1.19).
+
+    def "016 - Boleta NET-XML (IndMntNeto=2) re-parses with montosBrutos=false and no totals discrepancy"() {
+        given: "caso2 items as NET input, emitting NET-mode XML (mirrors API emitir/boleta montosNetos=true)"
+        logger.info("=" * 80)
+        logger.info("TEST: Boleta NET-XML re-import round-trip (ticket 103802)")
+        logger.info("=" * 80)
+
+        List netoDetailList = CASO2_ITEMS.collect { item ->
+            BigDecimal netAmount = (item.grossPrice / IVA_FACTOR).setScale(10, RoundingMode.HALF_UP)
+            [itemTypeEnumId: "ItemSales", description: item.description,
+             quantity: item.quantity, amount: netAmount, afecto: true]
+        }
+
+        when: "Generate Boleta with NET XML output (IndMntNeto=2)"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "04753490-9",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "ISABEL MARGARITA LEAY OLIVOS",
+                contactoReceptor: "Carlos Soto",
+                direccionReceptor: "Av. Providencia 1234",
+                comunaReceptor: "Providencia",
+                preciosIncluyenIva: false,
+                generarXmlMontosNetos: true,
+                detailList: netoDetailList
+            ]).call()
+
+        if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("Boleta generation errors: ${ec.message.getErrorsString()}")
+
+        then: "generation succeeds"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+
+        when: "read the emitted XML and confirm it is genuinely net-mode"
+        byte[] xmlBytes = getDteXmlBytes(result.fiscalTaxDocumentId)
+        String xmlText = new String(xmlBytes, "ISO-8859-1")
+
+        then: "IndMntNeto=2 is present (net-mode boleta)"
+        xmlBytes != null
+        xmlText.contains("<IndMntNeto>2</IndMntNeto>")
+
+        when: "the production parser re-imports it (the same path importInvoiceFromXml runs)"
+        ec.message.clearAll()
+        Map parsed = ec.service.sync().name("mchile.sii.dte.DteLoadServices.parse#Dte")
+            .parameters([dte: xmlBytes]).call()
+        List discrepancies = (parsed.discrepancyMessages ?: []) as List
+        BigDecimal sumLineNet = (parsed.detalleList ?: []).sum { d ->
+            ((d.amount ?: 0) as BigDecimal) * ((d.quantity ?: 1) as BigDecimal)
+        } as BigDecimal
+        logger.info("parse#Dte -> montosBrutos=${parsed.montosBrutos}, montoNeto=${parsed.montoNeto}, " +
+                    "montoTotal=${parsed.montoTotal}, sumLineNet=${sumLineNet}, discrepancies=${discrepancies}")
+
+        then: "the net-mode indicator is honored — NOT re-divided by 1.19"
+        parsed.montosBrutos == false
+
+        and: "no totals discrepancy (pre-fix logged 'Monto total (neto + exento) no coincide, calculado: MntNeto/1.19')"
+        !discrepancies.any { it.toString().contains("Monto total (neto + exento) no coincide") }
+
+        and: "the parsed line-net total matches the header MntNeto (within per-line rounding), not MntNeto/1.19"
+        parsed.montoNeto != null
+        (sumLineNet - parsed.montoNeto).abs() <= ((parsed.detalleList?.size() ?: 0) as BigDecimal)
+    }
+
+    def "017 - Boleta GROSS-XML re-parses with montosBrutos=true and no discrepancy (no regression)"() {
+        given: "caso2 items as GROSS input, emitting GROSS-mode XML (default boleta path)"
+        List brutoDetailList = CASO2_ITEMS.collect { item ->
+            [itemTypeEnumId: "ItemSales", description: item.description,
+             quantity: item.quantity, amount: item.grossPrice, afecto: true]
+        }
+
+        when: "Generate Boleta with default (gross) XML output"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "04753490-9",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "ISABEL MARGARITA LEAY OLIVOS",
+                contactoReceptor: "Carlos Soto",
+                direccionReceptor: "Av. Providencia 1234",
+                comunaReceptor: "Providencia",
+                preciosIncluyenIva: true,
+                detailList: brutoDetailList
+            ]).call()
+
+        if (result?.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        if (ec.message.hasError()) logger.error("Boleta generation errors: ${ec.message.getErrorsString()}")
+
+        then: "generation succeeds"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+
+        when: "read the emitted XML and confirm it is gross-mode (no IndMntNeto)"
+        byte[] xmlBytes = getDteXmlBytes(result.fiscalTaxDocumentId)
+        String xmlText = new String(xmlBytes, "ISO-8859-1")
+
+        then: "no IndMntNeto indicator (gross-mode boleta)"
+        xmlBytes != null
+        !xmlText.contains("<IndMntNeto>")
+
+        when: "the production parser re-imports it"
+        ec.message.clearAll()
+        Map parsed = ec.service.sync().name("mchile.sii.dte.DteLoadServices.parse#Dte")
+            .parameters([dte: xmlBytes]).call()
+        List discrepancies = (parsed.discrepancyMessages ?: []) as List
+        logger.info("parse#Dte (gross) -> montosBrutos=${parsed.montosBrutos}, montoNeto=${parsed.montoNeto}, discrepancies=${discrepancies}")
+
+        then: "gross boleta is treated as gross"
+        parsed.montosBrutos == true
+
+        and: "no totals discrepancy"
+        !discrepancies.any { it.toString().contains("Monto total (neto + exento) no coincide") }
+    }
+
     // ==================== NC/ND Gross Mode Inheritance Tests ====================
     // Tests use generate#DteFromInvoice (the invoice→DTE path) which sets montosBrutos on the invoice
 
@@ -1375,6 +1498,18 @@ MntTotal mismatch between bruto and neto input:
         } catch (Exception e) {
             logger.error("Error parsing XML: ${e.message}", e)
             return [valid: false, error: "XML parsing error: ${e.message}"]
+        }
+    }
+
+    private byte[] getDteXmlBytes(String fiscalTaxDocumentId) {
+        Map contentResult = ec.service.sync().name("mchile.sii.dte.DteContentServices.get#DteContent")
+            .parameters([fiscalTaxDocumentId: fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId: "Ftdct-Xml"]).call()
+        if (!contentResult.contentRef) return null
+        InputStream xmlStream = contentResult.contentRef.openStream()
+        try {
+            return xmlStream.getBytes()
+        } finally {
+            xmlStream.close()
         }
     }
 }

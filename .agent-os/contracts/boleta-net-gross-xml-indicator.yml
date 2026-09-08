@@ -8,7 +8,7 @@ contract: boleta-net-gross-xml-indicator
 kind: domain-invariant
 status: enforced
 description: >
-  The SII DTE XML net/gross indicator (Encabezado/IndMntNeto='2' for net boletas type 39;
+  The SII DTE XML net/gross indicator (Encabezado/IdDoc/IndMntNeto='2' for net boletas type 39;
   Encabezado/IdDoc/MntBruto='1' for gross facturas/others) is the wire-level encoding of
   Invoice.montosBrutos, written when emitting a DTE and parsed back when importing one.
 invariant: >
@@ -32,7 +32,7 @@ forbidden_writes: >
   parse the element (type-based fallback only when the element is absent, per parseDte.groovy).
 invariants:
   - id: emit-net-boleta-sets-indmntneto-2
-    assert: A net-amount boleta (type 39) XML carries Encabezado/IndMntNeto=2 and omits it otherwise (never 0).
+    assert: A net-amount boleta (type 39) XML carries Encabezado/IdDoc/IndMntNeto=2 and omits it otherwise (never 0).
     test: BoletaNetGrossXmlIndicatorContractTests#emitNetBoletaSetsIndMntNeto2
   - id: emit-gross-factura-sets-mntbruto-1
     assert: A gross-amount factura/other XML carries IdDoc/MntBruto=1 and omits it otherwise (never 0).
@@ -42,16 +42,16 @@ invariants:
     test: BoletaNetGrossXmlIndicatorContractTests#importParsesIndicatorToMontosBrutos
 
 findings:
-  - LATENT PATH MISMATCH (found 2026-06-22, NOT fixed — flagged for SII-schema verification): the EMITTER
-    writes IndMntNeto under Encabezado/IdDoc (generaBoleta.groovy:333-334, inside the IdDoc{} block) but the
-    PARSER reads it as a DIRECT child of Encabezado (parseDte.groovy:88, `encabezado.IndMntNeto`, NOT
-    `encabezado.IdDoc.IndMntNeto`). So a NET boleta emitted by this code would NOT round-trip on re-import:
-    parse#Dte would miss IndMntNeto and fall back to gross. This is currently DORMANT — boletas always run in
-    gross mode in the normal flow (generate#DteFromInvoice forces useGrossMode=true for boletas, so
-    generarXmlMontosNetos is false and IndMntNeto is never emitted). MntBruto is read under IdDoc on both
-    sides, so facturas are consistent. Fixing requires confirming the SII boleta schema's correct location for
-    IndMntNeto before touching emitted XML — out of scope for enforcement. The contract test asserts each side
-    against the path that side actually uses (so it documents, not masks, the mismatch).
+  - PATH MISMATCH FIXED (found 2026-06-22, fixed 2026-09-08, ticket 103802): the EMITTER writes IndMntNeto
+    under Encabezado/IdDoc (generaBoleta.groovy:333-334, inside the IdDoc{} block); the PARSER previously read
+    it as a DIRECT child of Encabezado (parseDte.groovy:88, `encabezado.IndMntNeto`), so a NET boleta did NOT
+    round-trip — parse#Dte missed IndMntNeto and fell back to gross, dividing the already-net MontoItems by
+    1.19 a second time. NOT dormant as first assumed: generate#DteFromInvoice forces gross mode for boletas,
+    but the API generate#Boleta(generarXmlMontosNetos:true) path (v1.1.3 emitir/boleta montosNetos:true) DOES
+    emit net boletas and re-imports them (importInvoiceFromXml), triggering the discrepancy in production.
+    Fix: parseDte.groovy:88 now reads `encabezado.IdDoc.IndMntNeto` (matching the emitter and the SII schema).
+    MntBruto was always read under IdDoc on both sides, so facturas were unaffected. Regression:
+    DteNetBrutoEquivalenceTests 016/017; this contract test's craftDte now places IndMntNeto under IdDoc.
 enforcement:
   spock: BoletaNetGrossXmlIndicatorContractTests
   gradle: validateContracts
