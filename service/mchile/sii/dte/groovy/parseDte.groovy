@@ -85,7 +85,7 @@ esExportacion = (tipoDte in ['110', '111', '112'])
 folioDte = encabezado.IdDoc.Folio.text() as Integer
 fiscalTaxDocumentNumber = folioDte
 if (esBoleta) {
-    if (tipoDte == '39' && encabezado.IndMntNeto?.text() == "2") {
+    if (tipoDte == '39' && encabezado.IdDoc.IndMntNeto?.text() == "2") {
         montosBrutos = false
     } else {
         montosBrutos = true
