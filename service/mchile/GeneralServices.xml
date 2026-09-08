@@ -344,6 +344,32 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="partyId" from="partyList.get(0).partyId"/>
                 <return/>
             </then><else-if condition="partyList.size() > 1">
+                <!-- Deterministic disambiguation BEFORE failing on duplicate: when same-RUT candidates
+                     form a PrtOrgRollup hierarchy the RUT identity belongs to the top ancestor (the
+                     tenant), so resolve to the single candidate that is a rollup-ancestor of every other
+                     candidate. A stray same-RUT descendant (e.g. a sibling issuer sharing the tenant RUT)
+                     must not break issuer resolution. A unique common ancestor is not genuine ambiguity,
+                     so this runs regardless of failOnDuplicate. -->
+                <set field="ancestorsByPartyId" from="[:]"/>
+                <iterate list="partyList" entry="candidate">
+                    <service-call name="moitutils.OrgStructureServices.expand#ParentOrganizationList"
+                                  in-map="[organizationPartyId:[candidate.partyId]]" out-map="candidateChain"/>
+                    <script>ancestorsByPartyId[candidate.partyId] = (candidateChain.orgPartyIdList ?: [candidate.partyId]) as Set</script>
+                </iterate>
+                <set field="commonAncestorPartyIdList" from="[]"/>
+                <iterate list="partyList" entry="candidate">
+                    <set field="isAncestorOfAll" from="true"/>
+                    <iterate list="partyList" entry="other">
+                        <if condition="other.partyId != candidate.partyId &amp;&amp; !ancestorsByPartyId[other.partyId].contains(candidate.partyId)">
+                            <set field="isAncestorOfAll" from="false"/>
+                        </if>
+                    </iterate>
+                    <if condition="isAncestorOfAll"><script>commonAncestorPartyIdList.add(candidate.partyId)</script></if>
+                </iterate>
+                <if condition="commonAncestorPartyIdList.size() == 1">
+                    <set field="partyId" from="commonAncestorPartyIdList.get(0)"/>
+                    <return/>
+                </if>
                 <if condition="failOnDuplicate"><then>
                     <return error="true" message="Más de un sujeto con mismo rut ${idValue}: partyIds ${partyList.partyId}"/>
                 </then></if>
