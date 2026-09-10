@@ -187,6 +187,14 @@ along with this software (see the LICENSE.md file). If not, see
                             boolean frmaOk = false
                             try {
                                 frmaOk = cl.moit.dte.MoquiDTEUtils.verifyFrma(daBytes, frmaB64, siiKey.publicKey)
+                                if (!frmaOk) {
+                                    // El SII firma el DA compacto, pero la descarga desde el portal (of_genera_archivo)
+                                    // lo entrega pretty-printed. Reintenta sobre el DA con el whitespace entre tags
+                                    // colapsado: no-op en un CAF ya compacto; un DA adulterado sigue fallando (sólo se
+                                    // elimina whitespace inter-tag, el texto y el base64 quedan intactos).
+                                    byte[] compactDaBytes = daMatch.group(0).replaceAll('>\\s+<', '><').getBytes('ISO-8859-1')
+                                    frmaOk = cl.moit.dte.MoquiDTEUtils.verifyFrma(compactDaBytes, frmaB64, siiKey.publicKey)
+                                }
                             } catch (Exception e) {
                                 vLog.warn("FRMA verify error (IDK ${idk}, party ${partyId}): ${e.message}")
                             }
