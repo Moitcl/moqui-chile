@@ -971,6 +971,35 @@ class MoquiDTEUtils {
     }
 
     /**
+     * Extract the human-readable message from a SII cvc_cgi timbraje page: the text inside
+     * {@code <font class="texto">…</font>}, with inner tags stripped, common HTML entities decoded and
+     * whitespace collapsed. These pages carry several such blocks; returns the longest meaningful one
+     * (the actual message), or null if none is found.
+     */
+    public static String extractSiiTextoMessage(String html) {
+        if (html == null) return null
+        String best = null
+        def m = (html =~ /(?is)<font\s+class="texto"[^>]*>(.*?)<\/font>/)
+        while (m.find()) {
+            String t = decodeSiiHtmlMessage(m.group(1))
+            if (t && (best == null || t.length() > best.length())) best = t
+        }
+        return best
+    }
+
+    private static String decodeSiiHtmlMessage(String text) {
+        if (text == null) return null
+        String t = text.replaceAll('(?i)<br\\s*/?>', ' ').replaceAll(/<[^>]+>/, ' ')
+        t = t.replace('&aacute;', 'á').replace('&eacute;', 'é').replace('&iacute;', 'í')
+             .replace('&oacute;', 'ó').replace('&uacute;', 'ú').replace('&ntilde;', 'ñ')
+             .replace('&Aacute;', 'Á').replace('&Eacute;', 'É').replace('&Iacute;', 'Í')
+             .replace('&Oacute;', 'Ó').replace('&Uacute;', 'Ú').replace('&Ntilde;', 'Ñ')
+             .replace('&nbsp;', ' ').replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')
+        t = t.replaceAll(/\s+/, ' ').trim()
+        return t.isEmpty() ? null : t
+    }
+
+    /**
      * Obtiene el RUT desde un certificado digital. Busca en la extension
      * 2.5.29.17
      *

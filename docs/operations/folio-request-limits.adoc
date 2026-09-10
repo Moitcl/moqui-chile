@@ -1,0 +1,95 @@
+= Folio request limits — how the SII caps a timbraje (operator runbook)
+:toc: macro
+:icons: font
+
+// Ticket 103803. Explains the two limits the SII returns when requesting folios (timbraje electrónico):
+// "Folios Disponibles" vs "Máximo Rango Autorizado", why a request can still be rejected after we
+// already clamped it, and what an operator/taxpayer can do about it.
+
+When the system requests new folios (`request#NewCaf` → SII `of_solicita_folios_dcto` →
+`of_confirma_folio` → `of_genera_folio`), the SII returns **two different numbers**. They are not the
+same thing, and confusing them leads to a request that we clamp "correctly" yet the SII still rejects.
+
+toc::[]
+
+== The two numbers
+
+[cols="1,1,3"]
+|===
+| SII field (hidden name) | Meaning | Formula (per SII)
+
+| **Folios Disponibles** (`FOLIOS_DISP`)
+| The stock of folios the taxpayer **already holds unused**.
+| Folios Autorizados − Documentos recibidos en el SII − Folios anulados.
+
+| **Máximo Rango Autorizado** (`MAX_AUTOR`)
+| The maximum the taxpayer **may request right now**.
+| (Documentos recibidos por el SII en un periodo) − Folios Disponibles + factor de anulación.
+|===
+
+The amount we ask for (`CANT_DOCTOS`) is limited by **Máximo Rango Autorizado**, *not* by Folios
+Disponibles. This is counter-intuitive: a taxpayer can hold many unused folios (high *Disponibles*) and
+still be allowed to request only a few (low *Máximo Rango Autorizado*) — in the SII's own example,
+`Folios Disponibles = 409` but `Máximo Rango Autorizado = 1`. So the correct field to clamp the request
+to is `MAX_AUTOR`; clamping to `FOLIOS_DISP` would be wrong.
+
+Source: SII, _Informativo sobre Timbraje Electrónico_ (18-07-2014), pp. 2, 4, 9.
+
+== Why a request can still be rejected after we clamped it
+
+The system already reduces an over-sized request down to `Máximo Rango Autorizado` (the
+"...ajustando cantidad" message). It can still fail at the **final step** (`of_genera_folio`) with:
+
+  La cantidad de documentos a timbrar debe ser menor o igual al máximo autorizado.
+
+This is not a bug in the clamp. Two SII behaviours cause it:
+
+* **The numbers are recomputed at every step.** Per the SII: _"La información que se muestra en cada
+  timbraje electrónico es válida sólo para ese instante, ya que por cada solicitud se actualizan los
+  folios disponibles y el N° máximo de folios."_ The value offered by `of_solicita` can be revised
+  down by the time `of_genera` commits.
+* **Grants are conditioned on usage / tax behaviour.** _"El Sistema entregará folios sólo en caso que
+  el contribuyente haga uso de los folios autorizados previamente… condicionado a su comportamiento
+  tributario."_ If the taxpayer already holds a full stock and has emitted/anulado little, the SII
+  drops the grant to **1 folio per request, max 5 requests, then blocks** the type until at least
+  **5 DTE are emitted or anulados**.
+
+The SII algorithm is discretionary and may change without notice, so the exact grantable amount
+**cannot be predicted client-side**. The system reports the SII's own message and both numbers; the
+operator/taxpayer reacts.
+
+== Where this bites: Notas de Crédito / Débito
+
+For **Factura (33)** the two numbers rarely collide — issuers usually have ample *Máximo Rango
+Autorizado*, so clamping to it succeeds. For **Nota de Crédito (61)** and **Nota de Débito (56)** the
+*Máximo Rango Autorizado* is often much smaller (the SII restricts credit/debit folios by the
+modifiable-document history), so *Disponibles* < *Máximo Rango Autorizado* is common and the final
+rejection surfaces there.
+
+The control applies to the credit-fiscal documents: Factura (33), Liquidación Factura (43), Factura de
+Compra (46), Nota de Crédito (61), Nota de Débito (56).
+
+== What to do when a folio request is rejected
+
+. Read the message the system now surfaces — it is the SII's own text plus the two numbers
+  (`Folios Disponibles` and `Máximo Rango Autorizado`).
+. **Request no more than `Máximo Rango Autorizado`.** If it is `1` (or `0`), the SII is telling you the
+  taxpayer already has enough stock.
+. **Use or anular the existing folios.** Emit DTE with the unused folios, or anular the ranges that
+  will not be used (`Factura Electrónica` → `Sistema de Facturación de Mercado` → `Timbraje
+  Electrónico` → `Anular folios`). Anulling unused folios restores request capacity; folios not
+  reported as anulados count as available stock and cap new requests.
+. If the type is blocked after repeated requests, emit or anular at least **5 DTE** of that type to
+  rehabilitate the timbraje.
+. Verify the taxpayer has no pending tax situations (`situaciones pendientes`) with the SII, which also
+  restrict timbraje.
+
+== What the system does
+
+`request#NewCaf` reports, on every request, the SII's `Folios Disponibles` and `Máximo Rango
+Autorizado`, and — when `of_genera_folio` does not return the folio file — surfaces the SII's actual
+`<font class="texto">` message instead of a generic error. It does **not** attempt to out-guess the
+SII's algorithm (e.g. by clamping to `Disponibles`), because those numbers are only valid "para ese
+instante" and the grant is at the SII's discretion.
+
+See also: `caf-validation-override.adoc` (validating a CAF once it is issued and downloaded).
