@@ -93,7 +93,8 @@ class CafFrmaValidationTests extends Specification {
 
     /** Build a synthetic CAF authorization file, signing DA with the test SII key. */
     private byte[] buildSignedCaf(int desde, int hasta, String idk = testIdk,
-                                  boolean tamperAfterSign = false, boolean mismatchKeyPair = false) {
+                                  boolean tamperAfterSign = false, boolean mismatchKeyPair = false,
+                                  boolean prettyPrintDa = false) {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA"); kpg.initialize(1024)
         KeyPair taxpayer = kpg.generateKeyPair()
         RSAPublicKey rsapk = (RSAPublicKey) (mismatchKeyPair ? kpg.generateKeyPair().public : taxpayer.public)
@@ -115,6 +116,9 @@ class CafFrmaValidationTests extends Specification {
         // Tamper the DA *after* signing → the stored DA no longer matches the signature (RS is not a
         // validated field, so it changes nothing else). Reproduces an adulterated/corrupt CAF.
         String daOut = tamperAfterSign ? da.replace("<RS>Test CAF FRMA Org</RS>", "<RS>Adulterado</RS>") : da
+        // The SII portal (of_genera_archivo) delivers DA pretty-printed: whitespace between tags that was
+        // never signed. Reproduce it by inserting inter-tag newlines *after* signing (base64/text untouched).
+        if (prettyPrintDa) daOut = daOut.replace("><", ">\n  <")
         String xml = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<AUTORIZACION><CAF version=\"1.0\">" +
                 daOut + "<FRMA algoritmo=\"SHA1withRSA\">${frma}</FRMA></CAF>" +
                 "<RSASK>${privPem}</RSASK><RSAPUBK>${pubPem}</RSAPUBK></AUTORIZACION>"
@@ -187,6 +191,28 @@ class CafFrmaValidationTests extends Specification {
         EntityValue caf = ec.entity.find("mchile.dte.Caf").condition("cafId", r.cafId).disableAuthz().one()
         caf.frmaVerified == "Y"
         caf.frmaVerifyStatus == "verified"
+    }
+
+    def "enforce: a pretty-printed CAF (SII portal download) still verifies"() {
+        when: "a validly-signed CAF whose DA carries inter-tag whitespace, as the SII portal delivers it"
+        Map r = loadCaf(buildSignedCaf(400, 410, testIdk, false, false, true))
+
+        then: "the whitespace-tolerant retry verifies it; registered as verified"
+        !ec.message.hasError()
+        r.cafId != null
+        EntityValue caf = ec.entity.find("mchile.dte.Caf").condition("cafId", r.cafId).disableAuthz().one()
+        caf.frmaVerified == "Y"
+        caf.frmaVerifyStatus == "verified"
+    }
+
+    def "enforce: a tampered pretty-printed CAF is still rejected"() {
+        when: "the DA is both pretty-printed and adulterated — stripping whitespace must not rescue it"
+        Map r = loadCaf(buildSignedCaf(450, 460, testIdk, true, false, true))
+
+        then:
+        ec.message.hasError()
+        ec.message.errorsString.toLowerCase().contains("firma")
+        r.cafId == null
     }
 
     def "enforce: a tampered CAF is rejected (no Caf row)"() {
