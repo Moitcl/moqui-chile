@@ -707,6 +707,13 @@ along with this software (see the LICENSE.md file). If not, see
                         fieldValues[fieldName] = value.replaceAll(" ", "+")
                     }
                 }
+                // Ticket 103803: surface the two distinct SII limits on every request. "Folios
+                // Disponibles" (stock already held) and "Máximo Rango Autorizado" (max requestable)
+                // are NOT the same; of_genera_folio recomputes and enforces its own limit — see
+                // docs/operations/folio-request-limits.adoc.
+                if (fieldValues.FOLIOS_DISP != null || fieldValues.MAX_AUTOR != null) {
+                    ec.message.addMessage("SII — Folios Disponibles: ${fieldValues.FOLIOS_DISP ?: 'N/D'}, Máximo Rango Autorizado: ${fieldValues.MAX_AUTOR ?: 'N/D'}".toString())
+                }
                 if (fieldValues.FOLIO_INI == null || fieldValues.FOLIO_FIN == null) {
                     // Helper closure to decode HTML entities
                     def decodeHtmlEntities = { String text ->
@@ -787,7 +794,16 @@ along with this software (see the LICENSE.md file). If not, see
                 paso4 = responseText
 
                 if (! responseText.contains("Para bajar a su PC el archivo con la numeraci&oacute;n autorizada, haga click")) {
-                    ec.message.addError("No se recibió solicitud de timbraje electrónico")
+                    // Surface the SII's actual reason (e.g. "La cantidad de documentos a timbrar debe
+                    // ser menor o igual al máximo autorizado") plus both limits, instead of a generic
+                    // error the operator cannot act on.
+                    String siiMsg = cl.moit.dte.MoquiDTEUtils.extractSiiTextoMessage(paso4)
+                    String limits = " (Folios Disponibles: ${fieldValues.FOLIOS_DISP ?: 'N/D'}, Máximo Rango Autorizado: ${fieldValues.MAX_AUTOR ?: 'N/D'})"
+                    if (siiMsg) {
+                        ec.message.addError("SII: ${siiMsg}${limits}".toString())
+                    } else {
+                        ec.message.addError("No se recibió solicitud de timbraje electrónico${limits}".toString())
+                    }
                     ec.logger.info("Recibido paso 2: ${paso2}")
                     ec.logger.info("Recibido paso 3: ${paso3}")
                     ec.logger.info("Recibido paso 4: ${paso4}")
