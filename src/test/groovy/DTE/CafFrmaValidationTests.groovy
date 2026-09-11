@@ -137,8 +137,16 @@ class CafFrmaValidationTests extends Specification {
                 .parameters([partyId: issuerPartyId, partySettingTypeId: "moit.dte.CafFrmaEnforcement", settingValue: mode]).call()
     }
     private void clearEnforcement() {
-        ec.entity.find("mantle.party.PartySetting").condition("partyId", issuerPartyId)
-                .condition("partySettingTypeId", "moit.dte.CafFrmaEnforcement").disableAuthz().deleteAll()
+        // Wrap in a transaction: deleting a PartySetting fires the MantleParty DataDocument DataFeed
+        // check, which must enlist in an active tx. The suite runs with no ambient tx (setEnforcement
+        // goes through the store# service, which opens its own), so this raw deleteAll needs one too.
+        boolean began = ec.transaction.begin(null)
+        try {
+            ec.entity.find("mantle.party.PartySetting").condition("partyId", issuerPartyId)
+                    .condition("partySettingTypeId", "moit.dte.CafFrmaEnforcement").disableAuthz().deleteAll()
+        } finally {
+            if (began) ec.transaction.commit()
+        }
     }
 
     // ---- provenance guard (real SII key) --------------------------------------------------------
