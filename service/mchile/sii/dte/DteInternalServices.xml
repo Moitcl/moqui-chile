@@ -865,6 +865,52 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="set" noun="Afecto">
+        <description>
+            Canonical writer for the product-vat-exemption-category data contract.
+            Makes the product's ProductCategoryMember membership reflect the afecto/exento decision,
+            keeping ClVatTaxAfecto / ClVatTaxExento mutually exclusive: it expires any current
+            membership in the opposite category and ensures exactly one current membership in the
+            target category. Idempotent. Read back via check#Afecto.
+        </description>
+        <in-parameters>
+            <parameter name="productId" required="true"/>
+            <parameter name="afecto" type="Boolean" required="true"/>
+        </in-parameters>
+        <actions>
+            <!-- Boundary validation: product must exist; never leak a raw FK/lookup exception. -->
+            <entity-find-one entity-name="mantle.product.Product" value-field="product"/>
+            <if condition="product == null">
+                <return error="true" message="No existe el producto ${productId}"/>
+            </if>
+
+            <set field="targetCategoryId" from="afecto ? 'ClVatTaxAfecto' : 'ClVatTaxExento'"/>
+            <set field="oppositeCategoryId" from="afecto ? 'ClVatTaxExento' : 'ClVatTaxAfecto'"/>
+
+            <!-- Expire any current membership in the opposite category (mutual exclusivity). -->
+            <entity-find entity-name="mantle.product.category.ProductCategoryMember" list="oppositeMemberList" for-update="true">
+                <econdition field-name="productId" from="productId"/>
+                <econdition field-name="productCategoryId" from="oppositeCategoryId"/>
+                <date-filter/>
+            </entity-find>
+            <iterate list="oppositeMemberList" entry="oppositeMember">
+                <set field="oppositeMember.thruDate" from="ec.user.nowTimestamp"/>
+                <entity-update value-field="oppositeMember"/>
+            </iterate>
+
+            <!-- Idempotent: create a target membership only if none is currently active. -->
+            <entity-find entity-name="mantle.product.category.ProductCategoryMember" list="targetMemberList">
+                <econdition field-name="productId" from="productId"/>
+                <econdition field-name="productCategoryId" from="targetCategoryId"/>
+                <date-filter/>
+            </entity-find>
+            <if condition="!targetMemberList">
+                <service-call name="create#mantle.product.category.ProductCategoryMember"
+                              in-map="[productId:productId, productCategoryId:targetCategoryId, fromDate:ec.user.nowTimestamp]"/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="get" noun="DocumentStorageBaseUrl">
         <description>
             Resolves the document storage base URL for a given party.

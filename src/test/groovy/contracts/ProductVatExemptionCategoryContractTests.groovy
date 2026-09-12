@@ -108,6 +108,49 @@ class ProductVatExemptionCategoryContractTests extends Specification {
                 .create()
     }
 
+    private void callSetAfecto(String productId, boolean afecto) {
+        ec.message.clearAll()
+        ec.service.sync().name("mchile.sii.dte.DteInternalServices.set#Afecto")
+                .parameters([productId: productId, afecto: afecto])
+                .call()
+        assert !ec.message.hasError()
+    }
+
+    private boolean hasCurrentMembership(String productId, String productCategoryId) {
+        // Mirrors check#Afecto's <date-filter/>: a row whose [fromDate, thruDate) window contains now.
+        return ec.entity.find("mantle.product.category.ProductCategoryMember")
+                .condition("productId", productId)
+                .condition("productCategoryId", productCategoryId)
+                .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
+                .count() > 0
+    }
+
+    def "setAfectoMaintainsMutualExclusivity"() {
+        given: "a product + issuer in a rolled-back transaction"
+        boolean txBegun = ec.transaction.begin(null)
+        createIssuerParty()
+        createProduct()
+
+        when: "set#Afecto(afecto:true)"
+        callSetAfecto(testProductId, true)
+
+        then: "the product is a current member of ClVatTaxAfecto only, and check#Afecto returns true"
+        hasCurrentMembership(testProductId, 'ClVatTaxAfecto')
+        !hasCurrentMembership(testProductId, 'ClVatTaxExento')
+        callCheckAfecto(testProductId, testIssuerPartyId) == true
+
+        when: "set#Afecto(afecto:false) flips the product to exento"
+        callSetAfecto(testProductId, false)
+
+        then: "the afecto membership is expired, exento is now current, and check#Afecto returns false"
+        hasCurrentMembership(testProductId, 'ClVatTaxExento')
+        !hasCurrentMembership(testProductId, 'ClVatTaxAfecto')
+        callCheckAfecto(testProductId, testIssuerPartyId) == false
+
+        cleanup: "roll back so no Party/Product/membership persists"
+        if (txBegun) ec.transaction.rollback("Test cleanup - rolling back contract test rows", null)
+    }
+
     def "membershipOverridesDefault"() {
         given: "a product + issuer, exercising both membership directions against the opposing default"
         boolean txBegun = ec.transaction.begin(null)

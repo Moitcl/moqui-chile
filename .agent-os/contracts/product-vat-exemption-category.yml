@@ -28,6 +28,15 @@ canonical_read:
     - service/mchile/sii/dte/DteLoadServices.xml          # :706 (compliant)
     - service/mchile/TaxServices.xml                      # calculate#SalesTaxChileInternal + calculate#SalesTaxForInvoice — refactored from hand-rolled logic onto check#Afecto
     - src/main/groovy/cl/moit/dte/MoquiDTEUtils.groovy    # :207 (compliant)
+canonical_writers:
+  # Seed defines the two categories + the PartySettingType; per-issuer default is a PartySetting
+  # row; generic ProductCategoryMember CRUD marks individual products. set#Afecto is the named
+  # write service that maintains the ClVatTaxAfecto/ClVatTaxExento membership for a product.
+  - data/GlAccountsAndSettings.xml                        # seed: ClVatTaxAfecto / ClVatTaxExento categories
+  - data/ACADteData.xml                                   # seed: moit.dte.ProductDefaultIsExento PartySettingType
+  - ProductCategoryMember CRUD                            # admin/generic membership CRUD (per product)
+  - mantle.party.PartySetting                             # per-issuer moit.dte.ProductDefaultIsExento default
+  - mchile.sii.dte.DteInternalServices.set#Afecto         # named writer: sets membership, keeps ClVatTaxAfecto/ClVatTaxExento mutually exclusive (idempotent)
 forbidden_writes: >
   Callers MUST NOT re-derive afecto/exento by querying ProductCategoryMember against
   ClVatTaxExento / ClVatTaxAfecto inline and combining it with a hand-read of the
