@@ -19,7 +19,7 @@ import spock.lang.Unroll
      - stop#Shift  -> TillShiftOpen -> TillShiftClosing (guard requires Open, TillServices.xml:407)
      - close#Till  -> TillShiftClosing -> TillShiftClosed (guard requires Closing, TillServices.xml:124)
    A till is sellable iff its current shift is TillShiftOpen, the only status the gate
-   mchile.TillServices.check#TillOpen accepts (TillServices.xml:390-392).
+   moit.erp.pos.TillServices.check#TillOpen accepts (TillServices.xml:390-392).
 
    ── How the canonical reads/writers surface success vs error ───────────────────────────────────────
    check#TillOpen is a VALIDATION GATE with NO out-parameters: it is SILENT (no error) for a
@@ -162,7 +162,7 @@ class TillShiftLifecycleContractTests extends Specification {
         // create#Till assigns a sequenced-secondary tillSeqId but does not reliably surface it as an
         // out-param; the store is fresh so read the single Till row back.
         ec.message.clearAll()
-        def till = ec.service.sync().name('mchile.TillServices.create#Till')
+        def till = ec.service.sync().name('moit.erp.pos.TillServices.create#Till')
                 .parameters([productStoreId: productStoreId, sourceGlAccountId: glAccountId]).call()
         if (ec.message.hasError()) throw new RuntimeException("create#Till failed: ${ec.message.getErrorsString()}")
         String tillSeqId = till?.tillSeqId
@@ -263,7 +263,7 @@ class TillShiftLifecycleContractTests extends Specification {
 
         when: "open#Till is called again for the SAME productStoreId+tillSeqId"
         def errors = callInTx {
-            ec.service.sync().name('mchile.TillServices.open#Till')
+            ec.service.sync().name('moit.erp.pos.TillServices.open#Till')
                     .parameters([productStoreId: fx.productStoreId, tillSeqId: fx.tillSeqId,
                                  ownerPartyId: fx.ownerPartyId, initialDeposit: 0.0]).call()
         }
@@ -281,7 +281,7 @@ class TillShiftLifecycleContractTests extends Specification {
 
         when: "stop#Shift is called on the OPEN shift"
         def stopErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.stop#Shift').parameters([tillShiftId: openShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.stop#Shift').parameters([tillShiftId: openShiftId]).call()
         }
         // the status guard (:407) is evaluated before any ledger posting; on success status -> Closing
         String afterStop = statusOf(openShiftId)
@@ -295,7 +295,7 @@ class TillShiftLifecycleContractTests extends Specification {
         when: "stop#Shift is called on a shift that is NOT open (already Closed)"
         String closedShiftId = makeShiftWithFa(fx, 'TillShiftClosed')
         def negErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.stop#Shift').parameters([tillShiftId: closedShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.stop#Shift').parameters([tillShiftId: closedShiftId]).call()
         }
 
         then: "stop#Shift errors with the status guard"
@@ -313,7 +313,7 @@ class TillShiftLifecycleContractTests extends Specification {
 
         when: "close#Till is called on a shift that is NOT in TillShiftClosing (still Open)"
         def negErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.close#Till').parameters([tillShiftId: openShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.close#Till').parameters([tillShiftId: openShiftId]).call()
         }
 
         then: "close#Till refuses with the status guard"
@@ -325,11 +325,11 @@ class TillShiftLifecycleContractTests extends Specification {
         String closingShiftId = makeShiftWithFa(fx, 'TillShiftClosing')
         // close#Till computes difference = closeBalanceCounted - closeBalanceExpected; satisfy the
         // counted-balance prerequisite so the status branch (not a null arithmetic) is exercised.
-        ec.service.sync().name('mchile.TillServices.update#CountedBalance')
+        ec.service.sync().name('moit.erp.pos.TillServices.update#CountedBalance')
                 .parameters([tillShiftId: closingShiftId, closeBalanceCounted: 0.0]).call()
         ec.message.clearAll()
         def posErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.close#Till').parameters([tillShiftId: closingShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.close#Till').parameters([tillShiftId: closingShiftId]).call()
         }
         logger.info("close#Till positive-half errors (tolerated if ledger-only): ${posErrors}")
 
@@ -353,7 +353,7 @@ class TillShiftLifecycleContractTests extends Specification {
 
         when: "check#TillOpen gates the OPEN shift"
         def openErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.check#TillOpen').parameters([tillShiftId: openShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.check#TillOpen').parameters([tillShiftId: openShiftId]).call()
         }
 
         then: "the gate is SILENT (no error) for the TillShiftOpen shift"
@@ -362,7 +362,7 @@ class TillShiftLifecycleContractTests extends Specification {
         when: "check#TillOpen gates a CLOSING shift"
         String closingShiftId = makeShiftWithFa(fx, 'TillShiftClosing')
         def closingErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.check#TillOpen').parameters([tillShiftId: closingShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.check#TillOpen').parameters([tillShiftId: closingShiftId]).call()
         }
 
         then: "the gate hard-errors for a Closing shift"
@@ -373,7 +373,7 @@ class TillShiftLifecycleContractTests extends Specification {
         def closedFx = buildStoreFixture("chkc${System.currentTimeMillis()}")
         String closedShiftId = makeShiftWithFa(closedFx, 'TillShiftClosed')
         def closedErrors = callInTx {
-            ec.service.sync().name('mchile.TillServices.check#TillOpen').parameters([tillShiftId: closedShiftId]).call()
+            ec.service.sync().name('moit.erp.pos.TillServices.check#TillOpen').parameters([tillShiftId: closedShiftId]).call()
         }
 
         then: "the gate hard-errors for a Closed shift"

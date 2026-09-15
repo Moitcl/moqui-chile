@@ -12,10 +12,10 @@ import spock.lang.Specification
    Contract: a Counterpart's business "side" is carried by a single discriminator,
    counterpartType in {'Customer','Supplier'}, which the writers materialize as the
    entity-level invariant:
-     - mchile.SaleServices.create#Counterpart (SaleServices.xml ~613) creates the
+     - moit.erp.pos.SaleServices.create#Counterpart (SaleServices.xml ~613) creates the
        Party AND a mantle.party.PartyRole [partyId, roleTypeId=counterpartType]
        (SaleServices.xml:661).
-     - mchile.SaleServices.change#Counterpart (SaleServices.xml ~592) routes the
+     - moit.erp.pos.SaleServices.change#Counterpart (SaleServices.xml ~592) routes the
        partyId onto OrderPart.customerPartyId when counterpartType=='Customer',
        else onto OrderPart.vendorPartyId (SaleServices.xml:605-608).
 
@@ -82,7 +82,7 @@ class CounterpartRoleTypingContractTests extends Specification {
 
     private String createCounterpart(String counterpartType, String organizationName, String rut) {
         ec.message.clearAll()
-        Map result = ec.service.sync().name("mchile.SaleServices.create#Counterpart")
+        Map result = ec.service.sync().name("moit.erp.pos.SaleServices.create#Counterpart")
                 .parameters([counterpartType: counterpartType, organizationName: organizationName, rut: rut]).call()
         assert !ec.message.hasError() : "create#Counterpart('${counterpartType}','${organizationName}','${rut}') raised: ${ec.message.errorsString}"
         assert result.partyId != null
@@ -131,7 +131,7 @@ class CounterpartRoleTypingContractTests extends Specification {
 
         when: "an existing party is routed onto the part as a Customer"
         ec.message.clearAll()
-        ec.service.sync().name("mchile.SaleServices.change#Counterpart")
+        ec.service.sync().name("moit.erp.pos.SaleServices.change#Counterpart")
                 .parameters([orderId: orderId, orderPartSeqId: '01', partyId: pCust, counterpartType: 'Customer']).call()
 
         then: "no error and the customer side carries the party"
@@ -141,7 +141,7 @@ class CounterpartRoleTypingContractTests extends Specification {
 
         when: "another party is routed onto the part as a Supplier"
         ec.message.clearAll()
-        ec.service.sync().name("mchile.SaleServices.change#Counterpart")
+        ec.service.sync().name("moit.erp.pos.SaleServices.change#Counterpart")
                 .parameters([orderId: orderId, orderPartSeqId: '01', partyId: pSupp, counterpartType: 'Supplier']).call()
 
         then: "the vendor side carries the supplier and the customer side is unchanged"

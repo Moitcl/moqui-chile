@@ -1,6 +1,6 @@
 # Data Contract — copy to MoquiChile/.agent-os/contracts/product-barcode-identification.yml
 # Verified against runtime/component/MoquiChile/service/mchile/{ProductServices,SaleServices}.xml on disk.
-# NOTE: services live in file service/mchile/ProductServices.xml and resolve under the `mchile.ProductServices`
+# NOTE: services live in file service/mchile/ProductServices.xml and resolve under the `moit.erp.pos.ProductServices`
 #       namespace (the file's path). The internal calls at :31 and :68 originally used a `tfpos.ProductServices`
 #       prefix that resolves NOWHERE (no service/tfpos/ in any component) — a dead-prefix BUG that made
 #       get#ProductIdByBarcode and create#Product(+barcode) throw; corrected to `mchile.` 2026-06-22 (see findings).
@@ -36,9 +36,9 @@ consumers:
 # CANONICAL READ / TRANSLATION — the canonical barcode->productId read; add#OrderItemByBarcode still hand-rolls (gap).
 canonical_read:
   type: finder-service
-  name: mchile.ProductServices.get#ProductIdByBarcode   # EXISTS (ProductServices.xml:60-78) — entity-find-one ProductIdentification by idValue (+ optional translated type)
+  name: moit.erp.pos.ProductServices.get#ProductIdByBarcode   # EXISTS (ProductServices.xml:60-78) — entity-find-one ProductIdentification by idValue (+ optional translated type)
 canonical_translation:
-  name: mchile.ProductServices.translate#ZxingBarcodeType  # lines 51-58, [EAN_13:PidtEan, UPC_A:PidtUpca, CODE_39:PidtCode39]
+  name: moit.erp.pos.ProductServices.translate#ZxingBarcodeType  # lines 51-58, [EAN_13:PidtEan, UPC_A:PidtUpca, CODE_39:PidtCode39]
 
 invariants:
   - id: zxing-type-maps-to-pidt-enum
@@ -54,7 +54,7 @@ invariants:
 findings:
   - RESOLVED (2026-06-22): the dead `tfpos.ProductServices` prefix on the two INTERNAL calls in
     service/mchile/ProductServices.xml (:31 create#Product->add#Barcode; :68 get#ProductIdByBarcode->
-    translate#ZxingBarcodeType) was corrected to `mchile.ProductServices`. No component provides
+    translate#ZxingBarcodeType) was corrected to `moit.erp.pos.ProductServices`. No component provides
     service/tfpos/ProductServices.xml, so those calls threw "Service not found" — meaning the canonical read
     get#ProductIdByBarcode failed on EVERY call and create#Product-with-barcode failed. Same prefix-drift class
     as the moit-utils PSPA fixes. (Any remaining `tfpos.ProductServices.*` call sites in OTHER components are

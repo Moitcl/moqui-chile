@@ -16,7 +16,7 @@ import spock.lang.Specification
    Contract: the Till posts ledger entries to GlAccounts identified by the Chilean chart's
    `CL-`-prefixed primary keys (glAccountId="CL-110104000", accountCode="110104000"), NOT the bare
    numeric accountCode. The four posting accounts the Till uses are single-sourced through one PURE
-   finder, mchile.TillServices.get#TillGlAccountId:
+   finder, moit.erp.pos.TillServices.get#TillGlAccountId:
      in : role (required)  -> out: glAccountId
      cashSource -> CL-110104000   difference -> CL-570306000 (Diferencias en Caja)
      income     -> CL-130101000   other      -> CL-130304000
@@ -77,7 +77,7 @@ class TillLedgerGlAccountIdShapeContractTests extends Specification {
     /** Resolve a Till ledger-posting role through the canonical finder, asserting no error. */
     private String glIdForRole(String role) {
         ec.message.clearAll()
-        Map result = ec.service.sync().name("mchile.TillServices.get#TillGlAccountId")
+        Map result = ec.service.sync().name("moit.erp.pos.TillServices.get#TillGlAccountId")
                 .parameters([role: role]).call()
         assert !ec.message.hasError() : "get#TillGlAccountId('${role}') raised: ${ec.message.errorsString}"
         return (String) result.glAccountId
@@ -114,7 +114,7 @@ class TillLedgerGlAccountIdShapeContractTests extends Specification {
 
         and: "an unknown role is rejected — the role set is closed"
         ec.message.clearAll()
-        ec.service.sync().name("mchile.TillServices.get#TillGlAccountId")
+        ec.service.sync().name("moit.erp.pos.TillServices.get#TillGlAccountId")
                 .parameters([role: 'bogusRole']).call()
         boolean unknownRoleErrored = ec.message.hasError()
         ec.message.clearAll()
@@ -130,8 +130,8 @@ class TillLedgerGlAccountIdShapeContractTests extends Specification {
         // finder (a default-value is a static attribute, not a service call), so they must be kept in sync
         // with the finder by this guard.
         when: "the param defaults and the matching finder outputs are read"
-        String createTillSourceDefault = paramDefault("mchile.TillServices.create#Till", "sourceGlAccountId")
-        String postTxnOtherDefault = paramDefault("mchile.TillServices.post#TillTransaction", "otherGlAccountId")
+        String createTillSourceDefault = paramDefault("moit.erp.pos.TillServices.create#Till", "sourceGlAccountId")
+        String postTxnOtherDefault = paramDefault("moit.erp.pos.TillServices.post#TillTransaction", "otherGlAccountId")
         String cashSourceFinderId = glIdForRole('cashSource')
         String otherFinderId = glIdForRole('other')
 

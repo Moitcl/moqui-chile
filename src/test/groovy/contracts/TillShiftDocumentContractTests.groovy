@@ -17,7 +17,7 @@ import org.slf4j.LoggerFactory
  *   statusId          in {TsdCollectedAtTill, TsdDelivered, TsdPending, TsdMissing}  (StatusType  TillShiftDocument)
  *   documentTypeEnumId in {TsdtCheck, TsdtCardVoucher}                               (EnumerationType TillShiftDocumentType)
  * The 8-cell composite drives the till-closing counts and the tillReadyToClose predicate
- * computed by the canonical reader mchile.TillServices.get#TillClosingInfo
+ * computed by the canonical reader moit.erp.pos.TillServices.get#TillClosingInfo
  * (../MoquiChile/service/mchile/TillServices.xml:166-246).
  *
  * Both PK columns are FK-to-seed (statusId -> StatusItem, documentTypeEnumId -> Enumeration), so a row
@@ -175,7 +175,7 @@ class TillShiftDocumentContractTests extends Specification {
 
         when: "the closing info is computed"
         ec.message.clearAll()
-        def info = ec.service.sync().name("mchile.TillServices.get#TillClosingInfo")
+        def info = ec.service.sync().name("moit.erp.pos.TillServices.get#TillClosingInfo")
                 .parameters([tillShiftId: tillShiftId]).call()
 
         then: "the till is NOT ready to close while a collected-at-till document is present"
@@ -189,7 +189,7 @@ class TillShiftDocumentContractTests extends Specification {
         createDoc(readyShiftId, "TsdDelivered", "TsdtCheck")
         createDoc(readyShiftId, "TsdDelivered", "TsdtCardVoucher")
         ec.message.clearAll()
-        def readyInfo = ec.service.sync().name("mchile.TillServices.get#TillClosingInfo")
+        def readyInfo = ec.service.sync().name("moit.erp.pos.TillServices.get#TillClosingInfo")
                 .parameters([tillShiftId: readyShiftId]).call()
 
         then: "the till is ready to close (closing status + counted balance + no collected-at-till docs)"
@@ -214,7 +214,7 @@ class TillShiftDocumentContractTests extends Specification {
 
         when: "the closing info aggregates the documents"
         ec.message.clearAll()
-        def info = ec.service.sync().name("mchile.TillServices.get#TillClosingInfo")
+        def info = ec.service.sync().name("moit.erp.pos.TillServices.get#TillClosingInfo")
                 .parameters([tillShiftId: tillShiftId]).call()
 
         then: "no 'unknown case' (switch default) error was raised — every pair is handled"

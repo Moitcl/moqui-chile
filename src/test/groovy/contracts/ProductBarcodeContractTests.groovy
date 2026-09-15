@@ -17,10 +17,10 @@ import spock.lang.Specification
    enum ids before write/read, and the barcode resolves a productId for POS scan-to-cart.
 
    NOTE on namespace: the barcode services live in file service/mchile/ProductServices.xml. There is no
-   service/tfpos/ directory, so the resolvable service names are mchile.ProductServices.* (the location
+   service/tfpos/ directory, so the resolvable service names are moit.erp.pos.ProductServices.* (the location
    path is derived from the namespace before the last dot). The `tfpos.ProductServices.*` prefix seen at
    some production call sites is drift recorded separately; these tests invoke the services by their
-   actually-resolvable mchile.ProductServices.* names.
+   actually-resolvable moit.erp.pos.ProductServices.* names.
 
    Covers the three contract invariants:
    - zxing-type-maps-to-pidt-enum     -> zxingTypeTranslation
@@ -74,7 +74,7 @@ class ProductBarcodeContractTests extends Specification {
 
     private String translateZxing(String zxingType) {
         ec.message.clearAll()
-        Map result = ec.service.sync().name("mchile.ProductServices.translate#ZxingBarcodeType")
+        Map result = ec.service.sync().name("moit.erp.pos.ProductServices.translate#ZxingBarcodeType")
                 .parameters([zxingType: zxingType])
                 .call()
         assert !ec.message.hasError()
@@ -92,7 +92,7 @@ class ProductBarcodeContractTests extends Specification {
 
     private void addBarcode(Map params) {
         ec.message.clearAll()
-        ec.service.sync().name("mchile.ProductServices.add#Barcode").parameters(params).call()
+        ec.service.sync().name("moit.erp.pos.ProductServices.add#Barcode").parameters(params).call()
         assert !ec.message.hasError()
     }
 
@@ -161,7 +161,7 @@ class ProductBarcodeContractTests extends Specification {
 
         when: "(a) the canonical read get#ProductIdByBarcode resolves the scanned barcode"
         ec.message.clearAll()
-        Map readResult = ec.service.sync().name("mchile.ProductServices.get#ProductIdByBarcode")
+        Map readResult = ec.service.sync().name("moit.erp.pos.ProductServices.get#ProductIdByBarcode")
                 .parameters([barcode: barcodeReadIdValue])
                 .call()
 
@@ -170,7 +170,7 @@ class ProductBarcodeContractTests extends Specification {
         readResult.productId == testProductId
 
         when: "(b) the same ProductIdentification is findable by idValue alone"
-        // mchile.SaleServices.add#OrderItemByBarcode (SaleServices.xml:70-85) hand-rolls its own
+        // moit.erp.pos.SaleServices.add#OrderItemByBarcode (SaleServices.xml:70-85) hand-rolls its own
         // entity-find-one ProductIdentification by idValue: it does NOT call get#ProductIdByBarcode
         // and skips Zxing type translation. That is a known, accepted gap (NOT fixed in this loop),
         // so this test verifies POS resolution by idValue directly rather than building a full POS
