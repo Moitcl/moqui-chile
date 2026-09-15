@@ -1,0 +1,135 @@
+# Data Contract — see ../../../moqui-agent-os/standards/backend/data-contracts.md
+# Ticket 103902 (phase C2): MoquiChile OWNS the org/tenant context seam that inverts its former
+# dependency on moit-utils. This is deliberately NOT a `complies-with` record (MoquiChile no longer
+# CONSUMES a moit-utils contract) and NOT `enforced` — the seam is a runtime config-dispatch with a
+# no-op default, and its real binding lives in a NON-dependency component (moit-utils depends-on
+# MoquiChile, never the reverse), so no gated block may name moit-utils. See § "Inverted dependency"
+# and § "A contract may reference, in its GATED blocks, only THIS component or a declared <depends-on>".
+contract: org-context-seam
+kind: domain-invariant
+status: documented
+description: >
+  The organization/tenant context that DTE code needs (which orgs the user may see, the active tenant,
+  the parent-org rollup, and party-or-parent settings) is single-sourced through a MoquiChile-owned
+  interface-style SEAM: five dispatcher services in mchile.org.OrgContextServices. Each dispatcher looks
+  up a moqui.service.ServiceRegister row (PK serviceRegisterId = mchile.org.<camelVerbNoun>) and, if a
+  real implementation is registered, delegates to it (parameters(context).disableAuthz()) and copies the
+  out-map back into context; if NO row is registered (a MoquiChile-only deploy), it runs a safe, fail-safe
+  NO-OP DEFAULT (empty org lists / null tenant / identity org list / PartySettingType.defaultValue) so the
+  system stays functional and unfiltered rather than erroring. moit-utils binds the real
+  moitutils.* implementations by seeding the five ServiceRegister rows
+  (moit-utils/data/OrgContextSeamRegisterData.xml); because moit-utils depends-on MoquiChile, that seed
+  file is NOT referenced in any GATED block here (it would be a forbidden non-dependency reference) — the
+  binding is recorded in prose under `registration:` below and validated on the moit-utils side.
+
+invariant: >
+  Every consumer that needs org/tenant context reads it ONLY through the five mchile.org.OrgContextServices
+  seam verbs — never by calling moitutils.* directly and never by hand-rolling the org/tenant lists. Each
+  seam verb resolves its concrete implementation at runtime from the moqui.service.ServiceRegister row keyed
+  by its documented serviceRegisterId; when that row is absent the verb returns its documented no-op default
+  (see `default_shape` below). The set of seam verbs is closed and enumerated; adding a new org-context verb
+  means adding a new dispatcher here plus a matching serviceRegisterId key, not a new direct moitutils.* call.
+
+# The seam dispatchers are the single definition of the context shape; they resolve component-locally for
+# the gate (all five nouns live in service/mchile/org/OrgContextServices.xml). Not `enforced` because the
+# behavior under the hood is config-dispatch to a non-dependency impl (moit-utils), which no MoquiChile
+# Spock harness can bind; the no-op-default shape is the only MoquiChile-side behavior and is documented,
+# not runtime-asserted here.
+canonical_read:
+  type: finder-service
+  name: mchile.org.OrgContextServices.get#UserOrganizationInfo   # the primary context reader; the four sibling verbs share this seam file
+  # The full seam surface (all resolve locally by noun):
+  #   get#TopAncestor              -> parentPartyId
+  #   get#UserOrganizationInfo     -> userOrgList/userOrgIds, activeOrgId, filterOrgIds(+WithParents/Children),
+  #                                   filterOrgRuts, currentTenantId/activeTenantId, tenantPartyIds, isMoitAdmin
+  #   setup#UserOrganizationInfo   -> same context shape as get#UserOrganizationInfo, stashed on ec.user.context
+  #   expand#ParentOrganizationList-> orgPartyIdList (identity default)
+  #   get#PartyOrParentSetting     -> settingValue (PartySettingType.defaultValue default)
+  consumers:                                                      # call sites refactored (103902 C2) to produce/consume org context via the seam
+    - service/mchile/sii/dte/groovy/processEnvioDte.groovy
+    - service/mchile/sii/dte/DteInternalServices.xml
+    - service/mchile/sii/dte/DteInfoServices.xml
+    - service/mchile/sii/dte/DteFolioServices.xml
+    - service/mchile/GeneralServices.xml
+    - service/mchile/sii/dte/DteWarmUpServices.xml
+
+# The seam dispatchers ARE the writers of the single-sourced context shape (they populate the context
+# map). Bare service-noun refs, resolvable in service/mchile/org/OrgContextServices.xml.
+canonical_writers:
+  - mchile.org.OrgContextServices.get#TopAncestor
+  - mchile.org.OrgContextServices.get#UserOrganizationInfo
+  - mchile.org.OrgContextServices.setup#UserOrganizationInfo
+  - mchile.org.OrgContextServices.expand#ParentOrganizationList
+  - mchile.org.OrgContextServices.get#PartyOrParentSetting
+
+forbidden_writes: >
+  No MoquiChile service, screen, or groovy script may call moitutils.* org/tenant services directly, nor
+  hand-roll the org/tenant lists (userOrgIds, filterOrgIds, filterOrgRuts, currentTenantId, parentPartyId),
+  nor read PrtOrgRollup to derive the parent chain inline. All of it flows through the five
+  mchile.org.OrgContextServices seam verbs so the moit-utils binding stays behind the ServiceRegister config.
+
+# --- Seam mechanism (documentation; not gate-scanned) -------------------------------------------------
+# serviceRegisterId key  ->  seam verb (this component)         [real impl bound by moit-utils, if present]
+registration:
+  mechanism: >
+    interface-style dispatch via moqui.service.ServiceRegister. Each seam verb does an
+    entity-find-one on moqui.service.ServiceRegister (cache=true) by its serviceRegisterId; a present
+    reg.serviceName is invoked with parameters(context).disableAuthz() and its out-map merged into context;
+    an absent row triggers the no-op default. The ServiceRegister rows are the single source of the
+    real-impl binding.
+  keys:                                                          # serviceRegisterId -> seam verb
+    mchile.org.getTopAncestor:               get#TopAncestor
+    mchile.org.getUserOrganizationInfo:      get#UserOrganizationInfo
+    mchile.org.setupUserOrganizationInfo:    setup#UserOrganizationInfo
+    mchile.org.expandParentOrganizationList: expand#ParentOrganizationList
+    mchile.org.getPartyOrParentSetting:      get#PartyOrParentSetting
+  bound_by: >
+    moit-utils seeds all five moqui.service.ServiceRegister rows in
+    moit-utils/data/OrgContextSeamRegisterData.xml, mapping each serviceRegisterId to its real
+    implementation: moitutils.tenant.UserOrgInfoServices.{get#TopAncestor, get#UserOrganizationInfo,
+    setup#UserOrganizationInfo}, moitutils.OrgStructureServices.expand#ParentOrganizationList,
+    moitutils.PartyServices.get#PartyOrParentSetting. NOT expressed as a gated seed_writers entry:
+    moit-utils depends-on MoquiChile (dependencies run moit-utils -> MoquiChile), so a
+    component://moit-utils/... reference in a gated block would be a forbidden non-dependency reference
+    (validateContracts § "Inverted dependency"). The registration is recorded on the moit-utils side.
+
+# Data shape the seam single-sources (produced by the real impl; zeroed/identity by the no-op default).
+single_sources:
+  - currentTenantId          # active tenant party id (null default)
+  - activeTenantId           # alias reader for the active tenant (null default)
+  - filterOrgIds             # org ids the user may see (+ filterOrgIdsWithParents/Children/ParentsAndChildren)
+  - filterOrgRuts            # org RUT strings for the envio rut-fallback scope
+  - userOrgList              # user org detail maps (empty default)
+  - userOrgIds               # user org ids (empty default)
+  - parentPartyId            # top-ancestor org for a party list (null default -> caller falls back to own id)
+  - orgPartyIdList           # PrtOrgRollup-expanded org list (identity default = the input list)
+  - settingValue             # party-or-parent setting value (PartySettingType.defaultValue default)
+
+# The documented no-op default shape for each verb when no ServiceRegister row is present (MoquiChile-only
+# deploy). This is the ONLY MoquiChile-side runtime behavior; the real values are moit-utils' concern.
+default_shape:
+  get#TopAncestor: "parentPartyId = null"
+  get#UserOrganizationInfo: "userOrgList/userOrgIds/filterOrgIds(+variants)/filterOrgRuts/tenantPartyIds = []; activeTenantId/currentTenantId/activeOrgId = null; isMoitAdmin = false (unfiltered)"
+  setup#UserOrganizationInfo: "same empty context as get#UserOrganizationInfo; stashes nothing meaningful"
+  expand#ParentOrganizationList: "orgPartyIdList = organizationPartyId (identity)"
+  get#PartyOrParentSetting: "settingValue = mantle.party.PartySettingType.defaultValue"
+
+findings:
+  - "status=documented (not enforced) by design: validateContracts only resolves canonical_read /
+    canonical_writers / consumers / test refs for an `enforced` contract (contractsValidate.gradle:
+    `if (status == 'enforced')`); a documented contract is schema-checked only (contract/kind/status
+    present, kind in {domain-invariant,payload}). The seam's real behavior is runtime config-dispatch to
+    a NON-dependency component (moit-utils), which no MoquiChile Spock harness can bind, so an enforced
+    runtime invariant is not authorable from this side."
+  - "The moit-utils real-impl binding (OrgContextSeamRegisterData.xml) is intentionally NOT in a gated
+    seed_writers/canonical_writers/consumers block: moit-utils depends-on MoquiChile, so a
+    component://moit-utils/... ref would trip the gate's dependency-direction check (which runs for
+    seed_writers at ALL statuses). It is documented under `registration.bound_by` and recorded on the
+    moit-utils side instead."
+  - "A future MoquiChile-only Spock invariant COULD assert the no-op default shape (with no ServiceRegister
+    rows loaded, each seam verb returns the documented empty/identity/default value) and that every seeded
+    serviceRegisterId matches a declared seam key — deferred; not required for a documented contract."
+
+enforcement:
+  spock: none                 # config-dispatch seam; no MoquiChile-side runtime invariant (see findings)
+  gradle: validateContracts   # schema-only at status=documented
