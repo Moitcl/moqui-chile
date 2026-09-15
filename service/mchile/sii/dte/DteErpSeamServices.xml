@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <!-- ERP-DTE seam (ticket 103902): MoquiChile-owned dispatcher services that invert the upward
+         dependency on moit-erp's DTE features (order->DTE generation, the enriched DteDetail view,
+         and folio health detail). Each service resolves its real implementation at runtime from
+         moqui.service.ServiceRegister (keyed by serviceRegisterId); moit-erp registers the real
+         impls via seed data (OrgContextSeamRegisterData.xml). When no implementation is registered
+         (a MoquiChile-only deploy) each service falls back to a safe MoquiChile-only default. -->
+
+    <service verb="generate" noun="DteFromOrder">
+        <description>ERP-DTE seam: generate a DTE (fiscal tax document) from an order.
+            Resolves the real implementation from ServiceRegister (mchile.dte.generateDteFromOrder);
+            no-op default leaves fiscalTaxDocumentId null (the caller degrades gracefully).</description>
+        <in-parameters>
+            <parameter name="orderId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fiscalTaxDocumentId"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.dte.generateDteFromOrder"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: leave fiscalTaxDocumentId null (caller handles a missing id) -->
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="get" noun="DteDetail">
+        <description>ERP-DTE seam: read the enriched DteDetail view row (core DTE fields plus the
+            moit-erp-only ConsultaDte/PortalMipyme fields) as a Map. Resolves the real implementation
+            from ServiceRegister (mchile.dte.getDteDetail); no-op default returns the MoquiChile-local
+            subset (FiscalTaxDocument + FiscalTaxDocumentAttributes) so a MoquiChile-only deploy still
+            gets the core DTE fields, with the moit-erp-only fields simply absent.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="dteDetail" type="Map"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.dte.getDteDetail"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: MoquiChile-local subset (core DTE fields; moit-erp fields absent) -->
+                <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="ftd">
+                    <field-map field-name="fiscalTaxDocumentId"/>
+                </entity-find-one>
+                <if condition="ftd"><then>
+                    <set field="dteDetail" from="ftd.getMap()"/>
+                    <entity-find-one entity-name="mchile.dte.FiscalTaxDocumentAttributes" value-field="attrs">
+                        <field-map field-name="fiscalTaxDocumentId"/>
+                    </entity-find-one>
+                    <if condition="attrs"><script>dteDetail.putAll(attrs.getMap())</script></if>
+                </then><else>
+                    <set field="dteDetail" from="null"/>
+                </else></if>
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="get" noun="FolioDetail">
+        <description>ERP-DTE seam: folio health detail (per-doc-type folio status) for an organization.
+            Resolves the real implementation from ServiceRegister (mchile.dte.getFolioDetail);
+            no-op default returns an empty folioStatusList (no folio health without moit-erp present).</description>
+        <in-parameters>
+            <parameter name="organizationPartyId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="folioStatusList" type="List"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.dte.getFolioDetail"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: empty folio status list -->
+                <set field="folioStatusList" from="[]"/>
+            </else></if>
+        </actions>
+    </service>
+
+</services>

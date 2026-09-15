@@ -100,7 +100,7 @@ if (rutReceptorCaratula != receptor.RUTRecep.text()) {
         // (the SII), so the owner ended up null. Recompute from the real receiver so loadDteFromDom can scope its
         // get#PartyIdByRut lookups by ownerPartyId instead of seeing every globally-duplicate party.
         if (receiverPartyId) {
-            topAncestorMap = ec.service.sync().name("moitutils.tenant.UserOrgInfoServices.get#TopAncestor").parameters([partyIdList:[receiverPartyId]]).call()
+            topAncestorMap = ec.service.sync().name("mchile.org.OrgContextServices.get#TopAncestor").parameters([partyIdList:[receiverPartyId]]).call()
             organizationPartyIdAsOwnerWhenCreating = topAncestorMap.parentPartyId ?: receiverPartyId
             additionalAllowedOwnerPartyIdList = ['_NA_', organizationPartyIdAsOwnerWhenCreating]
             if (createUnknownIssuer && receiverPartyId != organizationPartyIdAsOwnerWhenCreating)

@@ -18,15 +18,23 @@ canonical_read:
   name: mchile.sii.dte.DteGenerationServices.get#PaymentMethodInfoForInstrument  # EXISTS (DteGenerationServices.xml, extracted 2026-06-21): in paymentInstrumentEnumId -> out medioPago/formaPago; known instruments override the generic OT/3 fallback. get#PaymentMethodInfo(invoiceId) now delegates to it.
   consumers:
     # Readers that branch on paymentInstrumentEnumId and SHOULD route the SII mapping through the canonical read:
-    - service/mchile/sii/dte/DteGenerationServices.xml          # get#PaymentMethodInfo (lines 1180-1217): Pi* -> medioPago/formaPago
-    - service/mchile/SaleServices.xml                           # add#Payment / add#PrePayment POS branches (lines 176,183,192,226,268,275,285,317)
-    - service/mchile/TillServices.xml                           # open#Till PiCash ProductStorePaymentGlAccount lookup (lines 59,67)
-    - service/mchile/FinancialTasksServices.xml                 # get#AllPayments econdition on paymentInstrumentEnumId (line 116)
+    - service/mchile/sii/dte/DteGenerationServices.xml          # get#PaymentMethodInfo: Pi* -> medioPago/formaPago (stayed in MoquiChile)
+  # POS readers RELOCATED to moit-erp (ticket 103902 C1a) — a DOWNSTREAM component (depends-on MoquiChile).
+  # Non-gated downstream_consumers: (exact-key, never scanned by the dependency-direction gate) so this
+  # upstream MoquiChile contract does not illegally reference the downstream moit-erp POS files:
+  downstream_consumers:
+    - moit-erp: service/moit/erp/pos/SaleServices.xml           # add#Payment / add#PrePayment POS branches
+    - moit-erp: service/moit/erp/pos/TillServices.xml           # open#Till PiCash ProductStorePaymentGlAccount lookup
+    - moit-erp: service/moit/erp/pos/FinancialTasksServices.xml # get#AllPayments econdition on paymentInstrumentEnumId
 
 canonical_writers:
-    - mchile.SaleServices.add#Payment                          # POS payment create (Pi* via add#OrderPartPayment)
-    - mchile.SaleServices.add#PrePayment                       # POS prepayment create
     - mchile.TransbankServices.getTransactionResult#Webpay     # create#Payment with PiDebitCard/PiCreditCard (TransbankServices.xml:~220-232) — corrected noun (the draft's confirmTransaction#Webpay does not exist)
+    # POS payment creators RELOCATED to moit-erp (ticket 103902 C1a): moit.erp.pos.SaleServices.add#Payment /
+    #   add#PrePayment (Pi* via add#OrderPartPayment) are the primary POS Payment writers, but they now live in
+    #   moit-erp (a DOWNSTREAM component that depends-on MoquiChile). Recording them as prose — a MoquiChile
+    #   contract may not gate-reference a moit-erp writer (its noun no longer resolves in MoquiChile's own
+    #   service/, and an upstream contract may not depend on a downstream artifact). moit-erp's own POS/DTE
+    #   contracts (e.g. till-shift-document-status-type) hold those writers in their gated blocks.
     # Seed (not a service, but authoritative writer of the enum rows):
     #   data/ACADteData.xml lines 52-54  -> PiLetra / PiPersonalCheckDate / PiCompanyCheckDate
 

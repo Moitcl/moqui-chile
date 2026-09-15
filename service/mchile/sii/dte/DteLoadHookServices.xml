@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <!-- DTE-load seam (ticket 103902): MoquiChile-owned dispatcher that inverts the upward dependency
+         on moit-erp's purchase-order creation. When loading a received DTE with no backing invoice,
+         DteLoadServices delegates order/invoice creation to this hook; the real implementation is
+         resolved at runtime from moqui.service.ServiceRegister (keyed by serviceRegisterId). The ERP
+         layer registers the real purchase-creation impl via seed data. When no implementation is
+         registered (a MoquiChile-only deploy) the hook no-ops and the fiscal document is created with
+         no backing order/invoice. -->
+
+    <service verb="create" noun="PurchaseForDteLoad">
+        <description>DTE-load seam: create the purchase order that backs a loaded received DTE.
+            Resolves the real implementation from ServiceRegister (mchile.dte.createPurchaseForDteLoad);
+            no-op default leaves orderId null so the caller skips invoice creation.</description>
+        <in-parameters>
+            <parameter name="vendorPartyId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="orderId"/>
+            <parameter name="orderPartSeqId"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.dte.createPurchaseForDteLoad"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: leave orderId null -->
+                <log level="info" message="No purchase-creation hook registered for DTE load; skipping order/invoice creation (fiscal doc will have no backing order)."/>
+            </else></if>
+        </actions>
+    </service>
+
+</services>
