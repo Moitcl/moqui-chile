@@ -11,7 +11,7 @@ import spock.lang.Unroll
 /* Data-contract test for `till-shift-lifecycle-status`
    (MoquiChile/.agent-os/contracts/till-shift-lifecycle-status.yml).
 
-   Invariant: every moitutils.TillShift.statusId is one of the four seeded StatusItems of StatusType
+   Invariant: every moit.erp.till.TillShift.statusId is one of the four seeded StatusItems of StatusType
    'TillShift' (TillShiftPlanned / TillShiftOpen / TillShiftClosing / TillShiftClosed) and only advances
    along the seeded StatusFlowTransition edges, driven by the canonical writers:
      - open#Till   -> creates a TillShiftOpen shift, and REFUSES a 2nd open shift for the same
@@ -167,13 +167,13 @@ class TillShiftLifecycleContractTests extends Specification {
         if (ec.message.hasError()) throw new RuntimeException("create#Till failed: ${ec.message.getErrorsString()}")
         String tillSeqId = till?.tillSeqId
         if (tillSeqId == null) {
-            def tillRow = ec.entity.find('moitutils.Till').condition('productStoreId', productStoreId).one()
+            def tillRow = ec.entity.find('moit.erp.till.Till').condition('productStoreId', productStoreId).one()
             tillSeqId = tillRow?.tillSeqId
         }
         assert tillSeqId != null
 
         ec.message.clearAll()
-        ec.service.sync().name('create#moitutils.ProductStorePaymentGlAccount')
+        ec.service.sync().name('create#moit.erp.store.ProductStorePaymentGlAccount')
                 .parameters([productStoreId: productStoreId, paymentInstrumentEnumId: 'PiCash',
                              glAccountId: glAccountId]).call()
         if (ec.message.hasError()) throw new RuntimeException("create#ProductStorePaymentGlAccount failed: ${ec.message.getErrorsString()}")
@@ -199,7 +199,7 @@ class TillShiftLifecycleContractTests extends Specification {
         assert finAccountId != null
 
         ec.message.clearAll()
-        def shift = ec.service.sync().name('create#moitutils.TillShift')
+        def shift = ec.service.sync().name('create#moit.erp.till.TillShift')
                 .parameters([productStoreId: fx.productStoreId, tillSeqId: fx.tillSeqId, statusId: statusId,
                              openBalance: 0.0, finAccountId: finAccountId]).call()
         if (ec.message.hasError()) throw new RuntimeException("create#TillShift failed: ${ec.message.getErrorsString()}")
@@ -236,7 +236,7 @@ class TillShiftLifecycleContractTests extends Specification {
     }
 
     private String statusOf(String tillShiftId) {
-        return ec.entity.find('moitutils.TillShift').condition('tillShiftId', tillShiftId).one()?.statusId
+        return ec.entity.find('moit.erp.till.TillShift').condition('tillShiftId', tillShiftId).one()?.statusId
     }
 
     // ── INVARIANT status-in-seeded-set ───────────────────────────────────────────────────────────────
@@ -250,7 +250,7 @@ class TillShiftLifecycleContractTests extends Specification {
         seededItems.toSorted() == SEEDED_STATUSES.toSorted()
 
         and: "every persisted TillShift.statusId is one of the seeded set"
-        def rows = ec.entity.find('moitutils.TillShift').selectField('statusId').list()
+        def rows = ec.entity.find('moit.erp.till.TillShift').selectField('statusId').list()
         rows.every { it.statusId in SEEDED_STATUSES }
     }
 

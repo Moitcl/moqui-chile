@@ -322,7 +322,7 @@ Reconcile the two divergent constituye-venta lists and the FindDTE/EmittedDTE li
 
 ## till-shift-lifecycle-status (domain-invariant) — CONFIRMED, severity: medium
 
-**Concept**: POS cash-drawer shift lifecycle on `moitutils.TillShift.statusId`
+**Concept**: POS cash-drawer shift lifecycle on `moit.erp.till.TillShift.statusId`
 (`TillShiftPlanned -> TillShiftOpen -> TillShiftClosing -> TillShiftClosed`),
 the POS sellability gate. Distinct from all 13 existing (DTE/RUT/CAF) contracts.
 
@@ -348,7 +348,7 @@ the POS sellability gate. Distinct from all 13 existing (DTE/RUT/CAF) contracts.
 
 ## till-shift-document-status-type (NEW, confirmed shared)
 
-**Concept**: POS `moitutils.TillShiftDocument` keyed by the composite `(statusId × documentTypeEnumId)` — statuses `{TsdCollectedAtTill, TsdDelivered, TsdPending, TsdMissing}` × types `{TsdtCheck, TsdtCardVoucher}` — driving till-closing counts and `tillReadyToClose`.
+**Concept**: POS `moit.erp.till.TillShiftDocument` keyed by the composite `(statusId × documentTypeEnumId)` — statuses `{TsdCollectedAtTill, TsdDelivered, TsdPending, TsdMissing}` × types `{TsdtCheck, TsdtCardVoucher}` — driving till-closing counts and `tillReadyToClose`.
 
 **Shared (writer ∧ reader) — verified**:
 - Writers (create at `TsdCollectedAtTill`): `add#Payment` `SaleServices.xml:180-188`; `add#PrePayment` `SaleServices.xml:272-280`. Status mutators: `update#DocumentStatus` `TillServices.xml:345-358`, `update#DocumentStatusBulk` `TillServices.xml:303-343` (anyStatus → IN list of the 4 statuses, `:320-336`).
@@ -1397,7 +1397,7 @@ are **latent FK-failure bugs on the till-close path**, not silent mis-posting. T
 canonical bare-code→`CL-`PK read + a Spock check that every GL id Till references resolves. Also flagged: the
 seed's own `PaymentInstrumentGlAccount` rows mix shapes (`CL-110101000` vs bare `111100000`/`251000000`).
 The one Till posting that DOES resolve is `open#Till`'s `postToGlAccountId` via
-`moitutils.ProductStorePaymentGlAccount` (covered by the enforced moit-utils
+`moit.erp.store.ProductStorePaymentGlAccount` (covered by the enforced moit-utils
 `productstore-payment-glaccount-mapping`). → `till-ledger-gl-account-id-shape.yml`.
 
 ## holiday-category-taxonomy-id (domain-invariant) — NEW, severity HIGH (real bug)

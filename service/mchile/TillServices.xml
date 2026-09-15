@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillSeqId"/>
         </out-parameters>
         <actions>
-            <entity-make-value entity-name="moitutils.Till" value-field="till" map="context"/>
+            <entity-make-value entity-name="moit.erp.till.Till" value-field="till" map="context"/>
             <entity-sequenced-id-secondary value-field="till"/>
             <entity-create value-field="till"/>
         </actions>
@@ -58,10 +58,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="initialDeposit" type="BigDecimal"/>
         </in-parameters>
         <out-parameters>
-            <auto-parameters entity-name="moitutils.TillShift"/>
+            <auto-parameters entity-name="moit.erp.till.TillShift"/>
         </out-parameters>
         <actions>
-            <entity-find entity-name="moitutils.TillShift" list="existingOpenShifts">
+            <entity-find entity-name="moit.erp.till.TillShift" list="existingOpenShifts">
                 <econdition field-name="productStoreId" from="productStoreId"/>
                 <econdition field-name="tillSeqId" from="tillSeqId"/>
                 <econdition field-name="statusId" value="TillShiftOpen"/>
@@ -69,10 +69,10 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="existingOpenShifts.size() > 0">
                 <return error="true" message="Till ${productStoreId}-${tillSeqId} is already open, cannot open again"/>
             </if>
-            <entity-find-one entity-name="moitutils.Till" value-field="till"/>
+            <entity-find-one entity-name="moit.erp.till.Till" value-field="till"/>
             <entity-find-one entity-name="mantle.product.store.ProductStore" value-field="productStore"/>
             <set field="finAccountName" value="Caja ${tillSeqId}"/>
-            <entity-find entity-name="moitutils.ProductStorePaymentGlAccount" list="pspglaList">
+            <entity-find entity-name="moit.erp.store.ProductStorePaymentGlAccount" list="pspglaList">
                 <econdition field-name="productStoreId" from="productStoreId"/>
                 <econdition field-name="paymentInstrumentEnumId" value="PiCash"/>
             </entity-find>
@@ -82,11 +82,11 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="create#mantle.account.financial.FinancialAccount"
                           in-map="[finAccountTypeId:'TillAccount', statusId:'FaActive', fromDate:ec.user.nowTimestamp,
                                    finAccountName:finAccountName, ownerPartyId:ownerPartyId, postToGlAccountId:pspglaList.first.glAccountId, currencyUomId:productStore.defaultCurrencyUomId]" out-map="context"/>
-            <entity-find-one entity-name="moitutils.ProductStorePaymentGlAccount" value-field="psgla" auto-field-map="[productStoreId:productStoreId, paymentInstrumentEnumId:'PiCash']"/>
+            <entity-find-one entity-name="moit.erp.store.ProductStorePaymentGlAccount" value-field="psgla" auto-field-map="[productStoreId:productStoreId, paymentInstrumentEnumId:'PiCash']"/>
             <if condition="psgla == null || psgla.glAccountId == null">
                 <return error="true" message="Undefined ProductStorePaymentGlAccount for productStore ${productStoreId} and payment instrument PiCash"/>
             </if>
-            <service-call name="create#moitutils.TillShift" in-map="context+ [openBalance:initialDeposit, fromDate:ec.user.nowTimestamp, statusId:'TillShiftOpen', finAccountId:finAccountId]" out-map="context"/>
+            <service-call name="create#moit.erp.till.TillShift" in-map="context+ [openBalance:initialDeposit, fromDate:ec.user.nowTimestamp, statusId:'TillShiftOpen', finAccountId:finAccountId]" out-map="context"/>
             <service-call name="mchile.TillServices.post#TillTransaction"
                           in-map="context+[amount:initialDeposit, direction:'D', description:ec.l10n.localize('Opening Till')]"/>
             <service-call name="update#mantle.account.financial.FinancialAccount"
@@ -107,12 +107,12 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <if condition="tillShiftId != null">
-                <entity-find-one entity-name="moitutils.TillShiftDetail" value-field="tillShift"/>
+                <entity-find-one entity-name="moit.erp.till.TillShiftDetail" value-field="tillShift"/>
                 <if condition="tillShift == null">
                     <return error="true" message="Cannot find tillShift ${tillShiftId}"/>
                 </if>
             </if>
-            <entity-find entity-name="moitutils.TillShiftDetail" list="tillShifts" limit="1">
+            <entity-find entity-name="moit.erp.till.TillShiftDetail" list="tillShifts" limit="1">
                 <econdition field-name="productStoreId" from="productStoreId"/>
                 <econdition field-name="tillSeqId" from="tillSeqId"/>
                 <order-by field-name="-fromDate"/>
@@ -135,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillShiftId" required="true"/>
         </in-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift" for-update="true"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift" for-update="true"/>
             <if condition="tillShift == null">
                 <return error="true" message="TillShift ${tillShiftId} not found"/>
             </if>
@@ -145,7 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="productStoreId" from="tillShift.productStoreId"/>
             <entity-find-one entity-name="mantle.product.store.ProductStore" value-field="ps"/>
             <set field="tillSeqId" from="tillShift.tillSeqId"/>
-            <entity-find-one entity-name="moitutils.Till" value-field="till"/>
+            <entity-find-one entity-name="moit.erp.till.Till" value-field="till"/>
             <set field="finAccountId" from="tillShift.finAccountId"/>
             <entity-find-one value-field="fa" entity-name="mantle.account.financial.FinancialAccount"/>
             <if condition="fa.actualBalance != tillShift.closeBalanceExpected">
@@ -205,9 +205,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="closingConfirmation"/>
         </out-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift"/>
             <entity-find-one entity-name="mantle.account.financial.FinancialAccount" value-field="tillFinAccount" auto-field-map="tillShift"/>
-            <entity-find entity-name="moitutils.TillShiftDocument" list="tillShiftDocuments">
+            <entity-find entity-name="moit.erp.till.TillShiftDocument" list="tillShiftDocuments">
                 <econdition field-name="tillShiftId" from="tillShift.tillShiftId"/>
             </entity-find>
             <script>
@@ -276,8 +276,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters></out-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift"/>
-            <entity-find-one entity-name="moitutils.Till" value-field="till" auto-field-map="tillShift"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift"/>
+            <entity-find-one entity-name="moit.erp.till.Till" value-field="till" auto-field-map="tillShift"/>
             <set field="finAccountId" from="tillShift.finAccountId"/>
             <entity-find-one entity-name="mantle.account.financial.FinancialAccount" value-field="fa"/>
             <entity-find-one entity-name="mantle.product.store.ProductStore" value-field="ps" auto-field-map="tillShift"/>
@@ -332,7 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillShiftId"/>
         </out-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift"/>
             <if condition="tillShift == null">
                 <return error="true" message="Could not find tillShift ${tillShiftId}"/>
             </if>
@@ -351,7 +351,7 @@ along with this software (see the LICENSE.md file). If not, see
                     else
                         statusCondition = [statusId:fromStatusId]
             ]]></script>
-            <entity-find entity-name="moitutils.TillShiftDocument" for-update="true" list="tsds">
+            <entity-find entity-name="moit.erp.till.TillShiftDocument" for-update="true" list="tsds">
                 <econdition field-name="tillShiftId" from="tillShiftId"/>
                 <econdition field-name="documentTypeEnumId" from="documentTypeEnumId"/>
                 <econdition-object field="statusCondition"/>
@@ -373,7 +373,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillShiftId"/>
         </out-parameters>
         <actions>
-            <entity-find-one value-field="tsd" entity-name="moitutils.TillShiftDocument" for-update="true"/>
+            <entity-find-one value-field="tsd" entity-name="moit.erp.till.TillShiftDocument" for-update="true"/>
             <set field="tsd.statusId" from="statusId"/>
             <entity-update value-field="tsd"/>
         </actions>
@@ -388,7 +388,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillShiftId"/>
         </out-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift" for-update="true"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift" for-update="true"/>
             <set field="productStoreId" from="tillShift.productStoreId"/>
             <set field="tillSeqId" from="tillShift.tillSeqId"/>
             <if condition="tillShift.statusId == 'TillShiftClosed'">
@@ -404,7 +404,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillShiftId" required="true"/>
         </in-parameters>
         <actions>
-            <entity-find-one entity-name="moitutils.TillShift" value-field="tillShift"/>
+            <entity-find-one entity-name="moit.erp.till.TillShift" value-field="tillShift"/>
             <if condition="tillShift == null">
                 <return error="true" message="Till shift ${tillShiftId} was not found"/>
             </if>
@@ -423,14 +423,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="tillSeqId"/>
         </out-parameters>
         <actions>
-            <entity-find-one value-field="tillShift" entity-name="moitutils.TillShift" for-update="true"/>
+            <entity-find-one value-field="tillShift" entity-name="moit.erp.till.TillShift" for-update="true"/>
             <entity-find-one value-field="fa" entity-name="mantle.account.financial.FinancialAccount" for-update="true" auto-field-map="tillShift"/>
             <if condition="tillShift.statusId != 'TillShiftOpen'">
                 <return error="true" message="Cannot stop till shift ${tillShiftId} in status ${tillShift.statusId}"/>
             </if>
             <set field="productStoreId" from="tillShift.productStoreId"/>
             <set field="tillSeqId" from="tillShift.tillSeqId"/>
-            <entity-find-one value-field="till" entity-name="moitutils.TillShiftDetail"/>
+            <entity-find-one value-field="till" entity-name="moit.erp.till.TillShiftDetail"/>
             <set field="tillShift.statusId" value="TillShiftClosing"/>
             <set field="tillShift.closeBalanceExpected" from="till.actualBalance"/>
             <entity-update value-field="tillShift"/>
@@ -443,8 +443,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="tillInfoList" type="List"><parameter name="tillInfo" type="Map">
-                <auto-parameters entity-name="moitutils.Till"/>
-                <auto-parameters entity-name="moitutils.TillShift">
+                <auto-parameters entity-name="moit.erp.till.Till"/>
+                <auto-parameters entity-name="moit.erp.till.TillShift">
                     <exclude field-name="productStoreId"/>
                     <exclude field-name="tillSeqId"/>
                 </auto-parameters>
@@ -452,11 +452,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="tillInfoList" from="[]"/>
-            <entity-find entity-name="moitutils.Till" list="tills">
+            <entity-find entity-name="moit.erp.till.Till" list="tills">
                 <econdition field-name="productStoreId" ignore-if-empty="true"/>
             </entity-find>
             <iterate list="tills" entry="till">
-                <entity-find entity-name="moitutils.TillShiftDetail" limit="1" list="shifts">
+                <entity-find entity-name="moit.erp.till.TillShiftDetail" limit="1" list="shifts">
                     <econdition field-name="productStoreId"/>
                     <econdition field-name="tillSeqId" from="till.tillSeqId"/>
                     <econdition field-name="statusId" value="TillShiftOpen"/>

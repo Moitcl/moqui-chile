@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory
  * Enforcement Spock class for the `till-shift-document-status-type` data contract
  * (MoquiChile/.agent-os/contracts/till-shift-document-status-type.yml).
  *
- * Contract: a POS TillShiftDocument (moitutils.TillShiftDocument) is the composite
+ * Contract: a POS TillShiftDocument (moit.erp.till.TillShiftDocument) is the composite
  * (statusId x documentTypeEnumId):
  *   statusId          in {TsdCollectedAtTill, TsdDelivered, TsdPending, TsdMissing}  (StatusType  TillShiftDocument)
  *   documentTypeEnumId in {TsdtCheck, TsdtCardVoucher}                               (EnumerationType TillShiftDocumentType)
@@ -25,8 +25,8 @@ import org.slf4j.LoggerFactory
  * therefore proven POSITIVELY: all 8 VALID cells are created and each is counted into exactly its bucket
  * (nothing falls through the switch default). We do NOT try to inject an invalid pair (DB-enforced).
  *
- * Fixture strategy: get#TillClosingInfo only needs a moitutils.TillShift row (PK tillShiftId, auto-seq)
- * plus moitutils.TillShiftDocument rows pointing at it. We create#moitutils.TillShift DIRECTLY with the
+ * Fixture strategy: get#TillClosingInfo only needs a moit.erp.till.TillShift row (PK tillShiftId, auto-seq)
+ * plus moit.erp.till.TillShiftDocument rows pointing at it. We create#moit.erp.till.TillShift DIRECTLY with the
  * desired statusId / closeBalanceCounted — far cleaner than open#Till, which would require the full
  * ledger/chart-of-accounts fixture (GlAccount, ProductStore, Till, FinancialAccount, AcctgTrans). For
  * tillReadyToClose to be meaningful the reader requires (TillServices.xml:238-241):
@@ -95,7 +95,7 @@ class TillShiftDocumentContractTests extends Specification {
     }
 
     /**
-     * Creates a moitutils.TillShift row with the given status / counted balance and returns its tillShiftId.
+     * Creates a moit.erp.till.TillShift row with the given status / counted balance and returns its tillShiftId.
      * tillShiftId is auto-sequenced (single-pk) so it is returned directly as an out-param.
      */
     private String createTillShift(String statusId, BigDecimal closeBalanceCounted) {
@@ -105,7 +105,7 @@ class TillShiftDocumentContractTests extends Specification {
             params.closeBalanceCounted = closeBalanceCounted
             params.closeBalanceExpected = closeBalanceCounted
         }
-        def res = ec.service.sync().name("create#moitutils.TillShift").parameters(params).call()
+        def res = ec.service.sync().name("create#moit.erp.till.TillShift").parameters(params).call()
         if (ec.message.hasError()) throw new RuntimeException("create#TillShift failed: ${ec.message.getErrorsString()}")
         String tillShiftId = res?.tillShiftId
         assert tillShiftId != null
@@ -117,10 +117,10 @@ class TillShiftDocumentContractTests extends Specification {
     // value was 42 chars and overflowed the column).
     private int docRefCounter = 0
 
-    /** Creates one moitutils.TillShiftDocument for the given shift / status / type. */
+    /** Creates one moit.erp.till.TillShiftDocument for the given shift / status / type. */
     private void createDoc(String tillShiftId, String statusId, String documentTypeEnumId) {
         ec.message.clearAll()
-        ec.service.sync().name("create#moitutils.TillShiftDocument")
+        ec.service.sync().name("create#moit.erp.till.TillShiftDocument")
                 .parameters([tillShiftId: tillShiftId, statusId: statusId,
                              documentTypeEnumId: documentTypeEnumId,
                              documentRefNum: "REF${docRefCounter++}"]).call()
@@ -139,7 +139,7 @@ class TillShiftDocumentContractTests extends Specification {
         seededIds == (STATUS_DOMAIN as Set)
 
         when: "every persisted TillShiftDocument is inspected"
-        def offenders = ec.entity.find("moitutils.TillShiftDocument")
+        def offenders = ec.entity.find("moit.erp.till.TillShiftDocument")
                 .condition("statusId", "not-in", STATUS_DOMAIN).list()
 
         then: "no row carries a statusId outside the contract domain"
@@ -158,7 +158,7 @@ class TillShiftDocumentContractTests extends Specification {
         seededIds == (TYPE_DOMAIN as Set)
 
         when: "every persisted TillShiftDocument is inspected"
-        def offenders = ec.entity.find("moitutils.TillShiftDocument")
+        def offenders = ec.entity.find("moit.erp.till.TillShiftDocument")
                 .condition("documentTypeEnumId", "not-in", TYPE_DOMAIN).list()
 
         then: "no row carries a documentTypeEnumId outside the contract domain"
