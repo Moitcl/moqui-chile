@@ -3,7 +3,7 @@
 # per-(party, DTE-type) threshold/quantity/rate-limit policy that drives automatic CAF fetching;
 # mchile.dte.CafAutoRequestLog (DteEntities.xml:1792-1828) is its append-only audit trail. The scanner
 # run#CafAutoRequest reads active configs, enforces the minimumHoursBetweenFetches rate limit against
-# lastAutoFetchDate, and triggers a fetch when available folios < minimumThreshold. Distinct from
+# lastAutoFetchDate, and triggers a fetch when available folios <= minimumThreshold. Distinct from
 # caf-available-folio-read (which is the computed folio-remaining read this policy *consumes*). All
 # confirmed in MoquiChile.
 
@@ -18,11 +18,16 @@ invariant: >
   Only mchile.dte.CafAutoRequest rows with isActive == 'Y' are scanned by run#CafAutoRequest. For each
   active config, an auto-fetch is triggered iff (a) the rate limit is satisfied —
   lastAutoFetchDate is null OR (now - lastAutoFetchDate) >= minimumHoursBetweenFetches hours — AND
-  (b) the current available folios (from caf-available-folio-read / check#FolioAvailability) <
+  (b) the current available folios (from caf-available-folio-read / check#FolioAvailability) <=
   minimumThreshold. Every triggered attempt MUST create exactly one mchile.dte.CafAutoRequestLog row
   (with requestStartTime, availableFoliosBefore, thresholdAtRequest), and on success MUST advance the
   config's lastAutoFetchDate. minimumThreshold, fetchQuantity and minimumHoursBetweenFetches are
   not-null; minimumHoursBetweenFetches defaults to 6 and isActive defaults to 'Y'.
+  Integrity gate: check#FolioAvailability measures availability as the count of issuable Ftd-NotIssued
+  placeholder rows and verifies the per-CAF invariant totalPlaceholderCount (by shared RUT) ==
+  (hasta - desde + 1). If any active CAF fails it (folios unaccounted for — e.g. a failed fetch left an
+  active CAF with missing placeholder rows), the availability figure is untrustworthy: run#CafAutoRequest
+  does NOT auto-fetch that config, sets actionTaken=INTEGRITY_ERROR and records an error instead.
 canonical_read:
   type: finder-service
   name: mchile.sii.dte.DteCafAutoRequestServices.get#CafAutoRequestConfig   # single-config read by (partyId, fiscalTaxDocumentTypeEnumId); the canonical programmatic read point
@@ -47,7 +52,7 @@ invariants:
     assert: A config whose lastAutoFetchDate is within minimumHoursBetweenFetches of now is RATE_LIMITED and triggers no fetch; once the window elapses it becomes eligible.
     test: CafAutoRequestConfigContractTests#rateLimitHonored   # PROPOSED
   - id: threshold-triggers-fetch
-    assert: A fetch is triggered iff current available folios < minimumThreshold (FETCH_TRIGGERED) and skipped otherwise (NO_ACTION_NEEDED).
+    assert: A fetch is triggered iff current available folios <= minimumThreshold (FETCH_TRIGGERED) and skipped otherwise (NO_ACTION_NEEDED).
     test: CafAutoRequestConfigContractTests#thresholdTriggersFetch   # PROPOSED
   - id: every-attempt-logged
     assert: Each triggered (non-dry-run) attempt creates exactly one CafAutoRequestLog with requestStartTime/availableFoliosBefore/thresholdAtRequest, and a successful fetch advances the config's lastAutoFetchDate.
