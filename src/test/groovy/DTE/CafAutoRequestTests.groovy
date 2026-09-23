@@ -738,8 +738,8 @@ class CafAutoRequestTests extends Specification {
 
         where:
         available | threshold | shouldTrigger
-        50        | 20        | false          // 50 >= 20, no action needed
-        20        | 20        | false          // 20 >= 20, no action needed
+        50        | 20        | false          // 50 > 20, no action needed
+        20        | 20        | true           // 20 <= 20, equality now triggers (ticket 103953; was NO_ACTION under strict <)
         19        | 20        | true           // 19 < 20, should trigger
         5         | 10        | true           // 5 < 10, should trigger
         0         | 5         | true           // 0 < 5, should trigger

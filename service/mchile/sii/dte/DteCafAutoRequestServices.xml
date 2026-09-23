@@ -22,6 +22,8 @@
                 <description>List of maps with per-CAF details: cafId, totalAmount, usedFolios, availableFolios, isExpired</description>
             </parameter>
             <parameter name="hasExpiredCafs" type="Boolean"><description>True if there are expired CAFs that should be cleaned up</description></parameter>
+            <parameter name="hasIntegrityError" type="Boolean"><description>True if any active CAF has folios unaccounted for (placeholder rows missing); availability is untrustworthy</description></parameter>
+            <parameter name="integrityErrorList" type="List"><description>List of maps describing each CAF that failed the placeholder-coverage invariant</description></parameter>
             <parameter name="calculationTimestamp" type="Timestamp"><description>When this calculation was performed</description></parameter>
         </out-parameters>
         <actions>
@@ -37,6 +39,8 @@
             <set field="activeCafCount" value="0" type="Integer"/>
             <set field="folioBreakdownList" from="[]"/>
             <set field="hasExpiredCafs" value="false" type="Boolean"/>
+            <set field="hasIntegrityError" value="false" type="Boolean"/>
+            <set field="integrityErrorList" from="[]"/>
 
             <!-- Log service start -->
             <log message="Calculating folio availability for party ${partyId}, document type ${fiscalTaxDocumentTypeEnumId}"/>
@@ -65,20 +69,41 @@
                 <!-- Only process active, non-expired CAFs for availability calculation -->
                 <if condition="isActive &amp;&amp; !isExpired"><then>
                         <set field="activeCafCount" from="activeCafCount + 1"/>
-                        <entity-find-count entity-name="mchile.dte.FiscalTaxDocument" count-field="usedFoliosCount">
-                            <econdition field-name="issuerPartyId" from="partyId"/>
+                        <!-- Count issuable folios directly (Ftd-NotIssued placeholder rows), mirroring get#Folio.
+                             These rows always live under the CAF's own issuerPartyId (created by load#CafInternal),
+                             so counting them is robust to where consumption is recorded (sibling/descendant parties). -->
+                        <entity-find-count entity-name="mchile.dte.FiscalTaxDocument" count-field="notIssuedCount">
+                            <econdition field-name="issuerPartyId" from="caf.issuerPartyId"/>
                             <econdition field-name="fiscalTaxDocumentTypeEnumId" from="fiscalTaxDocumentTypeEnumId"/>
                             <econdition field-name="fiscalTaxDocumentNumber" operator="greater-equals" from="caf.desde"/>
                             <econdition field-name="fiscalTaxDocumentNumber" operator="less-equals" from="caf.hasta"/>
-                            <econdition field-name="statusId" operator="not-equals" value="Ftd-NotIssued"/>
+                            <econdition field-name="statusId" value="Ftd-NotIssued"/>
                         </entity-find-count>
-                        <set field="availableFolios" from="totalAmount - usedFoliosCount"/>
-                        <if condition="availableFolios &lt; 0">
-                            <log level="warn" message="CAF ${caf.cafId} has negative available folios (${availableFolios}). Total range: ${totalAmount}, Used: ${usedFoliosCount}"/>
-                            <set field="availableFolios" value="0"/>
+                        <set field="availableFolios" from="notIssuedCount"/>
+                        <!-- Integrity invariant: every folio number in the CAF range must have exactly one placeholder row.
+                             Counted by shared RUT (issuerPartyIdValue) so it is robust to get#Folio rebinding a consumed
+                             placeholder's issuerPartyId to the descendant/sibling issuer; folio numbers are unique per
+                             (RUT, type), so this exactly matches the CAF range. Only verifiable when the CAF's RUT is
+                             known (load#CafInternal always sets it in production); when absent, integrity is left
+                             unchecked and totalPlaceholderCount defaults to the full range so the breakdown stays sane.
+                             A mismatch means folios are unaccounted for (e.g. a failed fetch left activo=true with no
+                             rows) — the availability count is untrustworthy, so this is a HARD integrity error. -->
+                        <set field="totalPlaceholderCount" from="totalAmount" type="Integer"/>
+                        <if condition="caf.rut">
+                            <entity-find-count entity-name="mchile.dte.FiscalTaxDocument" count-field="totalPlaceholderCount">
+                                <econdition field-name="issuerPartyIdValue" from="caf.rut"/>
+                                <econdition field-name="fiscalTaxDocumentTypeEnumId" from="fiscalTaxDocumentTypeEnumId"/>
+                                <econdition field-name="fiscalTaxDocumentNumber" operator="greater-equals" from="caf.desde"/>
+                                <econdition field-name="fiscalTaxDocumentNumber" operator="less-equals" from="caf.hasta"/>
+                            </entity-find-count>
+                            <if condition="totalPlaceholderCount != totalAmount">
+                                <set field="hasIntegrityError" value="true" type="Boolean"/>
+                                <script>integrityErrorList.add([cafId:caf.cafId, rut:caf.rut, issuerPartyId:caf.issuerPartyId, totalAmount:totalAmount, totalPlaceholderCount:totalPlaceholderCount, notIssuedCount:notIssuedCount])</script>
+                                <log level="warn" message="CAF ${caf.cafId} folios unaccounted for — placeholder rows missing: totalAmount=${totalAmount} but totalPlaceholderCount=${totalPlaceholderCount} (notIssuedCount=${notIssuedCount}, rut=${caf.rut})."/>
+                            </if>
                         </if>
                         <set field="totalAvailableFolios" from="totalAvailableFolios + availableFolios"/>
-                        <set field="cafBreakdown" from="[cafId:caf.cafId, totalAmount:totalAmount, usedFolios:usedFoliosCount, availableFolios:availableFolios, isExpired:false,
+                        <set field="cafBreakdown" from="[cafId:caf.cafId, totalAmount:totalAmount, usedFolios:(totalPlaceholderCount - notIssuedCount), availableFolios:notIssuedCount, isExpired:false,
                                         isActive:true, rangeStart:caf.desde, rangeEnd:caf.hasta, fechaAutorizacion:caf.fechaAutorizacion]"/>
                         <script>folioBreakdownList.add(cafBreakdown)</script>
                 </then><else>
@@ -194,39 +219,50 @@
 
                     <log message="Party ${partyId}, document type ${documentType}: ${currentAvailable} available folios, threshold: ${threshold}"/>
 
-                    <!-- Check if threshold is breached -->
-                    <if condition="currentAvailable &lt; threshold"><then>
-                        <set field="configResult.actionTaken" value="FETCH_TRIGGERED"/>
-
-                        <if condition="!dryRun"><then>
-                            <!-- Call process single configuration service for actual CAF fetching -->
-                            <service-call name="mchile.sii.dte.DteCafAutoRequestServices.process#CafAutoRequest" out-map="fetchResult"
-                                          in-map="[partyId:partyId, fiscalTaxDocumentTypeEnumId:documentType, fetchQuantity:fetchQuantity,
-                                                               currentAvailable:currentAvailable, threshold:threshold]"/>
-
-                            <!-- Update counters and results based on fetch success -->
-                            <if condition="fetchResult.fetchSuccessful">
-                                <set field="requestsTriggered" from="requestsTriggered + 1"/>
-                            </if>
-
-                            <!-- Update config result with fetch results -->
-                            <set field="configResult.fetchSuccessful" from="fetchResult.fetchSuccessful"/>
-                            <set field="configResult.newCafId" from="fetchResult.newCafId"/>
-                            <set field="configResult.availableAfterFetch" from="fetchResult.availableAfterFetch"/>
-                            <if condition="fetchResult.errorMessage">
-                                <set field="configResult.errorMessage" from="fetchResult.errorMessage"/>
-                                <script>errorList.add("Failed to fetch CAF for party " + partyId + ", document type " + documentType + ": " + fetchResult.errorMessage)</script>
-                            </if>
-                        </then><else>
-                            <!-- Dry run mode -->
-                            <set field="configResult.fetchSuccessful" value="true" type="Boolean"/>
-                            <set field="configResult.dryRunNote" value="Would have triggered CAF fetch (dry run mode)"/>
-                            <log message="DRY RUN: Would trigger CAF fetch for party ${partyId}, document type ${documentType}"/>
-                        </else></if>
+                    <!-- Refuse to auto-request when folios are unaccounted for: the availability number is untrustworthy -->
+                    <if condition="availabilityResult.hasIntegrityError"><then>
+                        <set field="configResult.actionTaken" value="INTEGRITY_ERROR"/>
+                        <set field="configResult.integrityErrorList" from="availabilityResult.integrityErrorList"/>
+                        <script>
+                            def offendingCafIds = (availabilityResult.integrityErrorList ?: []).collect { it.cafId }.join(", ")
+                            errorList.add("Integrity error for party " + partyId + ", document type " + documentType + ": folios unaccounted for in CAF(s) " + offendingCafIds + " — auto-request skipped")
+                        </script>
+                        <log level="warn" message="Skipping auto-request for party ${partyId}, document type ${documentType}: folio integrity error (availability untrustworthy)"/>
                     </then><else>
-                        <!-- No action needed -->
-                        <set field="configResult.actionTaken" value="NO_ACTION_NEEDED"/>
-                        <log message="No action needed for party ${partyId}, document type ${documentType}: ${currentAvailable} >= ${threshold}"/>
+                        <!-- Check if threshold is breached -->
+                        <if condition="currentAvailable &lt;= threshold"><then>
+                            <set field="configResult.actionTaken" value="FETCH_TRIGGERED"/>
+
+                            <if condition="!dryRun"><then>
+                                <!-- Call process single configuration service for actual CAF fetching -->
+                                <service-call name="mchile.sii.dte.DteCafAutoRequestServices.process#CafAutoRequest" out-map="fetchResult"
+                                              in-map="[partyId:partyId, fiscalTaxDocumentTypeEnumId:documentType, fetchQuantity:fetchQuantity,
+                                                                   currentAvailable:currentAvailable, threshold:threshold]"/>
+
+                                <!-- Update counters and results based on fetch success -->
+                                <if condition="fetchResult.fetchSuccessful">
+                                    <set field="requestsTriggered" from="requestsTriggered + 1"/>
+                                </if>
+
+                                <!-- Update config result with fetch results -->
+                                <set field="configResult.fetchSuccessful" from="fetchResult.fetchSuccessful"/>
+                                <set field="configResult.newCafId" from="fetchResult.newCafId"/>
+                                <set field="configResult.availableAfterFetch" from="fetchResult.availableAfterFetch"/>
+                                <if condition="fetchResult.errorMessage">
+                                    <set field="configResult.errorMessage" from="fetchResult.errorMessage"/>
+                                    <script>errorList.add("Failed to fetch CAF for party " + partyId + ", document type " + documentType + ": " + fetchResult.errorMessage)</script>
+                                </if>
+                            </then><else>
+                                <!-- Dry run mode -->
+                                <set field="configResult.fetchSuccessful" value="true" type="Boolean"/>
+                                <set field="configResult.dryRunNote" value="Would have triggered CAF fetch (dry run mode)"/>
+                                <log message="DRY RUN: Would trigger CAF fetch for party ${partyId}, document type ${documentType}"/>
+                            </else></if>
+                        </then><else>
+                            <!-- No action needed -->
+                            <set field="configResult.actionTaken" value="NO_ACTION_NEEDED"/>
+                            <log message="No action needed for party ${partyId}, document type ${documentType}: ${currentAvailable} > ${threshold}"/>
+                        </else></if>
                     </else></if>
                 </then><else>
                     <!-- Rate limited -->
