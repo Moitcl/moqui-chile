@@ -617,6 +617,23 @@ class CafAutoRequestTests extends Specification {
                         privateKey: "test-private-key"
                 ]).call()
 
+        // Seed Ftdt-34 placeholder folios: createTestCaf only seeds the Ftdt-33 type, and availability
+        // now counts real Ftd-NotIssued rows, so the Ftdt-34 CAF needs its own folios to hold stock.
+        (1..50).each { folioNum ->
+            ec.service.sync().name("store#mchile.dte.FiscalTaxDocument")
+                    .parameters([
+                            fiscalTaxDocumentId: "${testDocumentType2.split('-')[1]}-${testIssuerPartyId.replace('-', '')}-${folioNum}",
+                            issuerPartyId: testIssuerPartyId,
+                            fiscalTaxDocumentTypeEnumId: testDocumentType2,
+                            fiscalTaxDocumentNumber: folioNum,
+                            statusId: "Ftd-NotIssued",
+                            issuerPartyIdValue: "13477571-8",
+                            sentAuthStatusId: "Ftd-NotSentAuth",
+                            sentRecStatusId: "Ftd-NotSentRec",
+                            issuerPartyIdTypeEnumId: "PtidNationalTaxId"
+                    ]).call()
+        }
+
         // Use up folios for Ftdt-33 to trigger auto-request
         (1..45).each { folioNum ->
             updateTestFiscalTaxDocument(folioNum, "Ftd-Issued")

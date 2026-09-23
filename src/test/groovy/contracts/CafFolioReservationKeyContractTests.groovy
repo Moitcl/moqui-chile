@@ -166,15 +166,19 @@ class CafFolioReservationKeyContractTests extends Specification {
                 .parameters([contentByteArray: cafBytes, filename: "rcg.xml", partyId: partyA,
                              activateCaf: true, skipFrmaValidation: true])
                 .disableAuthz().call()
-
-        then: "the load errors out (range not fully backed under party A)"
-        ec.message.hasError()
-
-        and: "no active CAF exists for party A (the single-transaction load rolled back)"
+        boolean loadFailed = ec.message.hasError()
+        // The failed single-transaction load marks the tx rollback-only; reset it before verifying so
+        // the count query below does not run inside the poisoned (rollback-only) transaction.
+        ec.message.clearAll()
+        if (ec.transaction.isTransactionInPlace()) ec.transaction.rollback("expected load failure", null)
+        ec.transaction.begin(null)
         long activeCafForA = ec.entity.find("mchile.dte.Caf")
                 .condition("issuerPartyId", partyA)
                 .condition("activo", "true")
                 .disableAuthz().count()
+
+        then: "the load is rejected and no active CAF exists for party A (the load rolled back)"
+        loadFailed
         activeCafForA == 0L
 
         cleanup:
