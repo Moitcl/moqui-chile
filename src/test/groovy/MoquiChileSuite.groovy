@@ -39,6 +39,7 @@ import org.moqui.Moqui
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
     DTE.DteConstituyeVentaGuardTests.class,              // Ticket 101726: duplicate-sale guard (guía Ftdt-52 constituye venta only with IndTraslado-1/9)
     DTE.CafAutoRequestTests.class,                       // CAF auto-request system testing
+    DTE.DteCafAutoRequestIntegrityTests.class,           // Ticket 103953: rollup-robust folio availability + phantom-CAF integrity guard + threshold-equality trigger
     DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
     DTE.CafFrmaValidationTests.class,                    // CAF registration: SII FRMA signature + key-pair validation, enforce/warn/off (ticket 101737)
     DTE.SiiTimbrajeMessageTests.class,                   // Ticket 103803: parse the real SII message from a rejected of_genera_folio page

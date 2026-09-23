@@ -124,6 +124,99 @@ class CafFolioReservationKeyContractTests extends Specification {
         ec.artifactExecution.enableEntityEca()
     }
 
+    def "loadCafInternalRangeConsistencyGuardBlocksSiblingSharedRutSkip"() {
+        // Ticket 103953: load#CafInternal (activateCaf=true) must NOT create/activate a CAF whose
+        // folio range is not fully backed by placeholder rows owned by the loading party. The
+        // failure mode: placeholder rows for the range already exist under a SIBLING party that
+        // shares the same RUT (the placeholder loop skips them, keyed on ${enumCode}-${rutNoDv}-${folio}),
+        // so party A would end up with an active-but-hollow CAF. The whole single-transaction load
+        // must roll back (no CAF created/activated for A).
+        given: "party A (loader, has the RUT) and sibling party B (same RUT), EECA disabled for the RUT-check EECAs"
+        ec.artifactExecution.disableEntityEca()
+        // 91234563: weights 2,3,4,5,6,7,2,3 from rightmost digit:
+        //   3*2 + 6*3 + 5*4 + 4*5 + 3*6 + 2*7 + 1*2 + 9*3 = 6+18+20+20+18+14+2+27 = 125; 125 mod 11 = 4; DV = 11-4 = 7.
+        String sharedRut = "91234563-7"
+        String rutNoDv = "91234563"
+        String partyA = "TEST-CAF-RCG-A"
+        String partyB = "TEST-CAF-RCG-B"
+        int desde = 500, hasta = 509 // 10 folios
+
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: partyA, partyTypeEnumId: 'PtyOrganization']).disableAuthz().call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification")
+                .parameters([partyId: partyA, partyIdTypeEnumId: 'PtidNationalTaxId', idValue: sharedRut]).disableAuthz().call()
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: partyB, partyTypeEnumId: 'PtyOrganization']).disableAuthz().call()
+
+        and: "sibling B already holds placeholder rows for the whole [500,509] range under the shared RUT"
+        (desde..hasta).each { folio ->
+            ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
+                    .parameters([fiscalTaxDocumentId: "33-${rutNoDv}-${folio}".toString(),
+                                 issuerPartyId: partyB, issuerPartyIdTypeEnumId: 'PtidNationalTaxId',
+                                 issuerPartyIdValue: sharedRut, fiscalTaxDocumentTypeEnumId: 'Ftdt-33',
+                                 fiscalTaxDocumentNumber: folio, statusId: 'Ftd-NotIssued'])
+                    .disableAuthz().call()
+        }
+
+        and: "a synthetic (non-SII) CAF XML for party A over the SAME [500,509] range"
+        byte[] cafBytes = buildSyntheticCaf(sharedRut, "Party A RCG", 33, desde, hasta)
+
+        when: "party A attempts to load+activate that CAF"
+        ec.service.sync().name("mchile.sii.dte.DteFolioServices.load#CafInternal")
+                .parameters([contentByteArray: cafBytes, filename: "rcg.xml", partyId: partyA,
+                             activateCaf: true, skipFrmaValidation: true])
+                .disableAuthz().call()
+        boolean loadFailed = ec.message.hasError()
+        // The failed single-transaction load marks the tx rollback-only; reset it before verifying so
+        // the count query below does not run inside the poisoned (rollback-only) transaction.
+        ec.message.clearAll()
+        if (ec.transaction.isTransactionInPlace()) ec.transaction.rollback("expected load failure", null)
+        ec.transaction.begin(null)
+        long activeCafForA = ec.entity.find("mchile.dte.Caf")
+                .condition("issuerPartyId", partyA)
+                .condition("activo", "true")
+                .disableAuthz().count()
+
+        then: "the load is rejected and no active CAF exists for party A (the load rolled back)"
+        loadFailed
+        activeCafForA == 0L
+
+        cleanup:
+        ec.message.clearAll()
+        ec.artifactExecution.enableEntityEca()
+    }
+
+    // Build a synthetic, non-SII CAF XML payload (same shape generate#TestCaf produces), so
+    // load#CafInternal can parse desde/hasta/RUT/type with skipFrmaValidation=true.
+    private byte[] buildSyntheticCaf(String rut, String razonSocial, int tipoDte, int desde, int hasta) {
+        def kpg = java.security.KeyPairGenerator.getInstance("RSA")
+        kpg.initialize(1024)
+        def kp = kpg.generateKeyPair()
+        def pub = (java.security.interfaces.RSAPublicKey) kp.getPublic()
+        def priv = (java.security.interfaces.RSAPrivateKey) kp.getPrivate()
+        String modulusB64 = Base64.encoder.encodeToString(pub.modulus.toByteArray())
+        String exponentB64 = Base64.encoder.encodeToString(pub.publicExponent.toByteArray())
+        String publicKeyPem = "-----BEGIN PUBLIC KEY-----\n" +
+                Base64.encoder.encodeToString(pub.encoded).replaceAll(".{64}", "\$0\n") + "\n-----END PUBLIC KEY-----\n"
+        String privateKeyPem = "-----BEGIN PRIVATE KEY-----\n" +
+                Base64.encoder.encodeToString(priv.encoded).replaceAll(".{64}", "\$0\n") + "\n-----END PRIVATE KEY-----\n"
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new Date())
+        String frmaB64 = Base64.encoder.encodeToString(("test-frma-" + System.currentTimeMillis()).bytes)
+        StringBuilder sb = new StringBuilder()
+        sb.append('<?xml version="1.0" encoding="ISO-8859-1"?>\n<AUTORIZACION>\n  <CAF version="1.0">\n    <DA>\n')
+        sb.append('      <RE>').append(rut).append('</RE>\n')
+        sb.append('      <RS>').append(razonSocial).append('</RS>\n')
+        sb.append('      <TD>').append(tipoDte).append('</TD>\n')
+        sb.append('      <RNG><D>').append(desde).append('</D><H>').append(hasta).append('</H></RNG>\n')
+        sb.append('      <FA>').append(today).append('</FA>\n')
+        sb.append('      <RSAPK><M>').append(modulusB64).append('</M><E>').append(exponentB64).append('</E></RSAPK>\n')
+        sb.append('      <IDK>100</IDK>\n    </DA>\n')
+        sb.append('    <FRMA algoritmo="SHA1withRSA">').append(frmaB64).append('</FRMA>\n  </CAF>\n')
+        sb.append('  <RSASK>').append(privateKeyPem).append('</RSASK>\n')
+        sb.append('  <RSAPUBK>').append(publicKeyPem).append('</RSAPUBK>\n</AUTORIZACION>\n')
+        return sb.toString().getBytes("ISO-8859-1")
+    }
+
     def "identityTupleIsUnique"() {
         given: "a placeholder occupying the identity-tuple (76543210-5, Ftdt-33, 300)"
         ec.artifactExecution.disableEntityEca()

@@ -617,6 +617,23 @@ class CafAutoRequestTests extends Specification {
                         privateKey: "test-private-key"
                 ]).call()
 
+        // Seed Ftdt-34 placeholder folios: createTestCaf only seeds the Ftdt-33 type, and availability
+        // now counts real Ftd-NotIssued rows, so the Ftdt-34 CAF needs its own folios to hold stock.
+        (1..50).each { folioNum ->
+            ec.service.sync().name("store#mchile.dte.FiscalTaxDocument")
+                    .parameters([
+                            fiscalTaxDocumentId: "${testDocumentType2.split('-')[1]}-${testIssuerPartyId.replace('-', '')}-${folioNum}",
+                            issuerPartyId: testIssuerPartyId,
+                            fiscalTaxDocumentTypeEnumId: testDocumentType2,
+                            fiscalTaxDocumentNumber: folioNum,
+                            statusId: "Ftd-NotIssued",
+                            issuerPartyIdValue: "13477571-8",
+                            sentAuthStatusId: "Ftd-NotSentAuth",
+                            sentRecStatusId: "Ftd-NotSentRec",
+                            issuerPartyIdTypeEnumId: "PtidNationalTaxId"
+                    ]).call()
+        }
+
         // Use up folios for Ftdt-33 to trigger auto-request
         (1..45).each { folioNum ->
             updateTestFiscalTaxDocument(folioNum, "Ftd-Issued")
@@ -738,8 +755,8 @@ class CafAutoRequestTests extends Specification {
 
         where:
         available | threshold | shouldTrigger
-        50        | 20        | false          // 50 >= 20, no action needed
-        20        | 20        | false          // 20 >= 20, no action needed
+        50        | 20        | false          // 50 > 20, no action needed
+        20        | 20        | true           // 20 <= 20, equality now triggers (ticket 103953; was NO_ACTION under strict <)
         19        | 20        | true           // 19 < 20, should trigger
         5         | 10        | true           // 5 < 10, should trigger
         0         | 5         | true           // 0 < 5, should trigger
