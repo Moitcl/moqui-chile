@@ -19,9 +19,13 @@ import spock.lang.Specification
      A mchile.dte.PartyDteParams row qualifies as a DTE generator IFF
         (certData IS NOT NULL AND passCert IS NOT NULL)   -- branch 1: owns a usable certificate
         OR useCertificateFromPartyId IS NOT NULL          -- branch 2: delegated certificate
+        OR (neither of the above, but the row's EFFECTIVE config from          -- branch 3: inherited
+            DteInternalServices.resolve#EffectivePartyDteParams -- the row overlaid onto its closest
+            date-filtered, non-disabled PrtOrgRollup ancestor -- satisfies branch 1 or branch 2)
    Branch 1 is an AND: a row with certData set but passCert NULL (half-configured) does NOT qualify,
    because half a certificate cannot sign. Delegated-cert parties (branch 2) are intentionally
-   INCLUDED -- they generate DTEs using another party's certificate.
+   INCLUDED -- they generate DTEs using another party's certificate. Branch 3 covers display-only
+   sub-units (e.g. VITACURA_FARMACIA under VITACURA) that sign with an ancestor's certificate.
 
    Scoping: get#DteGeneratorParties takes an optional rootOrganizationPartyId. When set it calls
    mantle.ledger.LedgerServices.expand#ChildOrganizationList to resolve the org subtree (root plus
@@ -72,12 +76,27 @@ class PartyDteCertificateDelegationContractTests extends Specification {
     // IllegalArgumentException from decodeBase64(). "QUJDREVGMTIzNDU2" decodes to 12 bytes.
     @Shared final static String DUMMY_CERT_B64 = 'QUJDREVGMTIzNDU2'
 
+    // --- Inherited-certificate fixture (branch 3): cert-less PartyDteParams rows whose effective
+    // (child-overlaid-onto-ancestor, resolve#EffectivePartyDteParams) config carries a certificate or a
+    // delegation. Real case: VITACURA_FARMACIA, a display-only child of the cert-bearing VITACURA.
+    @Shared final static String INHCHILD    = 'TEST_DGP_INHCHILD'    // cert-less row, rolls up to OWNCERT   -> MUST be returned
+    @Shared final static String DELEGCHILD  = 'TEST_DGP_DELEGCHILD'  // cert-less row, rolls up to DELEGATED -> MUST be returned
+    @Shared final static String NOCERTCHILD = 'TEST_DGP_NOCERTCHILD' // cert-less row, rolls up to NOCERT (no cert anywhere up) -> excluded
+    @Shared final static String HALFCHILD   = 'TEST_DGP_HALFCHILD'   // cert-less row, rolls up to HALFCERT (certData only) -> excluded (AND)
+    @Shared final static String EXPCHILD    = 'TEST_DGP_EXPCHILD'    // cert-less row, only an EXPIRED rollup to OWNCERT -> excluded
+    @Shared final static String DISPARENT   = 'TEST_DGP_DISPARENT'   // full cert but Party.disabled='Y', outside ROOT subtree
+    @Shared final static String DISCHILD    = 'TEST_DGP_DISCHILD'    // cert-less row, rolls up only to the DISABLED DISPARENT -> excluded
+
     // Children that live inside the root subtree (reachable via PrtOrgRollup to ROOT).
     @Shared final static List<String> SUBTREE_CHILDREN = [OWNCERT, DELEGATED, NOCERT, HALFCERT]
+    // Grandchildren inside the root subtree: [child, parent] pairs (child rolls up to parent).
+    @Shared final static List<List<String>> SUBTREE_GRANDCHILDREN = [[INHCHILD, OWNCERT], [DELEGCHILD, DELEGATED],
+                                                                     [NOCERTCHILD, NOCERT], [HALFCHILD, HALFCERT]]
     // Every org party we create (for role/Organization/Party setup and teardown).
     @Shared final static List<String> ALL_ORGS = [ROOT, OWNCERT, DELEGATED, NOCERT, HALFCERT, OUTSIDER,
                                                   HOLDER_DENY, HOLDER_ALLOW, HOLDER_NOCERT,
-                                                  DELEG_DENIED, DELEG_ALLOWED, DELEG_SIBLING, DELEG_NOCERT]
+                                                  DELEG_DENIED, DELEG_ALLOWED, DELEG_SIBLING, DELEG_NOCERT,
+                                                  INHCHILD, DELEGCHILD, NOCERTCHILD, HALFCHILD, EXPCHILD, DISPARENT, DISCHILD]
 
     def setupSpec() {
         // init the framework, get the ec
@@ -96,7 +115,8 @@ class PartyDteCertificateDelegationContractTests extends Specification {
             // resolve against existing roles.
             for (String orgId in ALL_ORGS) {
                 ec.entity.makeValue("mantle.party.Party")
-                        .setAll([partyId: orgId, partyTypeEnumId: 'PtyOrganization'])
+                        .setAll([partyId: orgId, partyTypeEnumId: 'PtyOrganization',
+                                 disabled: (orgId == DISPARENT ? 'Y' : 'N')])
                         .create()
                 ec.entity.makeValue("mantle.party.Organization")
                         .setAll([partyId: orgId, organizationName: "Test DGP Org ${orgId}".toString()])
@@ -182,6 +202,49 @@ class PartyDteCertificateDelegationContractTests extends Specification {
                              fromDate: ec.user.nowTimestamp])
                     .setSequencedIdPrimary()
                     .create()
+
+            // --- Inherited-certificate fixture (branch 3) -------------------------------------------
+            // Grandchildren of ROOT (so expand#ChildOrganizationList(ROOT), which recurses, reaches them),
+            // each rolling up to one subtree child via an active OrgInternal->OrgInternal PrtOrgRollup.
+            for (List<String> pair in SUBTREE_GRANDCHILDREN) {
+                ec.entity.makeValue("mantle.party.PartyRelationship")
+                        .setAll([fromPartyId: pair[0], toPartyId: pair[1],
+                                 relationshipTypeEnumId: 'PrtOrgRollup',
+                                 fromRoleTypeId: 'OrgInternal', toRoleTypeId: 'OrgInternal',
+                                 fromDate: ec.user.nowTimestamp])
+                        .setSequencedIdPrimary()
+                        .create()
+            }
+            // EXPCHILD: its only rollup (to the full-cert OWNCERT) has already ended, so neither the
+            // subtree expansion nor the date-filtered ancestor walk may see it.
+            long dayMs = 24L * 60L * 60L * 1000L
+            ec.entity.makeValue("mantle.party.PartyRelationship")
+                    .setAll([fromPartyId: EXPCHILD, toPartyId: OWNCERT,
+                             relationshipTypeEnumId: 'PrtOrgRollup',
+                             fromRoleTypeId: 'OrgInternal', toRoleTypeId: 'OrgInternal',
+                             fromDate: new java.sql.Timestamp(ec.user.nowTimestamp.time - 10 * dayMs),
+                             thruDate: new java.sql.Timestamp(ec.user.nowTimestamp.time - dayMs)])
+                    .setSequencedIdPrimary()
+                    .create()
+            // DISCHILD: active rollup, but to a DISABLED parent (outside ROOT's subtree).
+            ec.entity.makeValue("mantle.party.PartyRelationship")
+                    .setAll([fromPartyId: DISCHILD, toPartyId: DISPARENT,
+                             relationshipTypeEnumId: 'PrtOrgRollup',
+                             fromRoleTypeId: 'OrgInternal', toRoleTypeId: 'OrgInternal',
+                             fromDate: ec.user.nowTimestamp])
+                    .setSequencedIdPrimary()
+                    .create()
+
+            ec.entity.makeValue("mchile.dte.PartyDteParams")
+                    .setAll([partyId: DISPARENT, certData: 'TEST_CERT_DATA', passCert: 'TEST_PASS'])
+                    .create()
+            // Display-only (cert-less, no delegation) rows, like VITACURA_FARMACIA's.
+            for (String childId in [INHCHILD, DELEGCHILD, NOCERTCHILD, HALFCHILD, EXPCHILD, DISCHILD]) {
+                ec.entity.makeValue("mchile.dte.PartyDteParams")
+                        .setAll([partyId: childId, razonSocialOrganizacion: "Test DGP display ${childId}".toString(),
+                                 direccionOrigen: 'Av. Test 123'])
+                        .create()
+            }
         } catch (Throwable t) {
             logger.error("Error building PartyDteCertificateDelegationContractTests fixture", t)
             ec.transaction.rollback(beganTx, "fixture build failed", t)
@@ -198,6 +261,11 @@ class PartyDteCertificateDelegationContractTests extends Specification {
         boolean authzDisabled = ec.artifactExecution.disableAuthz()
         boolean beganTx = ec.transaction.begin(null)
         try {
+            // Delegating rows first: useCertificateFromPartyId is an FK to the holder's PartyDteParams row.
+            tryDelete {
+                ec.entity.find("mchile.dte.PartyDteParams").condition("partyId", "in", ALL_ORGS)
+                        .condition("useCertificateFromPartyId", "is-not-null", null).deleteAll()
+            }
             for (String orgId in ALL_ORGS) {
                 tryDelete { ec.entity.find("mchile.dte.PartyDteParams").condition("partyId", orgId).deleteAll() }
                 tryDelete { ec.entity.find("mantle.party.PartyRelationship").condition("fromPartyId", orgId).deleteAll() }
@@ -286,9 +354,93 @@ class PartyDteCertificateDelegationContractTests extends Specification {
         // OUTSIDER has a full certificate but no PrtOrgRollup to ROOT, so expand#ChildOrganizationList
         // never includes it in the scoped party list -> excluded. This proves the scoping branch.
         !result.dteConfigPartyIdList.contains(OUTSIDER)
-        // Strongest check: within this subtree the qualifying set is EXACTLY the two cert-bearing
-        // parties. ROOT itself has no PartyDteParams, so the result set is precisely {OWNCERT, DELEGATED}.
-        (result.dteConfigPartyIdList as Set) == ([OWNCERT, DELEGATED] as Set)
+        // Strongest check: within this subtree the qualifying set is EXACTLY the own-cert party, the
+        // delegated party, and the two cert-less children that inherit from them (branch 3). ROOT has no
+        // PartyDteParams; NOCERT/HALFCERT and their children have no usable cert anywhere up the chain.
+        (result.dteConfigPartyIdList as Set) == ([OWNCERT, DELEGATED, INHCHILD, DELEGCHILD] as Set)
+    }
+
+    def "inheritedCertificateChildIsGenerator"() {
+        // Branch 3: a PartyDteParams row with no certData/passCert and no useCertificateFromPartyId still
+        // qualifies when its EFFECTIVE config (resolve#EffectivePartyDteParams: child overlaid onto the
+        // closest PrtOrgRollup ancestor) has a full certificate or a delegation — "can generate" == "can sign".
+        when: "the generator parties are resolved within the test root subtree"
+        Map scoped = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([rootOrganizationPartyId: ROOT])
+                .call()
+
+        then: "the cert-less child is included"
+        !ec.message.hasError()
+        scoped?.dteConfigPartyIdList != null
+        scoped.dteConfigPartyIdList.contains(childId)
+
+        when: "the child alone is passed as an explicit candidate (its ancestor is NOT in the list)"
+        Map explicit = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([partyIdList: [childId]])
+                .call()
+
+        then: "it still qualifies: the ancestor walk is independent of the candidate list"
+        !ec.message.hasError()
+        (explicit.dteConfigPartyIdList as Set) == ([childId] as Set)
+
+        where:
+        childId    | parentKind
+        INHCHILD   | 'full-certificate parent (certData + passCert)'
+        DELEGCHILD | 'delegating parent (useCertificateFromPartyId only)'
+    }
+
+    def "inheritedChildExcludedWhenOptedOutOrDistinctRut"() {
+        // Branch 3 runs only when includeInheritedCertificate (default true) AND NOT distinctRutOnly.
+        when: "inheritance is explicitly opted out"
+        Map optedOut = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([rootOrganizationPartyId: ROOT, includeInheritedCertificate: false])
+                .call()
+
+        then: "the inheriting children are absent; own-cert and delegated parties remain"
+        !ec.message.hasError()
+        optedOut?.dteConfigPartyIdList != null
+        !optedOut.dteConfigPartyIdList.contains(INHCHILD)
+        !optedOut.dteConfigPartyIdList.contains(DELEGCHILD)
+        (optedOut.dteConfigPartyIdList as Set) == ([OWNCERT, DELEGATED] as Set)
+
+        when: "the per-RUT collapse is requested"
+        Map distinctRut = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([rootOrganizationPartyId: ROOT, distinctRutOnly: true])
+                .call()
+
+        then: "the inheriting children are absent; the cert-bearing parent is still returned"
+        // Fixture parties carry no PartyIdentification, so each lands in its own __norut__ bucket;
+        // only the children's absence and the parent's presence are asserted.
+        !ec.message.hasError()
+        distinctRut?.dteConfigPartyIdList != null
+        !distinctRut.dteConfigPartyIdList.contains(INHCHILD)
+        !distinctRut.dteConfigPartyIdList.contains(DELEGCHILD)
+        distinctRut.dteConfigPartyIdList.contains(OWNCERT)
+    }
+
+    def "certlessPartyWithoutCertAncestorIsNotGenerator"() {
+        when: "the generator parties are resolved within the test root subtree"
+        Map scoped = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([rootOrganizationPartyId: ROOT])
+                .call()
+
+        then: "cert-less rows whose ancestors hold no usable certificate or delegation are excluded"
+        !ec.message.hasError()
+        scoped?.dteConfigPartyIdList != null
+        // Parent NOCERT has no cert fields and ROOT has no PartyDteParams row.
+        !scoped.dteConfigPartyIdList.contains(NOCERTCHILD)
+        // Parent HALFCERT has certData but no passCert: the inherited cert is still half a cert (AND).
+        !scoped.dteConfigPartyIdList.contains(HALFCHILD)
+
+        when: "candidates whose only cert-bearing ancestor is unreachable (expired rollup / disabled parent)"
+        Map explicit = ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#DteGeneratorParties")
+                .parameters([partyIdList: [NOCERTCHILD, HALFCHILD, EXPCHILD, DISCHILD]])
+                .call()
+
+        then: "none qualifies: the ancestor walk is date-filtered and skips disabled parties"
+        !ec.message.hasError()
+        explicit.dteConfigPartyIdList != null
+        explicit.dteConfigPartyIdList.isEmpty()
     }
 
     // True if any error message contains the given fragment.
