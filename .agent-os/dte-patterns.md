@@ -638,6 +638,38 @@ instead of the NPE.
 
 (Ticket 103581.)
 
+## Inheriting sub-units are DTE generators; envíos are capped at 500 documents
+
+**Generator enumeration must match signing.** `get#DteGeneratorParties` (canonical read of the
+`party-dte-certificate-delegation` contract) returns a party when its OWN `PartyDteParams` row holds
+`certData`+`passCert` or `useCertificateFromPartyId`, **or** — third branch — when the row holds neither but
+`resolve#EffectivePartyDteParams` (the resolver `load#DteConfig` signs with) yields a certificate or delegation
+from a `PrtOrgRollup` ancestor. Without that branch an inheriting sub-unit (the rule of the previous section:
+leave its cert fields unset) signs and issues fine but is **never enumerated**, so
+`create#PendingEnvioDteForSii` / `create#PendingEnvioDteForReceivers` never pick up its documents and the
+pending/failed-envío monitors never report them (Vitacura Farmacia, ticket 104153).
+
+- Only parties with their own `PartyDteParams` row are candidates — descendants without a row never qualify.
+- `includeInheritedCertificate` (default `true`): pass `false` where only the RUT owner may act — the FindCAF
+  issuer dropdown (a CAF belongs to the RUT owner, see the CAF-owner rollup contracts).
+- `distinctRutOnly=true` never adds inheriting parties: received-DTE per-RUT fetch/remediation keeps its
+  own-config scope.
+
+**Envío size limits.** The SII accepts at most **500 boletas per EnvioBOLETA** ("Descripción del formato de
+Boletas Electrónicas", §2 "Tamaño de envío de información al SII"). `create#PendingEnvioDteForSii`:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `maxDocumentsPerEnvio` | 500 | Each issuer's pending list is `collate`d into chunks; one `genera#EnvioBoleta`/`genera#EnvioDte` per chunk |
+| `batchSize` | 1000 | FTDs selected per tipo (dte/boleta) per run, ordered `date, fiscalTaxDocumentNumber` (oldest first) |
+
+A backlog drains across successive `sii_dte_CreateEnvioDteSii` runs (cron every 3 h) — or run the job manually.
+`genera#EnvioDte`/`genera#EnvioBoleta` declare `transaction-timeout="600"` (per-document S3 read + sign + XSD).
+`batchSize` must keep its default: a null `limit` is an unbounded query (agent-os
+`standards/backend/batch-processing.md` § "A Parameter That Feeds `limit` MUST Have a Default").
+
+(Ticket 104153.)
+
 ## Related Files
 
 ### Envío / Send
