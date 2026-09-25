@@ -1,14 +1,19 @@
 contract: party-dte-certificate-delegation
 kind: domain-invariant
 status: enforced
-description: PartyDteParams defines who can sign/generate DTEs — a party is DTE-capable when it has its own certificate (certData AND passCert set) OR it delegates to another party's certificate (useCertificateFromPartyId set), gated by the holder's allowCertificateUseByThirdParties flag.
+description: PartyDteParams defines who can sign/generate DTEs — a party is DTE-capable when it has its own certificate (certData AND passCert set) OR it delegates to another party's certificate (useCertificateFromPartyId set), gated by the holder's allowCertificateUseByThirdParties flag, OR it has a PartyDteParams row without either and inherits a certificate/delegation from a PrtOrgRollup ancestor (resolve#EffectivePartyDteParams, the same resolution load#DteConfig signs with), so "can generate" == "can sign".
 
 invariant: >
   A PartyDteParams row represents a DTE-generator party iff
-  (certData IS NOT NULL AND passCert IS NOT NULL) OR (useCertificateFromPartyId IS NOT NULL).
+  (certData IS NOT NULL AND passCert IS NOT NULL) OR (useCertificateFromPartyId IS NOT NULL)
+  OR the row's effective params (DteInternalServices.resolve#EffectivePartyDteParams, child
+  overlaid on its closest PrtOrgRollup ancestor with a PartyDteParams row) satisfy one of the
+  first two branches — i.e. it inherits a certificate or delegation from an ancestor, exactly
+  as load#DteConfig resolves it for signing. A party with no PartyDteParams row of its own is
+  never a generator party.
   When useCertificateFromPartyId is set it MUST reference an existing PartyDteParams row
   (the certificate holder); cross-tenant / external delegation is only permitted when that
-  holder's allowCertificateUseByThirdParties = 'Y'. This OR-predicate is the single definition
+  holder's allowCertificateUseByThirdParties = 'Y'. This 3-branch predicate is the single definition
   of "DTE-generator party" and must not be re-expressed inline with divergent branches.
 
 canonical_read:
@@ -18,7 +23,7 @@ canonical_read:
     - service/mchile/sii/dte/DteEnvioServices.xml          # lines 104-105, 650-651 already consume the finder (correct)
     - service/mchile/sii/dte/DteCommServices.xml           # line 1738-1739 already consume the finder (correct)
     - screen/MChileAdmin/DTEAdmin/FindDTE.xml              # issuerPartyList now consumes get#DteGeneratorParties (correct); PartyDteParamsAndPartyDetail kept for display only
-    - screen/MChileAdmin/DTEAdmin/FindCAF.xml              # RequestCafForm issuer dropdown now consumes get#DteGeneratorParties (correct)
+    - screen/MChileAdmin/DTEAdmin/FindCAF.xml              # RequestCafForm issuer dropdown consumes get#DteGeneratorParties with includeInheritedCertificate=false (CAF belongs to the RUT owner, not an inheriting sub-unit)
     - service/mchile/sii/dte/DteInternalServices.xml       # check#ProductionEnvironment consumes get#DteGeneratorParties for the cert set, then unions siiPass-only parties (intentional BHE/boleta extension)
     # Components that depend on MoquiChile and consume get#DteGeneratorParties record that on their own side.
 
@@ -30,7 +35,7 @@ forbidden_writes: >
   Callers must NOT set certData/passCert directly via entity-update (use store#Certificate so the
   cert is validated by get#CertificateDetail). Callers must NOT set useCertificateFromPartyId to a
   partyId that has no PartyDteParams row, and must NOT re-express the "is a generator party"
-  OR-predicate inline with extra/missing branches — call get#DteGeneratorParties.
+  predicate inline with extra/missing branches — call get#DteGeneratorParties.
 
 invariants:
   - id: generator-predicate-own-cert
@@ -39,6 +44,12 @@ invariants:
   - id: generator-predicate-delegated
     assert: A PartyDteParams row with only useCertificateFromPartyId set is returned by get#DteGeneratorParties.
     test: PartyDteCertificateDelegationContractTests#delegatedPartyIsGenerator
+  - id: generator-predicate-inherited-rollup
+    assert: A PartyDteParams row without certData/passCert/useCertificateFromPartyId whose PrtOrgRollup ancestor has a certificate or delegation is returned by get#DteGeneratorParties.
+    test: PartyDteCertificateDelegationContractTests#inheritedCertificateChildIsGenerator
+  - id: generator-predicate-no-cert-anywhere
+    assert: A PartyDteParams row without certData/passCert/useCertificateFromPartyId and with no certificate- or delegation-bearing PrtOrgRollup ancestor is NOT returned by get#DteGeneratorParties.
+    test: PartyDteCertificateDelegationContractTests#certlessPartyWithoutCertAncestorIsNotGenerator
   - id: delegation-target-exists
     assert: useCertificateFromPartyId, when set, references an existing PartyDteParams row holding a certificate.
     test: PartyDteCertificateDelegationContractTests#delegationTargetMustHoldCertificate

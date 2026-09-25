@@ -196,7 +196,11 @@ along with this software (see the LICENSE.md file). If not, see
             Gets all parties that have DTE configuration (PartyDteParams) set up to generate DTEs.
             A party is considered configured if it has either:
             - Certificate data (certData and passCert not null), or
-            - Uses certificate from another party (useCertificateFromPartyId not null)
+            - Uses certificate from another party (useCertificateFromPartyId not null), or
+            - Has a PartyDteParams row without either of the above but inherits a certificate or
+              delegation from a PrtOrgRollup ancestor (same semantics as
+              DteInternalServices.resolve#EffectivePartyDteParams / load#DteConfig), so that
+              "can generate" == "can sign".
 
             With distinctRutOnly=true the result is collapsed to one config party per distinct RESOLVED
             RUT (see the flag's description). Use it ONLY for received-DTE, per-RUT operations (the SII
@@ -207,6 +211,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="rootOrganizationPartyId"/>
             <parameter name="partyIdList" type="List">
                 <description>Explicit candidate party ids to filter against the generator predicate; takes precedence over rootOrganizationPartyId (no child-org expansion).</description>
+            </parameter>
+            <parameter name="includeInheritedCertificate" type="Boolean" default="true">
+                <description>When false, only parties whose own PartyDteParams row holds a certificate or delegation are returned (e.g. per-RUT CAF requests, where the RUT owner requests folios). Has no effect with distinctRutOnly, which never adds inherited parties.</description>
             </parameter>
             <parameter name="distinctRutOnly" type="Boolean" default="false">
                 <description>
@@ -259,6 +266,27 @@ along with this software (see the LICENSE.md file). If not, see
                 </econditions>
             </entity-find>
             <set field="dteConfigPartyIdList" from="dteParamList.partyId"/>
+
+            <!-- PartyDteParams rows without own cert/delegation that inherit one from a PrtOrgRollup ancestor;
+                 skipped for distinctRutOnly (per-RUT received-DTE flows keep their own-config scope) -->
+            <if condition="includeInheritedCertificate &amp;&amp; !distinctRutOnly">
+                <entity-find entity-name="mchile.dte.PartyDteParams" list="inheritCandidateList">
+                    <econdition field-name="partyId" operator="in" from="partyIdListToCheck" ignore-if-empty="true"/>
+                    <econdition field-name="partyId" operator="not-in" from="dteConfigPartyIdList" ignore-if-empty="true"/>
+                    <select-field field-name="partyId"/>
+                    <order-by field-name="partyId"/>
+                </entity-find>
+                <set field="inheritedPartyIdList" from="[]"/>
+                <iterate list="inheritCandidateList" entry="inheritCandidate">
+                    <service-call name="mchile.sii.dte.DteInternalServices.resolve#EffectivePartyDteParams"
+                                  in-map="[partyId:inheritCandidate.partyId]" out-map="effectiveResult" out-map-add-to-existing="false"/>
+                    <set field="effectiveParams" from="effectiveResult?.dteParams"/>
+                    <if condition="effectiveParams &amp;&amp; ((effectiveParams.certData &amp;&amp; effectiveParams.passCert) || effectiveParams.useCertificateFromPartyId)">
+                        <script>inheritedPartyIdList.add(inheritCandidate.partyId)</script>
+                    </if>
+                </iterate>
+                <set field="dteConfigPartyIdList" from="dteConfigPartyIdList + inheritedPartyIdList"/>
+            </if>
 
             <!-- Optional: collapse to one config party per distinct resolved RUT. The received-DTE SII
                  fetch keys its query on the party's resolved RUT (get#RutForParty walks PrtOrgRollup

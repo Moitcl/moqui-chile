@@ -33,7 +33,8 @@ import org.moqui.Moqui
     General.RutTests.class,                              // Chilean RUT validation utilities
     DTE.DteGenerationTests.class,                        // All DTE types via generate#Factura and generate#Boleta services + DTE round-trip consistency tests
     DTE.DteEnvioSignatureTests.class,                    // EnvioBOLETA and EnvioDTE outer (SetDTE) and inner (Documento) XML signature verification
-    DTE.DteGenerationRoundingTests.class,                // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
+    DTE.EnvioChunkingTests.class,                        // Ticket 104153: create#PendingEnvioDteForSii splits each issuer's documents into envíos of <= maxDocumentsPerEnvio (SII 500 limit)
+    DTE.DteGenerationRoundingTests.class,               // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
     DTE.DteHalfPesoIntegrationTests.class,               // Half-peso unit price integration tests (API and Order paths)
     DTE.DteNetBrutoEquivalenceTests.class,               // Net/Bruto input equivalence tests + NC/ND gross mode inheritance
     DTE.DteDiscountSurchargeTests.class,                 // Discount and surcharge calculation tests (afecto/exento, fixed/percentage)
