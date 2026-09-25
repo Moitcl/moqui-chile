@@ -112,7 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="processBoletas" type="Boolean" default="true"/>
             <parameter name="fiscalTaxDocumentIdList" type="List"/>
             <parameter name="skipFiscalTaxDocumentIdList" type="List"/>
-            <parameter name="batchSize" type="Integer"/>
+            <parameter name="batchSize" type="Integer" default="1000"><description>Maximum FiscalTaxDocuments selected per tipo (dte/boleta) per run, oldest first; a larger backlog drains across successive cron runs. Sized so a run (two full envíos per tipo) stays within the ServiceJob transaction timeout.</description></parameter>
+            <parameter name="maxDocumentsPerEnvio" type="Integer" default="500"><description>Maximum documents per generated envío; each issuer's pending documents are split into envíos of at most this size. SII accepts at most 500 boletas per envío ("Descripción del formato de Boletas Electrónicas", §2 "Tamaño de envío de información al SII").</description></parameter>
             <parameter name="validationRetryDepth" type="Integer" default="0"><description>Recursion depth counter for validation retry logic</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -143,6 +144,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <econdition field-name="fiscalTaxDocumentTypeEnumId" operator="in" value="Ftdt-41,Ftdt-39" ignore="tipo != 'boleta'"/>
                     <econdition field-name="fiscalTaxDocumentId" operator="in" from="fiscalTaxDocumentIdList" ignore-if-empty="true"/>
                     <econdition field-name="fiscalTaxDocumentId" operator="not-in" from="skipFiscalTaxDocumentIdList" ignore-if-empty="true"/>
+                    <order-by field-name="date"/>
+                    <order-by field-name="fiscalTaxDocumentNumber"/>
                 </entity-find>
                 <log message="Found ${ftdList.size()} DTEs to be sent"/>
                 <set field="ungeneratedDocumentIdsByIssuerPartyId" from="[:]"/>
@@ -169,143 +172,147 @@ along with this software (see the LICENSE.md file). If not, see
                     </else></if>
                 </iterate>
                 <set field="errorList" from="[]"/>
-                <iterate list="ungeneratedDocumentIdsByIssuerPartyId" entry="documentIdList" key="issuerPartyId">
+                <iterate list="ungeneratedDocumentIdsByIssuerPartyId" entry="issuerDocumentIdList" key="issuerPartyId">
                     <if condition="dteCountByIssuerAndType[issuerPartyId] == null">
                         <set field="dteCountByIssuerAndType[issuerPartyId]" from="[:]"/>
                     </if>
-                    <log message="Creating envio for documentIdList ${documentIdList}"/>
-                    <if condition="tipo == 'dte'"><then>
-                        <set field="dteCountByIssuerAndType[issuerPartyId].dte" from="documentIdList?.size()"/>
-                        <service-call name="mchile.sii.dte.DteEnvioServices.genera#EnvioDte" in-map="[organizationPartyId:issuerPartyId, documentIdList:documentIdList]"
-                                      out-map="envio" out-map-add-to-existing="false" transaction="force-new" ignore-error="true"/>
-                    </then><else-if condition="tipo == 'boleta'">
-                        <set field="dteCountByIssuerAndType[issuerPartyId].boleta" from="documentIdList?.size()"/>
-                        <service-call name="mchile.sii.dte.DteEnvioServices.genera#EnvioBoleta" in-map="[organizationPartyId:issuerPartyId, documentIdList:documentIdList]"
-                                      out-map="envio" out-map-add-to-existing="false" transaction="force-new" ignore-error="true"/>
-                    </else-if></if>
+                    <set field="dteCountByIssuerAndType[issuerPartyId][tipo]" from="issuerDocumentIdList.size()"/>
+                    <!-- One envío per chunk of at most maxDocumentsPerEnvio documents -->
+                    <set field="documentIdChunkList" from="issuerDocumentIdList.collate(maxDocumentsPerEnvio)"/>
+                    <iterate list="documentIdChunkList" entry="documentIdList">
+                        <log message="Creating envio for documentIdList ${documentIdList}"/>
+                        <if condition="tipo == 'dte'"><then>
+                            <service-call name="mchile.sii.dte.DteEnvioServices.genera#EnvioDte" in-map="[organizationPartyId:issuerPartyId, documentIdList:documentIdList]"
+                                          out-map="envio" out-map-add-to-existing="false" transaction="force-new" ignore-error="true"/>
+                        </then><else-if condition="tipo == 'boleta'">
+                            <service-call name="mchile.sii.dte.DteEnvioServices.genera#EnvioBoleta" in-map="[organizationPartyId:issuerPartyId, documentIdList:documentIdList]"
+                                          out-map="envio" out-map-add-to-existing="false" transaction="force-new" ignore-error="true"/>
+                        </else-if></if>
 
-                    <!-- Batch validation failure detection and recovery logic -->
-                    <if condition="envio.envioId == null"><then>
-                        <!-- Check if error messages contain validation failure keywords -->
-                        <if condition="envio.schemaError"><then>
-                            <log level="warn" message="Batch validation failed for issuer ${issuerPartyId}, tipo ${tipo}. Error: ${ec.message.getErrorsString()}. Attempting individual DTE validation."/>
+                        <!-- Batch validation failure detection and recovery logic -->
+                        <if condition="envio.envioId == null"><then>
+                            <!-- Check if error messages contain validation failure keywords -->
+                            <if condition="envio.schemaError"><then>
+                                <log level="warn" message="Batch validation failed for issuer ${issuerPartyId}, tipo ${tipo}. Error: ${ec.message.getErrorsString()}. Attempting individual DTE validation."/>
 
-                            <!-- Call individual validation service -->
-                            <service-call name="mchile.sii.dte.DteEnvioServices.validate#IndividualDtesInBatch"
-                                          in-map="[fiscalTaxDocumentIdList: documentIdList, processDtes: (tipo == 'dte'), processBoletas: (tipo == 'boleta')]"
-                                          out-map="validationResult"/>
+                                <!-- Call individual validation service -->
+                                <service-call name="mchile.sii.dte.DteEnvioServices.validate#IndividualDtesInBatch"
+                                              in-map="[fiscalTaxDocumentIdList: documentIdList, processDtes: (tipo == 'dte'), processBoletas: (tipo == 'boleta')]"
+                                              out-map="validationResult"/>
 
-                            <log level="info" message="Individual validation complete: ${validationResult.validDteIdList?.size() ?: 0} valid, ${validationResult.invalidDteIdList?.size() ?: 0} invalid DTEs"/>
+                                <log level="info" message="Individual validation complete: ${validationResult.validDteIdList?.size() ?: 0} valid, ${validationResult.invalidDteIdList?.size() ?: 0} invalid DTEs"/>
 
-                            <!-- Mark invalid DTEs with validation error status -->
-                            <iterate list="validationResult.invalidDteIdList" entry="invalidDteId">
-                                <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="invalidDte" for-update="true">
-                                    <field-map field-name="fiscalTaxDocumentId" from="invalidDteId"/>
-                                </entity-find-one>
-                                <if condition="invalidDte">
-                                    <set field="invalidDte.sentAuthStatusId" value="Ftd-InvalidSchema"/>
-                                    <set field="invalidDte.validationError" from="validationResult.validationErrorMap[invalidDteId]"/>
-                                    <set field="invalidDte.validationErrorDate" from="ec.user.nowTimestamp"/>
-                                    <entity-update value-field="invalidDte" transaction="force-new"/>
-                                    <log level="warn" message="Marked DTE ${invalidDteId} sentAuthStatusId as Ftd-InvalidSchema: ${invalidDte.validationError}"/>
-                                </if>
-                            </iterate>
+                                <!-- Mark invalid DTEs with validation error status -->
+                                <iterate list="validationResult.invalidDteIdList" entry="invalidDteId">
+                                    <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="invalidDte" for-update="true">
+                                        <field-map field-name="fiscalTaxDocumentId" from="invalidDteId"/>
+                                    </entity-find-one>
+                                    <if condition="invalidDte">
+                                        <set field="invalidDte.sentAuthStatusId" value="Ftd-InvalidSchema"/>
+                                        <set field="invalidDte.validationError" from="validationResult.validationErrorMap[invalidDteId]"/>
+                                        <set field="invalidDte.validationErrorDate" from="ec.user.nowTimestamp"/>
+                                        <entity-update value-field="invalidDte" transaction="force-new"/>
+                                        <log level="warn" message="Marked DTE ${invalidDteId} sentAuthStatusId as Ftd-InvalidSchema: ${invalidDte.validationError}"/>
+                                    </if>
+                                </iterate>
 
-                            <!-- Send notification for invalid DTEs -->
-                            <if condition="validationResult.invalidDteIdList">
-                                <script><![CDATA[
-                                    // Count invalid DTEs
-                                    invalidDteCount = validationResult.invalidDteIdList.size()
+                                <!-- Send notification for invalid DTEs -->
+                                <if condition="validationResult.invalidDteIdList">
+                                    <script><![CDATA[
+                                        // Count invalid DTEs
+                                        invalidDteCount = validationResult.invalidDteIdList.size()
 
-                                    // Collect unique issuers and build DTE details
-                                    issuerSet = new HashSet()
-                                    invalidDteDetailsList = []
+                                        // Collect unique issuers and build DTE details
+                                        issuerSet = new HashSet()
+                                        invalidDteDetailsList = []
 
-                                    validationResult.invalidDteIdList.eachWithIndex { invalidDteId, idx ->
-                                        // Limit to first 10 DTEs for concise notification
-                                        if (idx < 10) {
-                                            def dte = ec.entity.find("mchile.dte.FiscalTaxDocument")
-                                                .condition("fiscalTaxDocumentId", invalidDteId)
-                                                .one()
-
-                                            if (dte) {
-                                                issuerSet.add(dte.issuerPartyId)
-
-                                                // Get issuer party name
-                                                def issuerParty = ec.entity.find("mantle.party.PartyDetail")
-                                                    .condition("partyId", dte.issuerPartyId)
+                                        validationResult.invalidDteIdList.eachWithIndex { invalidDteId, idx ->
+                                            // Limit to first 10 DTEs for concise notification
+                                            if (idx < 10) {
+                                                def dte = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                                                    .condition("fiscalTaxDocumentId", invalidDteId)
                                                     .one()
-                                                String issuerName = issuerParty?.organizationName ?: issuerParty?.pseudoId ?: dte.issuerPartyId
 
-                                                // Truncate validation error to first 200 characters
-                                                String validationError = validationResult.validationErrorMap[invalidDteId]
-                                                if (validationError && validationError.length() > 200) {
-                                                    validationError = validationError.substring(0, 200) + "..."
+                                                if (dte) {
+                                                    issuerSet.add(dte.issuerPartyId)
+
+                                                    // Get issuer party name
+                                                    def issuerParty = ec.entity.find("mantle.party.PartyDetail")
+                                                        .condition("partyId", dte.issuerPartyId)
+                                                        .one()
+                                                    String issuerName = issuerParty?.organizationName ?: issuerParty?.pseudoId ?: dte.issuerPartyId
+
+                                                    // Truncate validation error to first 200 characters
+                                                    String validationError = validationResult.validationErrorMap[invalidDteId]
+                                                    if (validationError && validationError.length() > 200) {
+                                                        validationError = validationError.substring(0, 200) + "..."
+                                                    }
+
+                                                    invalidDteDetailsList.add([
+                                                        fiscalTaxDocumentId: invalidDteId,
+                                                        issuerPartyId: dte.issuerPartyId,
+                                                        issuerName: issuerName,
+                                                        validationError: validationError
+                                                    ])
                                                 }
-
-                                                invalidDteDetailsList.add([
-                                                    fiscalTaxDocumentId: invalidDteId,
-                                                    issuerPartyId: dte.issuerPartyId,
-                                                    issuerName: issuerName,
-                                                    validationError: validationError
-                                                ])
-                                            }
-                                        } else {
-                                            // Still need to collect issuer for count
-                                            def dte = ec.entity.find("mchile.dte.FiscalTaxDocument")
-                                                .condition("fiscalTaxDocumentId", invalidDteId)
-                                                .one()
-                                            if (dte) {
-                                                issuerSet.add(dte.issuerPartyId)
+                                            } else {
+                                                // Still need to collect issuer for count
+                                                def dte = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                                                    .condition("fiscalTaxDocumentId", invalidDteId)
+                                                    .one()
+                                                if (dte) {
+                                                    issuerSet.add(dte.issuerPartyId)
+                                                }
                                             }
                                         }
-                                    }
 
-                                    // Build notification message map (canonical builder — data contract dte-schema-validation-failure-notification)
-                                    messageMap = ec.service.sync().name("mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage")
-                                        .parameters([invalidDteCount: invalidDteCount, issuerCount: issuerSet.size(), invalidDteDetails: invalidDteDetailsList, tipo: tipo]).call().messageMap
+                                        // Build notification message map (canonical builder — data contract dte-schema-validation-failure-notification)
+                                        messageMap = ec.service.sync().name("mchile.sii.dte.DteEnvioServices.get#SchemaValidationFailureNotificationMessage")
+                                            .parameters([invalidDteCount: invalidDteCount, issuerCount: issuerSet.size(), invalidDteDetails: invalidDteDetailsList, tipo: tipo]).call().messageMap
 
-                                    // Send notification
-                                    try {
-                                        ec.notification()
-                                            .topic("DTE_SCHEMA_VALIDATION_FAILURE")
-                                            .message(messageMap)
-                                            .send()
-                                        ec.logger.info("Notification sent for ${invalidDteCount} invalid DTE(s) from ${issuerSet.size()} issuer(s)")
-                                    } catch (Exception e) {
-                                        ec.logger.warn("Failed to send notification for invalid DTEs: ${e.message}")
-                                    }
+                                        // Send notification
+                                        try {
+                                            ec.notification()
+                                                .topic("DTE_SCHEMA_VALIDATION_FAILURE")
+                                                .message(messageMap)
+                                                .send()
+                                            ec.logger.info("Notification sent for ${invalidDteCount} invalid DTE(s) from ${issuerSet.size()} issuer(s)")
+                                        } catch (Exception e) {
+                                            ec.logger.warn("Failed to send notification for invalid DTEs: ${e.message}")
+                                        }
+                                    ]]></script>
+                                </if>
+
+                                <!-- Recursive retry with valid DTEs if within depth limit -->
+                                <if condition="validationResult.validDteIdList &amp;&amp; !validationResult.validDteIdList.isEmpty() &amp;&amp; validationRetryDepth &lt; 3"><then>
+                                    <log level="info" message="Retrying batch creation with ${validationResult.validDteIdList.size()} valid DTEs (recursion depth: ${validationRetryDepth + 1})"/>
+                                    <service-call name="mchile.sii.dte.DteEnvioServices.create#PendingEnvioDteForSii"
+                                                  in-map="[fiscalTaxDocumentIdList: validationResult.validDteIdList,
+                                                           skipFiscalTaxDocumentIdList: validationResult.invalidDteIdList,
+                                                           triggerSend: triggerSend,
+                                                           processDtes: processDtes,
+                                                           processBoletas: processBoletas,
+                                                           batchSize: batchSize,
+                                                           maxDocumentsPerEnvio: maxDocumentsPerEnvio,
+                                                           validationRetryDepth: validationRetryDepth + 1]"
+                                                  ignore-error="true"/>
+                                </then><else-if condition="validationRetryDepth >= 3">
+                                    <log level="warn" message="Maximum recursion depth (3) reached. Not retrying batch creation."/>
+                                    <script>errorList.add("Maximum recursion depth reached for batch validation retry")</script>
+                                </else-if><else-if condition="!validationResult.validDteIdList || validationResult.validDteIdList.isEmpty()">
+                                    <log level="warn" message="No valid DTEs found in batch after individual validation"/>
+                                </else-if></if>
+                            </then><else>
+                                <!-- Non-validation error - add to error list -->
+                                <script><![CDATA[
+                                    errorList.add("No se pudo generar envío ${tipo == 'dte' ? 'DTE' : 'Boleta'} con documentos: ${documentIdList}")
                                 ]]></script>
-                            </if>
-
-                            <!-- Recursive retry with valid DTEs if within depth limit -->
-                            <if condition="validationResult.validDteIdList &amp;&amp; !validationResult.validDteIdList.isEmpty() &amp;&amp; validationRetryDepth &lt; 3"><then>
-                                <log level="info" message="Retrying batch creation with ${validationResult.validDteIdList.size()} valid DTEs (recursion depth: ${validationRetryDepth + 1})"/>
-                                <service-call name="mchile.sii.dte.DteEnvioServices.create#PendingEnvioDteForSii"
-                                              in-map="[fiscalTaxDocumentIdList: validationResult.validDteIdList,
-                                                       skipFiscalTaxDocumentIdList: validationResult.invalidDteIdList,
-                                                       triggerSend: triggerSend,
-                                                       processDtes: processDtes,
-                                                       processBoletas: processBoletas,
-                                                       batchSize: batchSize,
-                                                       validationRetryDepth: validationRetryDepth + 1]"
-                                              ignore-error="true"/>
-                            </then><else-if condition="validationRetryDepth >= 3">
-                                <log level="warn" message="Maximum recursion depth (3) reached. Not retrying batch creation."/>
-                                <script>errorList.add("Maximum recursion depth reached for batch validation retry")</script>
-                            </else-if><else-if condition="!validationResult.validDteIdList || validationResult.validDteIdList.isEmpty()">
-                                <log level="warn" message="No valid DTEs found in batch after individual validation"/>
-                            </else-if></if>
+                            </else></if>
                         </then><else>
-                            <!-- Non-validation error - add to error list -->
-                            <script><![CDATA[
-                                errorList.add("No se pudo generar envío ${tipo == 'dte' ? 'DTE' : 'Boleta'} con documentos: ${documentIdList}")
-                            ]]></script>
+                            <!-- Success - add envioId to send list -->
+                            <script>envioIdsToSend.add(envio.envioId)</script>
                         </else></if>
-                    </then><else>
-                        <!-- Success - add envioId to send list -->
-                        <script>envioIdsToSend.add(envio.envioId)</script>
-                    </else></if>
+                    </iterate>
                 </iterate>
                 <if condition="envioIdsToSend &amp;&amp; triggerSend">
                     <log message="Sending envioIds: ${envioIdsToSend}"/>
@@ -382,7 +389,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
-    <service verb="genera" noun="EnvioDte" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioDte.groovy">
+    <service verb="genera" noun="EnvioDte" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioDte.groovy" transaction-timeout="600">
         <description>Generación de envio documento a partir de facturas ya generadas.</description>
         <in-parameters>
             <parameter name="rutReceptor" default-value="60803000-K"><description>El receptor del envio es el SII</description></parameter>
@@ -398,7 +405,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="genera" noun="EnvioBoleta" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioBoleta.groovy">
+    <service verb="genera" noun="EnvioBoleta" type="script" location="component://MoquiChile/service/mchile/sii/dte/groovy/generaEnvioBoleta.groovy" transaction-timeout="600">
         <description>Generación de envio boletas a partir de facturas ya generadas.</description>
         <in-parameters>
             <parameter name="rutReceptor" default-value="60803000-K"><description>El receptor del envio es el SII</description></parameter>
