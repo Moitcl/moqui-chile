@@ -36,12 +36,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="SituacionTributariaTerceros">
         <description>Public (no-captcha) SII "situación tributaria" consult for a third-party RUT.
-            Calls the STC JSON backend (getConsultaData) that powers the public stc/noauthz SPA.
-            The old zeus.sii.cl/cvc_cgi/stc/getstc CGI flow (and its captcha) was retired by SII —
-            confirmed via a live 404 (ticket 104837) — and replaced by this endpoint. Request/response
-            shape ported from the proven moit.erp.sii.RutSiiStatusServices.get#SituacionTributariaTercerosNoAuth
-            implementation. Soft on failure: logs a warning and returns null/empty out-parameters
-            rather than throwing, matching the prior scrape's failure contract.</description>
+            Calls the STC JSON backend (getConsultaData) that powers the public stc/noauthz SPA. This
+            is the single source of truth for the HTTP call to that endpoint; other components (e.g.
+            moit.erp.sii.RutSiiStatusServices) delegate to this service and derive their own
+            classification from its rawData out-parameter rather than calling SII directly.
+            Soft on failure: logs a warning and returns null/empty out-parameters rather than
+            throwing.</description>
         <in-parameters>
             <parameter name="rut"/>
             <parameter name="dv"/>
@@ -54,6 +54,13 @@ along with this software (see the LICENSE.md file). If not, see
                 [descripcion, codigo, categoria, afecta, fecha], one per SII-reported active economic
                 activity ("girosNegocio" in the SII JSON response). Empty list if the consult failed
                 or none were reported.</description></parameter>
+            <parameter name="rawData" type="Map"><description>Full parsed SII JSON response body
+                (the same "data" object the other out-parameters are derived from), passed through
+                as-is so downstream callers can derive their own classification without this service
+                needing to know about classification semantics. Null only when the HTTP call itself
+                failed (bad status code or transport exception); still populated on an "edge" response
+                (bad rut/dv, captcha re-enabled) and when the RUT was not found, so callers can inspect
+                it even when the mapped out-parameters above are empty.</description></parameter>
         </out-parameters>
         <actions>
             <set field="actividadesEconomicas" from="[]"/>
@@ -90,6 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.logger.warn("get#SituacionTributariaTerceros failed for ${rut}-${dv}: ${e.message}")
                 return
             }
+
+            rawData = data
 
             // Edge/error responses: bad rut/dv (httpStatusCode field in body), captcha re-enabled, or null body.
             if (data == null || data.captchaInvalido == true || data.httpStatusCode != null) {
