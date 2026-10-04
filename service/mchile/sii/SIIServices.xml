@@ -35,55 +35,82 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="SituacionTributariaTerceros">
+        <description>Public (no-captcha) SII "situación tributaria" consult for a third-party RUT.
+            Calls the STC JSON backend (getConsultaData) that powers the public stc/noauthz SPA.
+            The old zeus.sii.cl/cvc_cgi/stc/getstc CGI flow (and its captcha) was retired by SII —
+            confirmed via a live 404 (ticket 104837) — and replaced by this endpoint. Request/response
+            shape ported from the proven moit.erp.sii.RutSiiStatusServices.get#SituacionTributariaTercerosNoAuth
+            implementation. Soft on failure: logs a warning and returns null/empty out-parameters
+            rather than throwing, matching the prior scrape's failure contract.</description>
         <in-parameters>
             <parameter name="rut"/>
             <parameter name="dv"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="tieneInicioActividades"/>
+            <parameter name="tieneInicioActividades"><description>"SI" or "NO"; null if the consult failed or SII did not report it</description></parameter>
             <parameter name="razonSocial"/>
             <parameter name="fechaInicioActividades"/>
-            <parameter name="actividadesEconomicas"/>
+            <parameter name="actividadesEconomicas" type="List"><description>List of Maps with keys
+                [descripcion, codigo, categoria, afecta, fecha], one per SII-reported active economic
+                activity ("girosNegocio" in the SII JSON response). Empty list if the consult failed
+                or none were reported.</description></parameter>
         </out-parameters>
         <actions>
-            <service-call name="mchile.sii.SIIServices.get#Captcha" out-map="captcha"/>
-            <script><![CDATA[import org.moqui.util.RestClient
-            import cl.moit.net.ClientAuthRequestFactory
-            import javax.net.ssl.SSLHandshakeException
+            <set field="actividadesEconomicas" from="[]"/>
+            <script><![CDATA[
+            import groovy.json.JsonSlurper
+            import groovy.json.JsonOutput
 
-            location = "https://zeus.sii.cl/cvc_cgi/stc/getstc"
-            String bodyText = "RUT=${rut}&DV=${dv.toUpperCase()}&PRG=STC&OPC=NOR&txt_code=${captcha.code}&txt_captcha=${captcha.txtCaptcha}"
-            // zeus.sii.cl's cluster intermittently emits a TLS handshake signature the JDK rejects
-            // (~40% per connection); retry lands on a healthy node. Force TLS 1.2 (no client cert needed).
-            String situacionTributariaHtml = null
-            int maxAttempts = 8
-            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                ClientAuthRequestFactory requestFactory = new ClientAuthRequestFactory(null, null, null, 0, true)
-                try {
-                    def situacionTributaria = new RestClient().withRequestFactory(requestFactory).uri(location).contentType('application/x-www-form-urlencoded').acceptContentType('application/json').method('POST').text(bodyText).call()
-                    situacionTributariaHtml = situacionTributaria.text()
-                    break
-                } catch (Exception e) {
-                    boolean retryable = false
-                    for (Throwable t = e; t != null; t = t.cause) { if (t instanceof SSLHandshakeException || t instanceof java.io.EOFException) { retryable = true; break } }
-                    if (!retryable || attempt >= maxAttempts) throw e
-                    ec.logger.warn("SII getstc handshake attempt ${attempt}/${maxAttempts} failed (${e.message}); retrying")
-                    Thread.sleep(200)
-                } finally {
-                    requestFactory.destroy()
+            // RUNTIME DEPENDENCY — recaptcha is currently disabled server-side by SII: GET
+            // https://www2.sii.cl/app/stc/recurso/v1/recaptcha/key returns {"enable":false,...}, so
+            // the constant reToken:" " (a single space) is accepted with no real captcha token. If
+            // SII re-enables recaptcha, the response carries captchaInvalido:true and this consult
+            // soft-fails below. At that point it can no longer be automated: SII's reCAPTCHA is a
+            // genuine Google reCAPTCHA Enterprise (grecaptcha.enterprise), confirmed by inspecting
+            // the stc/noauthz SPA's JS bundle — not a static/solvable challenge.
+            location = "https://www2.sii.cl/app/stc/recurso/v1/consulta/getConsultaData/"
+            bodyMap = [rut: (rut as String), dv: (dv as String).toUpperCase(), reAction: "consultaSTC", reToken: " "]
+            data = null
+            try {
+                response = ec.service.rest().uri(location)
+                        .contentType('application/json')
+                        .acceptContentType('application/json')
+                        .method('POST')
+                        .text(JsonOutput.toJson(bodyMap))
+                        .call()
+                int statusCode = response.getStatusCode()
+                if (statusCode < 200 || statusCode >= 300) {
+                    String bodyText = response.text()
+                    String bodySnippet = bodyText != null && bodyText.length() > 500 ? bodyText.substring(0, 500) : bodyText
+                    ec.logger.warn("get#SituacionTributariaTerceros got HTTP ${statusCode} from SII (getConsultaData) for ${rut}-${dv}; body: ${bodySnippet}")
+                    return
                 }
+                data = new JsonSlurper().parseText(new String(response.bytes(), "UTF-8"))
+            } catch (Exception e) {
+                ec.logger.warn("get#SituacionTributariaTerceros failed for ${rut}-${dv}: ${e.message}")
+                return
             }
-            //ec.logger.warn("situacionTributariaHtml: ${situacionTributariaHtml}")
 
-            patternList = [
-                    [name:'tieneInicioActividades', pattern:'Contribuyente presenta Inicio de Actividades: ([SINO]{2})</span>'],
-                    [name:'razonSocial', pattern:'<strong>Nombre o Raz&oacute;n Social&nbsp;:</strong></div><div [^>]*>(.*?)</div><br>'],
-                    [name:'fechaInicioActividades', pattern:'Fecha de Inicio de Actividades: (\\d{2}-\\d{2}-\\d{4})'],
-                    [name:'actividadesEconomicas', preselectPattern:'<strong>Actividades Econ&oacute;micas vigentes:</strong>.*?<table border="1".*?>(.*?)</table>', pattern:'<TR>\\s*<TD [^>]*>\\s*<font class[^>]*>([^<>]*)</font></TD>\\s*<TD [^>]*>\\s*<font class[^>]*>([^<>]*)</font></TD>\\s*<TD [^>]*>\\s*<font class[^>]*>([^<>]*)</font></TD>\\s*<TD [^>]*>\\s*<font class[^>]*>([^<>]*)</font></TD>\\s*<TD [^>]*>\\s*<font class[^>]*>([^<>]*)</font></TD>\\s*</TR>', fieldNames:['descripcion', 'codigo', 'categoria', 'afecta', 'fecha']]
-            ]
+            // Edge/error responses: bad rut/dv (httpStatusCode field in body), captcha re-enabled, or null body.
+            if (data == null || data.captchaInvalido == true || data.httpStatusCode != null) {
+                ec.logger.warn("get#SituacionTributariaTerceros soft failure for ${rut}-${dv}: ${data}")
+                return
+            }
 
-            ec.context.putAll(cl.moit.scraping.FieldExtractor.extractFromPatternList(situacionTributariaHtml, patternList))
+            boolean rawFound = (data.registrado == true) || (data.nombre != null && (data.nombre as String).trim().length() > 0)
+            if (!rawFound) return
 
+            razonSocial = data.nombre ? (data.nombre as String).trim() : null
+            if (data.tieneInicio instanceof Boolean) tieneInicioActividades = (data.tieneInicio ? "SI" : "NO")
+            fechaInicioActividades = data.fechaInicioActividades
+
+            actividadesEconomicas = (data.girosNegocio ?: []).collect { giro -> [
+                    descripcion: giro.descripcion,
+                    codigo: giro.codigo,
+                    categoria: (giro.categoriaTributaria == "1" ? "Primera" : "Segunda"),
+                    afecta: (giro.indicadorAfectoIva == "S" ? "Si" : "No"),
+                    fecha: giro.fechaInicio
+            ] }
             ]]></script>
         </actions>
     </service>
@@ -244,48 +271,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
-    <service verb="get" noun="Captcha">
-        <!-- curl -X POST - -header 'Accept: application/json' -d "oper=0" https://zeus.sii.cl/cvc_cgi/stc/CViewCaptcha.cgi -->
-        <in-parameters>
-            <parameter name="oper" default-value="0"/>
-        </in-parameters>
-        <out-parameters>
-            <parameter name="txtCaptcha"/>
-            <parameter name="code"/>
-        </out-parameters>
-        <actions>
-            <script><![CDATA[import org.moqui.util.RestClient
-                import cl.moit.net.ClientAuthRequestFactory
-                import javax.net.ssl.SSLHandshakeException
-
-                location = 'https://zeus.sii.cl/cvc_cgi/stc/CViewCaptcha.cgi'
-
-                // zeus.sii.cl's cluster intermittently fails the TLS handshake (~40% per connection);
-                // retry lands on a healthy node. Force TLS 1.2 (no client cert needed for the captcha).
-                def captchaResponse = null
-                int maxAttempts = 8
-                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                    ClientAuthRequestFactory requestFactory = new ClientAuthRequestFactory(null, null, null, 0, true)
-                    try {
-                        captchaResponse = new RestClient().withRequestFactory(requestFactory).uri(location)
-                                .contentType('application/x-www-form-urlencoded').acceptContentType('application/json')
-                                .method('POST').text('oper=0').call()
-                        break
-                    } catch (Exception e) {
-                        boolean retryable = false
-                        for (Throwable t = e; t != null; t = t.cause) { if (t instanceof SSLHandshakeException || t instanceof java.io.EOFException) { retryable = true; break } }
-                        if (!retryable || attempt >= maxAttempts) throw e
-                        ec.logger.warn("SII captcha handshake attempt ${attempt}/${maxAttempts} failed (${e.message}); retrying")
-                        Thread.sleep(200)
-                    } finally {
-                        requestFactory.destroy()
-                    }
-                }
-                jsonResponse = captchaResponse?.jsonObject()
-                txtCaptcha = jsonResponse?.txtCaptcha
-                code = new String(Base64.decoder.decode(txtCaptcha)).substring(36,40)
-            ]]></script>
-        </actions>
-    </service>
+    <!-- get#Captcha (zeus.sii.cl/cvc_cgi/stc/CViewCaptcha.cgi) retired with the old getstc CGI flow
+         it only ever fed (ticket 104837): see get#SituacionTributariaTerceros, which replaced both
+         with the stc/noauthz SPA's no-captcha JSON backend. -->
 
 </services>
