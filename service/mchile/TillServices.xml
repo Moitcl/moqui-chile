@@ -148,6 +148,12 @@ along with this software (see the LICENSE.md file). If not, see
             <entity-find-one entity-name="moitutils.Till" value-field="till"/>
             <set field="finAccountId" from="tillShift.finAccountId"/>
             <entity-find-one value-field="fa" entity-name="mantle.account.financial.FinancialAccount"/>
+            <if condition="tillShift.closeBalanceExpected == null">
+                <return error="true" message="TillShift ${tillShiftId} has no closeBalanceExpected even though it is in status TillShiftClosing; stop#Shift should have set it from the Till's actualBalance"/>
+            </if>
+            <if condition="tillShift.closeBalanceCounted == null">
+                <return error="true" message="TillShift ${tillShiftId} has no closeBalanceCounted; update#CountedBalance must be called before closing"/>
+            </if>
             <if condition="fa.actualBalance != tillShift.closeBalanceExpected">
                 <return error="true" message="Error: Balance changed in FinancialAccount after stopping Shift ${tillShiftId}"/>
             </if>
@@ -259,7 +265,7 @@ along with this software (see the LICENSE.md file). If not, see
                 tillActive = tillShift.statusId == 'TillShiftOpen'
                 tillWaitingToClose = (tillShift.statusId in ['TillShiftClosing'])
                 tillReadyToClose = tillReadyToClose && tillWaitingToClose && tillShift.closeBalanceCounted != null
-                if (tillReadyToClose && tillShift.closeBalanceExpected != tillShift.closeBalanceCounted)
+                if (tillReadyToClose && tillShift.closeBalanceExpected != null && tillShift.closeBalanceExpected != tillShift.closeBalanceCounted)
                     closingConfirmation = ec.l10n.localize("Difference of ${tillShift.closeBalanceCounted-tillShift.closeBalanceExpected} will be registered.")
             ]]></script>
         </actions>
