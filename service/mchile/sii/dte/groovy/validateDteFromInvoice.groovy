@@ -107,7 +107,7 @@ try {
     // ===== Phase 3: Generate DTE from Cloned Order =====
 
     Map dteResult = ec.service.sync()
-            .name("moit.erp.CRMServices.generate#DTE")
+            .name("mchile.sii.dte.DteErpSeamServices.generate#DteFromOrder")
             .parameters([orderId: clonedOrderId])
             .call()
 

@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <!-- Org-context seam (ticket 103902): MoquiChile-owned dispatcher services that invert the
+         dependency on moit-utils. Each service resolves its real implementation at runtime from
+         moqui.service.ServiceRegister (keyed by serviceRegisterId); the upper layer registers the real
+         implementations via seed data (OrgContextSeamRegisterData.xml). When no implementation is
+         registered (MoquiChile-only deploy) each service falls back to a safe MoquiChile-only default. -->
+
+    <service verb="get" noun="TopAncestor">
+        <description>Org-context seam: resolve the top ancestor org for a party list.
+            No-op default leaves parentPartyId null (callers fall back to their own id).</description>
+        <in-parameters>
+            <parameter name="partyIdList" type="List"/>
+            <parameter name="visitedPartyIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="parentPartyId"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.org.getTopAncestor"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: leave parentPartyId null -->
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="get" noun="UserOrganizationInfo">
+        <description>Org-context seam: resolve the current user's organization/tenant filter context.
+            No-op default returns empty org lists, null tenant/active-org, isMoitAdmin=false
+            (unfiltered — acceptable for a MoquiChile-only deploy).</description>
+        <in-parameters>
+            <parameter name="childRoleTypeId" type="List" default="['OrgInternal', 'OrgSubsidiary']"/>
+            <parameter name="parentRoleTypeId" type="List" default="['OrgInternal', 'OrgParent']"/>
+            <parameter name="agentRoleTypeId" type="List"/>
+            <parameter name="checkValidActiveOrgId" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="userOrgList" type="List">
+                <parameter name="userOrg" type="Map">
+                    <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                    <parameter name="partyName"/>
+                </parameter>
+            </parameter>
+            <parameter name="userOrgIds" type="List"><parameter name="userOrgId"/></parameter>
+
+            <parameter name="activeOrgId"/>
+            <parameter name="activeOrg" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                <parameter name="partyName"/>
+            </parameter>
+
+            <parameter name="filterOrgIds" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithParents" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithChildren" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithParentsAndChildren" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgRuts" type="List"><parameter name="orgRut"/></parameter>
+
+            <parameter name="activeTenantId"/>
+            <parameter name="activeTenant" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                <parameter name="partyName"/>
+            </parameter>
+            <parameter name="tenantPartyIds" type="List">
+                <parameter name="tenantPartyId"/>
+            </parameter>
+            <parameter name="tenantPartyList" type="List">
+                <parameter name="tenant">
+                    <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                    <parameter name="partyName"/>
+                </parameter>
+            </parameter>
+            <parameter name="currentTenant" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+            </parameter>
+            <parameter name="currentTenantId"/>
+            <parameter name="moitTenantUserGroupType" type="List"/>
+            <parameter name="isMoitAdmin" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.org.getUserOrganizationInfo"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: empty org lists, null tenant/active-org, not admin -->
+                <set field="userOrgList" from="[]"/>
+                <set field="userOrgIds" from="[]"/>
+                <set field="filterOrgIds" from="[]"/>
+                <set field="filterOrgIdsWithParents" from="[]"/>
+                <set field="filterOrgIdsWithChildren" from="[]"/>
+                <set field="filterOrgIdsWithParentsAndChildren" from="[]"/>
+                <set field="filterOrgRuts" from="[]"/>
+                <set field="tenantPartyIds" from="[]"/>
+                <set field="tenantPartyList" from="[]"/>
+                <set field="moitTenantUserGroupType" from="[]"/>
+                <set field="isMoitAdmin" from="false"/>
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="setup" noun="UserOrganizationInfo">
+        <description>Org-context seam: resolve and stash the user's organization/tenant filter context
+            onto ec.user.context. No-op default returns empty org lists and stashes nothing meaningful
+            (unfiltered — acceptable for a MoquiChile-only deploy).</description>
+        <in-parameters>
+            <parameter name="childRoleTypeId" type="List" default="['OrgInternal', 'OrgSubsidiary']"/>
+            <parameter name="parentRoleTypeId" type="List" default="['OrgInternal', 'OrgParent']"/>
+            <parameter name="agentRoleTypeId" type="List" default="['Agent']"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="userOrgList" type="List">
+                <parameter name="userOrg" type="Map">
+                    <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                    <parameter name="partyName"/>
+                </parameter>
+            </parameter>
+            <parameter name="userOrgIds" type="List"><parameter name="userOrgId"/></parameter>
+
+            <parameter name="activeOrgId"/>
+            <parameter name="activeOrg" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                <parameter name="partyName"/>
+            </parameter>
+
+            <parameter name="filterOrgIds" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithParents" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithChildren" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgIdsWithParentsAndChildren" type="List"><parameter name="userOrgId"/></parameter>
+            <parameter name="filterOrgRuts" type="List"><parameter name="orgRut"/></parameter>
+
+            <parameter name="activeTenantId"/>
+            <parameter name="activeTenant" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                <parameter name="partyName"/>
+            </parameter>
+            <parameter name="tenantPartyIds" type="List">
+                <parameter name="tenantPartyId"/>
+            </parameter>
+            <parameter name="tenantPartyList" type="List">
+                <parameter name="tenant">
+                    <auto-parameters entity-name="mantle.party.PartyDetail"/>
+                    <parameter name="partyName"/>
+                </parameter>
+            </parameter>
+            <parameter name="currentTenant" type="Map">
+                <auto-parameters entity-name="mantle.party.PartyDetail"/>
+            </parameter>
+            <parameter name="currentTenantId"/>
+            <parameter name="moitTenantUserGroupType" type="List"/>
+        </out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.org.setupUserOrganizationInfo"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: empty org lists, stash nothing meaningful -->
+                <set field="userOrgList" from="[]"/>
+                <set field="userOrgIds" from="[]"/>
+                <set field="filterOrgIds" from="[]"/>
+                <set field="filterOrgIdsWithParents" from="[]"/>
+                <set field="filterOrgIdsWithChildren" from="[]"/>
+                <set field="filterOrgIdsWithParentsAndChildren" from="[]"/>
+                <set field="filterOrgRuts" from="[]"/>
+                <set field="tenantPartyIds" from="[]"/>
+                <set field="tenantPartyList" from="[]"/>
+                <set field="moitTenantUserGroupType" from="[]"/>
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="expand" noun="ParentOrganizationList">
+        <description>Org-context seam: expand an org list up the PrtOrgRollup chain.
+            No-op default returns the input list unchanged (identity).</description>
+        <in-parameters>
+            <parameter name="organizationPartyId" type="List"/>
+            <parameter name="childRoleTypeId" type="List" default="['OrgInternal', 'OrgSubsidiary']"/>
+            <parameter name="parentRoleTypeId" type="List" default="['OrgInternal', 'OrgParent']"/>
+        </in-parameters>
+        <out-parameters><parameter name="orgPartyIdList" type="List"/></out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.org.expandParentOrganizationList"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: identity — return the inputs -->
+                <set field="orgPartyIdList" from="organizationPartyId ?: []"/>
+            </else></if>
+        </actions>
+    </service>
+
+    <service verb="get" noun="PartyOrParentSetting">
+        <description>Org-context seam: resolve a party (or parent-org) setting value.
+            No-op default returns the PartySettingType.defaultValue (mantle) so runtime settings
+            like moit.dte.CafFrmaEnforcement keep their configured default without moit-utils present.</description>
+        <in-parameters>
+            <parameter name="partySettingTypeId" required="true"/>
+            <parameter name="partyId"/>
+            <parameter name="partyRelationshipId"/>
+            <parameter name="atDate" type="Timestamp" default="ec.user.nowTimestamp"/>
+            <parameter name="useClone" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters><parameter name="settingValue"/></out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.service.ServiceRegister" value-field="reg" cache="true">
+                <field-map field-name="serviceRegisterId" value="mchile.org.getPartyOrParentSetting"/>
+            </entity-find-one>
+            <if condition="reg?.serviceName"><then>
+                <script>outMap = ec.service.sync().name(reg.serviceName).parameters(context).disableAuthz().call()</script>
+                <script>if (outMap) context.putAll(outMap)</script>
+            </then><else>
+                <!-- no-op default: PartySettingType.defaultValue (mantle) -->
+                <entity-find-one entity-name="mantle.party.PartySettingType" value-field="partySettingType" cache="true">
+                    <field-map field-name="partySettingTypeId"/>
+                </entity-find-one>
+                <set field="settingValue" from="partySettingType?.defaultValue"/>
+            </else></if>
+        </actions>
+    </service>
+
+</services>

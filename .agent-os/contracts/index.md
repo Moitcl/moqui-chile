@@ -76,7 +76,7 @@ rejected. Per-concept evidence is in [`gap-report.md`](gap-report.md) (§ Third-
 
 | Slug | Kind | Sev | Description |
 |------|------|-----|-------------|
-| `till-ledger-gl-account-id-shape` | domain-invariant | **ENFORCED** | ✅ Till ledger postings single-sourced via new finder `get#TillGlAccountId` (4 roles → seeded `CL-` PKs); bare ids fixed (cashSource→CL-110104000, difference→**new seeded CL-730300000** Sobrantes/Faltantes de Caja, income→CL-130101000, other→CL-130304000). FK is the structural backstop (gotcha #8). 2 invariant tests (resolve-to-seeded + defaults-match-finder). |
+| `till-ledger-gl-account-id-shape` | — | **RELOCATED → moit-erp** | Relocated 2026-09-14 (ticket 103902 C1a POS decouple) to `moit-erp/.agent-os/contracts/till-ledger-gl-account-id-shape.yml` together with the POS Till services it governs (`moit.erp.pos.TillServices`). The GlAccount seed shape (`data/GlAccountsAndSettings.xml`) stays in MoquiChile and is recorded as a prose seed-writer on the moit-erp contract. |
 | `holiday-category-taxonomy-id` | domain-invariant | **ENFORCED** | ✅ **Real typo fixed:** 12 `HolidayChlReligious`→`HolidayChlReligioso` literals in HolidayServices.xml (no FK → silent orphans); + logic migration `migrate#HolidayReligiousCategoryId` re-keys existing orphan WorkEffortCategoryAppl rows. Canonical read `find#HolidaysOnDate`. 2 invariant tests (written-categories-are-seeded + religious-holidays-classified-and-findable end-to-end). |
 | `dte-acuse-recep-estado-code` | payload | **ENFORCED** | ✅ Per-DTE reception verdict `estadoRecepDte` (0/1/2) single-sourced via new pure finder `classify#EstadoRecepDte`; both DteLoadServices if/else chains + processEnvioDte counts routed through it; `${estadoRecepDte}`→`${outMap.estadoRecepDte}` log bug fixed. 2 invariant tests (every-verdict-maps-to-one-bucket + producer-verdict-set-is-closed). |
 | `dte-cedible-eligibility` | domain-invariant | **ENFORCED** | ✅ Reframed from `dte-cedible-document-type-set` (flat set) to **type + forma-pago + reference**: cedible = {Ftdt-33,34,43,46} **crédito** OR Ftdt-52 **with a Factura reference**. New finders `is#CedibleDte` + `is#AcceptanceEligibleDteType`; routed generateCedible + acceptance + 2 screens. **Behavior change** (contado no longer cedible; Ftdt-43 added; standalone guías excluded). 3 invariant tests. |
@@ -93,7 +93,7 @@ mantle statuses, not a shared written+read fact).
 
 ## Status
 
-58 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
+53 contracts are `enforced` (`dte-sent-rec-status`, `dte-envio-status`, `product-vat-exemption-category`,
 `party-dte-certificate-delegation`, `dte-envio-fiscal-document-membership`,
 `dte-envio-internal-id-correlation`, `dte-envio-retry-bookkeeping`, `fiscal-tax-document-issued-status`,
 `dte-doc-type-business-classification-lists`, `fiscal-tax-document-type-sii-code`, `dte-sent-auth-status`,
@@ -105,17 +105,19 @@ mantle statuses, not a shared written+read fact).
 `dte-item-type-extensions`, `ftd-forma-pago-enum`, `dte-email-processing-status-seed`,
 `dte-generation-user-preferences`, `dte-schema-validation-failure-notification`,
 `guia-despacho-fiscal-document-extension`, `ftd-sii-action-deadline`,
-`party-business-activity-giro`, `org-internal-role-issuer-discriminator`, `counterpart-role-typing`,
+`party-business-activity-giro`, `org-internal-role-issuer-discriminator`,
 `invoice-status-dte-lifecycle`, `ftd-modification-status`, `fiscal-tax-document-content-type`,
 `dte-content-storage-base-url`, `dte-import-owner-selection-setting`, `dte-envio-type-enum`,
 `referencia-dte-type-discriminator`, `chile-vat-rate-iva-line`, `payment-instrument-chile-enum`,
 `invoice-item-dte-rounding-reconciliation`, `chile-currency-exchange-rate`, `bcentral-dataseries-mapping`,
 `chile-special-currency-period-semantics`, `chile-comuna-region-geo-resolution`,
 `chile-holiday-workeffort`, `boleta-net-gross-xml-indicator`, `fiscal-tax-document-term-extension`,
-`postal-tax-contact-purpose`, `product-barcode-identification`, `till-shift-lifecycle-status`,
-`till-shift-document-status-type`, `sii-sentinel-rut`);
+`postal-tax-contact-purpose`, `sii-sentinel-rut`);
 the other 1 is `status: draft` — `sii-token-session-credential`, intentionally kept draft (not unit-enforceable;
 needs live SII SOAP + cert — see its header). (productstore-payment-glaccount-mapping was relocated to moit-utils 2026-06-22.)
+(Relocated to moit-erp 2026-09-14 — ticket 103902 C1a POS decouple — with the POS services they govern:
+`counterpart-role-typing`, `product-barcode-identification`, `till-shift-lifecycle-status`,
+`till-shift-document-status-type`, `till-ledger-gl-account-id-shape`.)
 The `validateContracts` gate only resolves references for `enforced` contracts, so drafts pass the gate
 (verified clean across all 59). Many drafts propose a *new* canonical finder marked `# PROPOSED` —
 `/contract-author` creates it when promoting (writes the Spock test, flips the status).
