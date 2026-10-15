@@ -945,7 +945,7 @@ class DteGenerationTests extends Specification {
     }
 
     @Unroll
-    def "003b - generate#Factura receiver tax address requirement is conditional on DTE type (#dteType, #description, requireTaxAddress=#requireTaxAddress)"() {
+    def "003b - generate-Factura receiver tax address requirement is conditional on DTE type (#dteType, #description, requireTaxAddress=#requireTaxAddress)"() {
         // Regression test for ticket 106977: get#ReceiverInfo returns direccionReceptor/comunaReceptor
         // as '' (not null) for Ftdt-39/41/56/61 (requireTaxAddress=false). generate#Factura /
         // generate#FacturaInternal must accept that for those types (Notas de Crédito/Débito commonly
