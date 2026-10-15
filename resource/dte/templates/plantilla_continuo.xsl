@@ -35,6 +35,7 @@
     <xsl:param name="marginRightMm" select="5"/>
     <xsl:param name="paperWidthMm" select="80"/>
     <xsl:param name="tedSvgDataUri" select="''"/>
+    <xsl:param name="sitioConsultaBoleta" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -298,6 +299,17 @@
             <xsl:variable name="showNoFactBox" select="boolean($nfLines) and ($cedible != 'true' or $noFacturableWithCedible = 'Y' or $noFacturableWithCedible = 'true')"/>
             <xsl:variable name="nfBoxHeight"><xsl:choose><xsl:when test="$showNoFactBox"><xsl:value-of select="10 + count($nfLines) * 5"/></xsl:when><xsl:otherwise>0</xsl:otherwise></xsl:choose></xsl:variable>
             <xsl:variable name="pagoTotalsHeight"><xsl:choose><xsl:when test="siidte:Encabezado/siidte:Totales/siidte:VlrPagar | Encabezado/Totales/VlrPagar | siidte:Encabezado/siidte:Totales/siidte:MontoNF | Encabezado/Totales/MontoNF">12</xsl:when><xsl:otherwise>0</xsl:otherwise></xsl:choose></xsl:variable>
+            <!-- Extra roll height for the optional "Consulte esta boleta en: ..." line (boleta 39/41 only, when
+                 configured). Sized like textoCuentaBancariaHeight above: wrap-estimate by character count so a
+                 long URL (which does not wrap-point-break like prose) still reserves enough roll height. -->
+            <xsl:variable name="sitioConsultaBoletaHeight">
+                <xsl:choose>
+                    <xsl:when test="(siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=39 or Encabezado/IdDoc/TipoDTE=39 or siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=41 or Encabezado/IdDoc/TipoDTE=41) and normalize-space($sitioConsultaBoleta) != ''">
+                        <xsl:value-of select="ceiling((string-length($sitioConsultaBoleta) + 25) div $charsPerLine) * 4"/>
+                    </xsl:when>
+                    <xsl:otherwise>0</xsl:otherwise>
+                </xsl:choose>
+            </xsl:variable>
             <!-- Estimated roll height (heuristic; keep a small safety margin — under-sizing CLIPS the roll,
                  over-sizing only leaves a blank tail). Per-item / per-line terms are calibrated so a long
                  DTE still fits; the fixed base is what dominates (and over-sized) short receipts.
@@ -314,7 +326,7 @@
                  - References section: 14mm base + (references * 2 * 4mm)
                  - Cuenta bancaria text: calculated separately
             -->
-            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight"/>
+            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight + $sitioConsultaBoletaHeight"/>
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" margin-top="5mm" margin-bottom="5mm">
                     <xsl:attribute name="page-height"><xsl:value-of select="$estimatedHeightMm"/>mm</xsl:attribute>
@@ -1028,6 +1040,9 @@
             </fo:external-graphic></fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Timbre Electrónico SII</fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Resolución Ex. SII N° <xsl:value-of select="$numeroResolucionSii"/> de <xsl:value-of select="$fechaResolucionSii"/> - Verifique Documento: www.sii.cl</fo:block>
+            <xsl:if test="(../siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=39 or ../Encabezado/IdDoc/TipoDTE=39 or ../siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=41 or ../Encabezado/IdDoc/TipoDTE=41) and normalize-space($sitioConsultaBoleta) != ''">
+                <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Consulte esta boleta en: <xsl:value-of select="$sitioConsultaBoleta"/></fo:block>
+            </xsl:if>
         </fo:block-container>
     </xsl:template>
 
