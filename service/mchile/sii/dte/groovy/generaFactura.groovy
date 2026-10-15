@@ -14,6 +14,20 @@ import groovy.xml.MarkupBuilder
 
 ExecutionContext ec = context.ec
 
+// direccionReceptor/comunaReceptor are mandatory only for DTE types requiring a receiver tax
+// address (see MoquiDTEUtils.requiresReceiverTaxAddress). Runs before any folio/CAF reservation
+// or entity write so a rejection never burns a folio.
+if (MoquiDTEUtils.requiresReceiverTaxAddress(fiscalTaxDocumentTypeEnumId)) {
+    if (!direccionReceptor) {
+        ec.message.addError("El campo direccionReceptor no puede estar vacio")
+        return
+    }
+    if (!comunaReceptor) {
+        ec.message.addError("El campo comunaReceptor no puede estar vacio")
+        return
+    }
+}
+
 // Convert generarXmlMontosBrutos boolean to indicadorMontosBrutos integer for XML generation
 // Only set to 1 if true, otherwise leave as null (don't set 0)
 indicadorMontosBrutos = generarXmlMontosBrutos ? 1 : null
