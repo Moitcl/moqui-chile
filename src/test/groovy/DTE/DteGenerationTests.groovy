@@ -946,12 +946,7 @@ class DteGenerationTests extends Specification {
 
     @Unroll
     def "003b - generate-Factura receiver tax address requirement is conditional on DTE type (#dteType, #description, requireTaxAddress=#requireTaxAddress)"() {
-        // Regression test for ticket 106977: get#ReceiverInfo returns direccionReceptor/comunaReceptor
-        // as '' (not null) for Ftdt-39/41/56/61 (requireTaxAddress=false). generate#Factura /
-        // generate#FacturaInternal must accept that for those types (Notas de Crédito/Débito commonly
-        // reference a Boleta's consumidor final, who has no tax address on file), while continuing to
-        // reject it for types that DO require a receiver tax address (Ftdt-33/34/46/52/43), exactly as
-        // before this fix. Mirrors what get#ReceiverInfo actually emits: '', not omitted/null.
+        // Mirrors what get#ReceiverInfo emits for a receiver with no PostalTax address: '', not null.
         when:
         List detailList = [ [ description: "Test Product for ${description}", quantity: 1, amount: amount, afecto: (dteType != 'Ftdt-34') ] ]
         if (dteType != 'Ftdt-34')
@@ -986,17 +981,17 @@ class DteGenerationTests extends Specification {
 
         then:
         if (requireTaxAddress) {
-            ec.message.hasError()
-            ec.message.getErrorsString().contains("no puede estar vacio")
-            !result.fiscalTaxDocumentId
-            fiscalDoc == null
+            assert ec.message.hasError()
+            assert ec.message.getErrorsString().contains("direccionReceptor") || ec.message.getErrorsString().contains("comunaReceptor")
+            assert !result.fiscalTaxDocumentId
+            assert fiscalDoc == null
         } else {
-            !ec.message.hasError()
-            result.fiscalTaxDocumentId
-            fiscalDoc != null
-            fiscalDoc.fiscalTaxDocumentTypeEnumId == dteType
-            !dteXmlContains(result.fiscalTaxDocumentId, "<DirRecep>")
-            !dteXmlContains(result.fiscalTaxDocumentId, "<CmnaRecep>")
+            assert !ec.message.hasError() : "unexpected error: ${ec.message.getErrorsString()}"
+            assert result.fiscalTaxDocumentId
+            assert fiscalDoc != null
+            assert fiscalDoc.fiscalTaxDocumentTypeEnumId == dteType
+            assert !dteXmlContains(result.fiscalTaxDocumentId, "<DirRecep>")
+            assert !dteXmlContains(result.fiscalTaxDocumentId, "<CmnaRecep>")
         }
 
         cleanup:

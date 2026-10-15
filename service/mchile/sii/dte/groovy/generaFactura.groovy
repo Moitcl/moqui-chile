@@ -14,11 +14,9 @@ import groovy.xml.MarkupBuilder
 
 ExecutionContext ec = context.ec
 
-// direccionReceptor/comunaReceptor are only mandatory for DTE types that require a receiver tax
-// address (see MoquiDTEUtils.requiresReceiverTaxAddress); Boletas and Notas de Crédito/Débito
-// (Ftdt-39/41/56/61) legitimately have none. Validated here (rather than via in-parameters
-// required="true") since the requirement is conditional on fiscalTaxDocumentTypeEnumId. Checked
-// before any folio/CAF reservation or entity write so a rejection never burns a folio.
+// direccionReceptor/comunaReceptor are mandatory only for DTE types requiring a receiver tax
+// address (see MoquiDTEUtils.requiresReceiverTaxAddress). Runs before any folio/CAF reservation
+// or entity write so a rejection never burns a folio.
 if (MoquiDTEUtils.requiresReceiverTaxAddress(fiscalTaxDocumentTypeEnumId)) {
     if (!direccionReceptor) {
         ec.message.addError("El campo direccionReceptor no puede estar vacio")

@@ -1211,10 +1211,12 @@ class MoquiDTEUtils {
     }
 
     /**
-     * Document types for which the SII does NOT require a receiver tax address (DirRecep/CmnaRecep):
-     * Boletas (39/41) and Notas de Crédito/Débito (56/61). All other DTE types (including Facturas
-     * 33/34/46/52 and Liquidaciones 43) require it. Single source of truth for this policy, shared
-     * between DteGenerationServices.get#ReceiverInfo (which populates the fields) and
+     * Document types for which this component does NOT require a receiver tax address
+     * (DirRecep/CmnaRecep) to be populated before generation: Boletas (39/41) and Notas de
+     * Crédito/Débito (56/61). The SII schema itself (DTE_v10.xsd) marks DirRecep/CmnaRecep
+     * minOccurs="0" for all standard DTE types (only Liquidaciones, Ftdt-43, require them); this
+     * list is stricter component policy for B2B/dispatch types (33/34/46/52). Single source of
+     * truth shared between DteGenerationServices.get#ReceiverInfo (which populates the fields) and
      * generaFactura.groovy (which decides whether their absence is an error).
      */
     public static final List<String> DTE_TYPES_WITHOUT_RECEIVER_TAX_ADDRESS = ['Ftdt-39', 'Ftdt-41', 'Ftdt-56', 'Ftdt-61'].asImmutable()
