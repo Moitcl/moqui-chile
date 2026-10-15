@@ -8,9 +8,16 @@ import org.eclipse.jetty.http.HttpField
 
 ExecutionContext ec = context.ec
 
+// Environment of THIS request (the urlSolicitud host), captured before load#DteConfig below
+// overwrites "boletaIsProduction" in context with the party's own (possibly different) setting.
+boolean requestIsProduction = boletaIsProduction as boolean
+
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameters([partyId:partyId]).call())
 
-if (tokenBoleta != null && tokenBoletaLastUsage != null && (ec.user.nowTimestamp.time - tokenBoletaLastUsage.time) < 50*60*1000) {
+boolean cachedTokenIsProduction = tokenBoletaIsProduction == 'Y'
+if (tokenBoleta != null && tokenBoletaLastUsage != null && tokenBoletaIsProduction != null
+        && cachedTokenIsProduction == requestIsProduction
+        && (ec.user.nowTimestamp.time - tokenBoletaLastUsage.time) < 50*60*1000) {
     token = tokenBoleta
     ec.service.sync().name("update#mchile.dte.PartyDteParams").parameters([partyId:partyId, tokenBoletaLastUsage:ec.user.nowTimestamp]).call()
     return
@@ -21,7 +28,7 @@ String now = "-"+System.nanoTime()
 String returnedToken = "0"
 
 //String semilla = getSemilla()
-semilla = ec.service.sync().name("mchile.sii.dte.DteCommServices.get#SeedBoleta").parameters([boletaIsProduction:boletaIsProduction]).call().semilla
+semilla = ec.service.sync().name("mchile.sii.dte.DteCommServices.get#SeedBoleta").parameters([boletaIsProduction:requestIsProduction]).call().semilla
 
 StringWriter xmlWriter = new StringWriter()
 MarkupBuilder xmlBuilder = new MarkupBuilder(xmlWriter)
@@ -67,6 +74,7 @@ glosa = header.GLOSA.text()
 //ec.logger.info("glosa: ${glosa}")
 ec.logger.info("Got new token from ${uploadUrl.host}: ${token}")
 if (token != null && token.length() > 0)
-    ec.service.sync().name("update#mchile.dte.PartyDteParams").parameters([partyId:partyId, tokenBoleta:token, tokenBoletaLastUsage:ec.user.nowTimestamp]).call()
+    ec.service.sync().name("update#mchile.dte.PartyDteParams").parameters([partyId:partyId, tokenBoleta:token,
+            tokenBoletaLastUsage:ec.user.nowTimestamp, tokenBoletaIsProduction:(requestIsProduction ? 'Y' : 'N')]).call()
 
 return

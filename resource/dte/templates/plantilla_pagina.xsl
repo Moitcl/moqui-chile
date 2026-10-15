@@ -31,6 +31,7 @@
     <xsl:param name="draft" select="'N'"/>
     <xsl:param name="unnamedCustomer" select="'N'"/>
     <xsl:param name="tedSvgDataUri" select="''"/>
+    <xsl:param name="sitioConsultaBoleta" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -921,6 +922,9 @@
             <fo:block><fo:external-graphic content-width="5.6cm"><xsl:attribute name="src"><xsl:value-of select="$tedSvgDataUri"/></xsl:attribute></fo:external-graphic></fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Timbre Electrónico SII</fo:block>
             <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Resolución Ex. SII N° <xsl:value-of select="$numeroResolucionSii"/> de <xsl:value-of select="$fechaResolucionSii"/> - Verifique Documento: www.sii.cl</fo:block>
+            <xsl:if test="(../siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=39 or ../Encabezado/IdDoc/TipoDTE=39 or ../siidte:Encabezado/siidte:IdDoc/siidte:TipoDTE=41 or ../Encabezado/IdDoc/TipoDTE=41) and normalize-space($sitioConsultaBoleta) != ''">
+                <fo:block font-size="7pt" font-family="sans-serif" text-align="center">Consulte esta boleta en: <xsl:value-of select="$sitioConsultaBoleta"/></fo:block>
+            </xsl:if>
         </fo:block-container>
     </xsl:template>
 
