@@ -944,7 +944,75 @@ class DteGenerationTests extends Specification {
         "Ftdt-56"  | "Nota de Débito"      | 25000   // Debit note
     }
 
-    @Unroll 
+    @Unroll
+    def "003b - generate#Factura receiver tax address requirement is conditional on DTE type (#dteType, #description, requireTaxAddress=#requireTaxAddress)"() {
+        // Regression test for ticket 106977: get#ReceiverInfo returns direccionReceptor/comunaReceptor
+        // as '' (not null) for Ftdt-39/41/56/61 (requireTaxAddress=false). generate#Factura /
+        // generate#FacturaInternal must accept that for those types (Notas de Crédito/Débito commonly
+        // reference a Boleta's consumidor final, who has no tax address on file), while continuing to
+        // reject it for types that DO require a receiver tax address (Ftdt-33/34/46/52/43), exactly as
+        // before this fix. Mirrors what get#ReceiverInfo actually emits: '', not omitted/null.
+        when:
+        List detailList = [ [ description: "Test Product for ${description}", quantity: 1, amount: amount, afecto: (dteType != 'Ftdt-34') ] ]
+        if (dteType != 'Ftdt-34')
+            detailList.add([ itemTypeEnumId:'ItemVatTax', quantity:1, amount:amount*0.19 ])
+        Map parameters = [
+                fiscalTaxDocumentTypeEnumId: dteType,
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                giroReceptor: "Test Business Activity",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "",
+                comunaReceptor: "",
+                detailList: detailList
+        ]
+        if (dteType in ['Ftdt-56', 'Ftdt-61']) {
+            Map referencia = [fiscalTaxDocumentTypeEnumId:'Ftdt-33', folio:'12346', razonReferencia:'Modifica el documento', fecha:ec.user.nowTimestamp]
+            if (dteType == 'Ftdt-61')
+                referencia.codigo = 1
+            parameters.referenciaList = [referencia]
+        }
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura").parameters(parameters).call()
+
+        if (result.fiscalTaxDocumentId) {
+            createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+        }
+
+        EntityValue fiscalDoc = result.fiscalTaxDocumentId ? ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", result.fiscalTaxDocumentId)
+            .one() : null
+
+        then:
+        if (requireTaxAddress) {
+            ec.message.hasError()
+            ec.message.getErrorsString().contains("no puede estar vacio")
+            !result.fiscalTaxDocumentId
+            fiscalDoc == null
+        } else {
+            !ec.message.hasError()
+            result.fiscalTaxDocumentId
+            fiscalDoc != null
+            fiscalDoc.fiscalTaxDocumentTypeEnumId == dteType
+            !dteXmlContains(result.fiscalTaxDocumentId, "<DirRecep>")
+            !dteXmlContains(result.fiscalTaxDocumentId, "<CmnaRecep>")
+        }
+
+        cleanup:
+        ec.message.clearAll()
+        totalFieldsChecked += 3
+        logger.info("✓ ${description} tax-address-requirement test passed (requireTaxAddress=${requireTaxAddress})")
+
+        where:
+        dteType    | description           | amount  | requireTaxAddress
+        "Ftdt-33"  | "Factura Electrónica" | 119000  | true
+        "Ftdt-34"  | "Factura Exenta"      | 100000  | true
+        "Ftdt-61"  | "Nota de Crédito"     | 50000   | false
+        "Ftdt-56"  | "Nota de Débito"      | 25000   | false
+    }
+
+    @Unroll
     def "004 - generate Boletas using generate-Boleta service (#dteType, #description)"() {
         when:
 
@@ -3122,6 +3190,20 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         List<String> values = []
         for (int i = 0; i < nodes.length; i++) values.add(nodes.item(i).textContent)
         return values
+    }
+
+    /** Reads the raw Ftdct-Xml content for a FiscalTaxDocument and checks for a literal substring
+     *  (e.g. an unexpected "<DirRecep>" tag). Used by 106977's regression test to prove DirRecep/
+     *  CmnaRecep are genuinely omitted from the generated XML, not merely blank-but-present. */
+    private boolean dteXmlContains(String fiscalTaxDocumentId, String needle) {
+        if (!fiscalTaxDocumentId) return false
+        Map contentResult = ec.service.sync().name("mchile.sii.dte.DteContentServices.get#DteContent")
+            .parameters([fiscalTaxDocumentId: fiscalTaxDocumentId, fiscalTaxDocumentContentTypeEnumId: "Ftdct-Xml"]).call()
+        if (!contentResult.contentRef) return false
+        InputStream xmlStream = contentResult.contentRef.openStream()
+        String xml = xmlStream.getText("ISO-8859-1")
+        xmlStream.close()
+        return xml.contains(needle)
     }
 
     def "ACTECO-1 - caller-provided codigosActividadEconomica wins over configured PartyDteParams value"() {
