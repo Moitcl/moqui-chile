@@ -19,7 +19,7 @@ import java.sql.Timestamp
    seeded in entity/DteEntities.xml:656-661) plus the signed aggregate modificationAmount.
 
    - Sole writer: mchile.sii.dte.DteModificationRegistrationServices.process#ModificationReferencesForDte
-     (DteModificationRegistrationServices.xml:91-93, reached via check#DteModificationReferences:159).
+     (DteModificationRegistrationServices.xml:100, reached via check#DteModificationReferences:166).
    - Canonical read: mchile.sii.dte.DteInfoServices.get#FiscalTaxDocumentModificationState
      (DteInfoServices.xml:154-175): in fiscalTaxDocumentId; out modificationStatusId,
      modificationAmount, isModified (Boolean), isRevoked (Boolean).
@@ -32,6 +32,7 @@ import java.sql.Timestamp
    - modification-status-defined   -> allWrittenStatusesAreDefined
    - modification-amount-consistent -> statusMatchesAggregateAmount
    - revoked-is-terminal           -> revokedOrModifiedDteCannotBeAnulled
+   - reference-target-type-match   -> referenceTargetTypeMustMatch
 
    This class MUTATES (creates FiscalTaxDocument / FiscalTaxDocumentAttributes / ReferenciaDte /
    Invoice rows), so it uses a per-test transaction: setup() begins, cleanup() rolls back
@@ -157,6 +158,19 @@ class FtdModificationStatusContractTests extends Specification {
             ]).disableAuthz().call()
     }
 
+    /** Create an NC/ND reference declaring a target type (may differ from the referenced DTE's actual type). */
+    private void createDteReferenceWithDeclaredType(String fromDteId, String declaredTargetType, Integer toFolio) {
+        ec.service.sync().name("create#mchile.dte.ReferenciaDte")
+            .parameters([
+                fiscalTaxDocumentId: fromDteId,
+                referenciaTypeEnumId: "RefDteTypeFiscalTaxDocument",
+                fiscalTaxDocumentTypeEnumId: declaredTargetType,
+                rutEmisorFolio: ISSUER_RUT,
+                folio: toFolio.toString(),
+                codigoReferenciaEnumId: "MCHRefDteCodeCorrigeMonto"
+            ]).disableAuthz().call()
+    }
+
     /** Drive the canonical writer for the referencing (NC) document. */
     private void callProcessModificationReferences(String fiscalTaxDocumentId) {
         ec.service.sync().name(WRITER)
@@ -262,6 +276,27 @@ class FtdModificationStatusContractTests extends Specification {
         modAfterFull.modificationStatusId == "FtdmsRevoked"
         modAfterFull.isModified == true
         modAfterFull.isRevoked == true
+    }
+
+    // ---- invariant: reference-target-type-match ----
+
+    def "referenceTargetTypeMustMatch"() {
+        given: "an Invoice (Ftdt-33) of 100000 fully revoked by an NC referencing it"
+        String invoiceDteId = createTestDte("Ftdt-33", 44001, 100000.0)
+        String ncDteId = createTestDte("Ftdt-61", 45001, 100000.0)
+        createDteReference(ncDteId, "Ftdt-33", 44001)
+        callProcessModificationReferences(ncDteId)
+
+        expect:
+        getModState(invoiceDteId).modificationStatusId == "FtdmsRevoked"
+
+        when: "an unrelated ND shares the same folio but declares a different target type"
+        String ndOtherDteId = createTestDte("Ftdt-56", 46001, 50000.0)
+        createDteReferenceWithDeclaredType(ndOtherDteId, "Ftdt-39", 44001)
+        callProcessModificationReferences(invoiceDteId)
+
+        then: "the Invoice's state is unaffected by the mismatched-type reference"
+        getModState(invoiceDteId).modificationStatusId == "FtdmsRevoked"
     }
 
     // ---- invariant: revoked-is-terminal ----

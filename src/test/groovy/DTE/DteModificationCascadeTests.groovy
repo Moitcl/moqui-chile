@@ -351,6 +351,37 @@ class DteModificationCascadeTests extends Specification {
     }
 
     /**
+     * Mirrors loadDteFromDom.groovy's received-DTE entry point (checkPositiveModifiedTotal=false),
+     * the ONLY real caller for a document a municipality RECEIVES (e.g. an incoming NC/ND).
+     */
+    private void callCheckDteModificationReferencesReceived(String fiscalTaxDocumentId) {
+        ec.service.sync().name("mchile.sii.dte.DteModificationRegistrationServices.check#DteModificationReferences")
+            .parameters([fiscalTaxDocumentId: fiscalTaxDocumentId, checkPositiveModifiedTotal: false])
+            .call()
+    }
+
+    /**
+     * Creates a ReferenciaDte row with an explicit codigoReferenciaEnumId (CodRef), so a test can
+     * distinguish an anula (CodRef 1) from a corrige-texto (CodRef 2) reference, instead of the
+     * fixed "MCHRefDteCodeCorrigeMonto" baked into createDteReference().
+     */
+    private void createDteReferenceWithCode(String fromDteId, String toTypeEnumId, Integer toFolio, String codigoReferenciaEnumId) {
+        def fromDte = ec.entity.find("mchile.dte.FiscalTaxDocument")
+            .condition("fiscalTaxDocumentId", fromDteId)
+            .one()
+
+        ec.service.sync().name("create#mchile.dte.ReferenciaDte")
+            .parameters([
+                fiscalTaxDocumentId: fromDteId,
+                referenciaTypeEnumId: "RefDteTypeFiscalTaxDocument",
+                fiscalTaxDocumentTypeEnumId: toTypeEnumId,
+                rutEmisorFolio: fromDte.issuerPartyIdValue,
+                folio: toFolio.toString(),
+                codigoReferenciaEnumId: codigoReferenciaEnumId
+            ]).disableAuthz().call()
+    }
+
+    /**
      * Helper method to get DTE attributes
      */
     private EntityValue getDteAttributes(String fiscalTaxDocumentId) {
@@ -738,5 +769,172 @@ class DteModificationCascadeTests extends Specification {
 
         cleanup:
         logger.info("Test 010 completed: ref ${refId}")
+    }
+
+    /**
+     * Same-day anula (CodRef 1) + corrige-texto (CodRef 2) NCs via the received-DTE entry point,
+     * anula processed first. The corrige-texto NC's FiscalTaxDocument and ReferenciaDte row are
+     * created only AFTER the anula check call, so the first recompute genuinely sees only the
+     * anula reference (matching sequential same-day arrival).
+     */
+    def "011 - same-day anula + corrige-texto NCs stay Revoked, anula processed first"() {
+        given: "Invoice folio 5001 amount 100000, anula NC folio 6001 (full amount)"
+        String invoiceDteId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-33", fiscalTaxDocumentNumber: 5001, amount: 100000.0])
+        String ncAnulaId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6001, amount: 100000.0])
+        createDteReferenceWithCode(ncAnulaId, "Ftdt-33", 5001, "MCHRefDteCodeAnula")
+
+        when: "anula is received/processed first"
+        callCheckDteModificationReferencesReceived(ncAnulaId)
+        def afterAnula = getDteAttributes(invoiceDteId)
+
+        then:
+        afterAnula.modificationStatusId == "FtdmsRevoked"
+
+        when: "corrige-texto NC folio 6002 (zero amount) arrives and is processed"
+        String ncCorrigeTextoId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6002, amount: 0.0])
+        createDteReferenceWithCode(ncCorrigeTextoId, "Ftdt-33", 5001, "MCHRefDteCodeCorrigeTexto")
+        callCheckDteModificationReferencesReceived(ncCorrigeTextoId)
+        def afterBoth = getDteAttributes(invoiceDteId)
+
+        then:
+        afterBoth.modificationStatusId == "FtdmsRevoked"
+
+        cleanup:
+        logger.info("Test 011 completed: Invoice ${invoiceDteId}")
+    }
+
+    /**
+     * Same pair as test 011, corrige-texto processed first. The anula NC's FiscalTaxDocument and
+     * ReferenciaDte row are created only AFTER the corrige-texto check call, so the first recompute
+     * genuinely sees only the corrige-texto reference (matching sequential same-day arrival).
+     */
+    def "012 - same-day anula + corrige-texto NCs stay Revoked, corrige-texto processed first"() {
+        given: "Invoice folio 5002 amount 100000, corrige-texto NC folio 6003 (zero amount)"
+        String invoiceDteId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-33", fiscalTaxDocumentNumber: 5002, amount: 100000.0])
+        String ncCorrigeTextoId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6003, amount: 0.0])
+        createDteReferenceWithCode(ncCorrigeTextoId, "Ftdt-33", 5002, "MCHRefDteCodeCorrigeTexto")
+
+        when: "corrige-texto is received/processed first"
+        callCheckDteModificationReferencesReceived(ncCorrigeTextoId)
+        def afterCorrigeTexto = getDteAttributes(invoiceDteId)
+
+        then: "a zero-amount corrige-texto alone leaves the invoice Unmodified"
+        afterCorrigeTexto.modificationStatusId in ["FtdmsUnmodified", null]
+
+        when: "anula NC folio 6004 (full amount) arrives and is processed"
+        String ncAnulaId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6004, amount: 100000.0])
+        createDteReferenceWithCode(ncAnulaId, "Ftdt-33", 5002, "MCHRefDteCodeAnula")
+        callCheckDteModificationReferencesReceived(ncAnulaId)
+        def afterBoth = getDteAttributes(invoiceDteId)
+
+        then:
+        afterBoth.modificationStatusId == "FtdmsRevoked"
+
+        cleanup:
+        logger.info("Test 012 completed: Invoice ${invoiceDteId}")
+    }
+
+    /**
+     * process#ModificationReferencesForDte only counts a reference whose declared target type
+     * matches the referenced DTE's actual type.
+     */
+    def "013 - a reference row whose declared target type differs from the invoice's type must not contribute"() {
+        given: "Invoice folio 5003 amount 100000, revoked by a full-amount anula NC"
+        String invoiceDteId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-33", fiscalTaxDocumentNumber: 5003, amount: 100000.0])
+        String ncAnulaId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6005, amount: 100000.0])
+        createDteReferenceWithCode(ncAnulaId, "Ftdt-33", 5003, "MCHRefDteCodeAnula")
+        callProcessModificationReferences(ncAnulaId)
+
+        expect:
+        getDteAttributes(invoiceDteId).modificationStatusId == "FtdmsRevoked"
+
+        when: "an unrelated ND (same issuer) carries a reference row with the same folio '5003' but a different declared target type (Ftdt-39)"
+        String ndPhantomId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-56", fiscalTaxDocumentNumber: 7001, amount: 50000.0])
+        createDteReferenceWithCode(ndPhantomId, "Ftdt-39", 5003, "MCHRefDteCodeCorrigeMonto")
+        callProcessModificationReferences(invoiceDteId)
+
+        then:
+        def invoiceAttrs = getDteAttributes(invoiceDteId)
+        invoiceAttrs.modificationStatusId == "FtdmsRevoked"
+
+        cleanup:
+        logger.info("Test 013 completed: Invoice ${invoiceDteId}, phantom ND ${ndPhantomId}")
+    }
+
+    /**
+     * Ticket 107022 characterization: reproduces production fiscalTaxDocumentId 756890's real sequence
+     * (confirmed via EntityAuditLog on a restored production copy, 2026-10-08). NOT a type-mismatch case -
+     * every ReferenciaDte row here declares the correct target type.
+     *
+     * Chain: Invoice (Ftdt-33) <- NC corrige-texto (Ftdt-61, amount 0) and NC anula (Ftdt-61, full amount)
+     * <- ND (Ftdt-56) that itself anulates the anula-NC.
+     *
+     * Current code (signed-amount aggregation) correctly, by its own design, un-does the anula-NC's
+     * effect on the invoice once the anula-NC is itself revoked: the invoice ends Unmodified, not
+     * Revoked. This is the open product question flagged in ticket 107022 (should an active
+     * codigoReferencia=1 anula always win, regardless of what later happens to the anulling document
+     * itself?) - NOT a bug in this aggregation code. Do not "fix" this assertion without an explicit
+     * product decision; see .agent-os/contracts/ftd-modification-status.yml.
+     */
+    def "014 - anula-NC later anulated by an ND reverts the invoice to Unmodified (ticket 107022 real sequence)"() {
+        given: "Invoice folio 5004 amount 100000, corrige-texto NC folio 6006 (zero amount)"
+        String invoiceDteId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-33", fiscalTaxDocumentNumber: 5004, amount: 100000.0])
+        String ncCorrigeTextoId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6006, amount: 0.0])
+        createDteReferenceWithCode(ncCorrigeTextoId, "Ftdt-33", 5004, "MCHRefDteCodeCorrigeTexto")
+        callCheckDteModificationReferencesReceived(ncCorrigeTextoId)
+
+        and: "anula NC folio 6007 (full amount) is received and revokes the invoice"
+        String ncAnulaId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 6007, amount: 100000.0])
+        createDteReferenceWithCode(ncAnulaId, "Ftdt-33", 5004, "MCHRefDteCodeAnula")
+        callCheckDteModificationReferencesReceived(ncAnulaId)
+
+        expect: "the invoice is Revoked after the anula NC is received"
+        getDteAttributes(invoiceDteId).modificationStatusId == "FtdmsRevoked"
+
+        when: "an ND folio 8 (Ftdt-56) is received declaring it anulates the anula-NC itself (folio 6007, type Ftdt-61)"
+        String ndAnulandoNcId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-56", fiscalTaxDocumentNumber: 8, amount: 100000.0])
+        createDteReferenceWithCode(ndAnulandoNcId, "Ftdt-61", 6007, "MCHRefDteCodeAnula")
+        callCheckDteModificationReferencesReceived(ndAnulandoNcId)
+
+        then: "the anula NC is itself Revoked"
+        getDteAttributes(ncAnulaId).modificationStatusId == "FtdmsRevoked"
+
+        and: "the cascade reverts the invoice to Unmodified (current design: see contract note above)"
+        getDteAttributes(invoiceDteId).modificationStatusId == "FtdmsUnmodified"
+
+        cleanup:
+        logger.info("Test 014 completed: Invoice ${invoiceDteId}")
+    }
+
+    /**
+     * Ticket 107022 - regression for a second, distinct bug found while investigating 756890:
+     * check#DteModificationReferences added fiscalTaxDocumentId to visitedList (line 158, pre-fix)
+     * BEFORE calling process#ModificationReferencesForDte's self-check (in-map="context", which shares
+     * the same visitedList by reference) - so that self-check call's own
+     * "if (fiscalTaxDocumentId in visitedList) return" guard always fired immediately, making the
+     * self-check a permanent no-op. A document's own modificationStatusId was therefore NEVER computed
+     * from its PRE-EXISTING referencers at the moment it is received/checked - only a later cascade
+     * reaching back to it (triggered by some OTHER document) could ever set it.
+     *
+     * Reproduces the order where this mattered: the modifying ND arrives and is checked BEFORE the NC
+     * it anulates even exists, so no cascade reaches the NC yet (referencedDte not found). Only when the
+     * NC is later received and its OWN self-check finally runs can it discover the already-existing ND
+     * that anulates it. Pre-fix, the NC would stay stuck at its initial FtdmsUnmodified forever.
+     */
+    def "015 - a document's self-check must compute its own modificationStatus from pre-existing referencers (visitedList no-op regression)"() {
+        given: "an ND folio 9001 (full amount) is received FIRST, declaring it anulates NC folio 8001 (which doesn't exist yet)"
+        String ndId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-56", fiscalTaxDocumentNumber: 9001, amount: 100000.0])
+        createDteReferenceWithCode(ndId, "Ftdt-61", 8001, "MCHRefDteCodeAnula")
+        callCheckDteModificationReferencesReceived(ndId)
+
+        when: "the NC folio 8001 (full amount) is created afterward and received/checked"
+        String ncId = createTestDte([fiscalTaxDocumentTypeEnumId: "Ftdt-61", fiscalTaxDocumentNumber: 8001, amount: 100000.0])
+        callCheckDteModificationReferencesReceived(ncId)
+
+        then: "the NC's self-check discovers the pre-existing ND and correctly marks itself Revoked"
+        getDteAttributes(ncId).modificationStatusId == "FtdmsRevoked"
+
+        cleanup:
+        logger.info("Test 015 completed: NC ${ncId}, ND ${ndId}")
     }
 }
