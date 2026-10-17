@@ -44,7 +44,7 @@ import org.moqui.Moqui
     DTE.DteFolioTestServicesTests.class,                 // generate#TestCaf produces signing-capable PKCS#8 private keys
     DTE.CafFrmaValidationTests.class,                    // CAF registration: SII FRMA signature + key-pair validation, enforce/warn/off (ticket 101737)
     DTE.SiiTimbrajeMessageTests.class,                   // Ticket 103803: parse the real SII message from a rejected of_genera_folio page
-    DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation)
+    DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation) + ticket 107022 (anula/corrige-texto ordering + folio-collision root cause)
     DTE.DtePdfGenericTemplateSpec.class,                 // Received-DTE PDF generation via neutral generic templates (regression guard)
     DTE.DtePdfMultiPageSpec.class,                       // carta multi-page pagination + continuo sizing regression (ticket 103372)
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing

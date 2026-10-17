@@ -51,6 +51,7 @@
                 <econdition field-name="referenciaTypeEnumId" value="RefDteTypeFiscalTaxDocument"/>
                 <econdition field-name="issuerPartyIdValue" from="dte.issuerPartyIdValue"/>
                 <econdition field-name="fiscalTaxDocumentTypeEnumId" operator="in" from="modifyingTypes.keySet()"/>
+                <econdition field-name="referenceFiscalTaxDocumentTypeEnumId" from="dte.fiscalTaxDocumentTypeEnumId"/>
                 <select-field field-name="folio,referenciaTypeEnumId,fiscalTaxDocumentTypeEnumId,fiscalTaxDocumentId,statusId,sentAuthStatusId"/>
             </entity-find>
             <set field="totalModificationAmount" from="0 as BigDecimal"/>
@@ -154,15 +155,21 @@
             <if condition="!visitedList"><then>
                 <set field="visitedList" from="[]"/>
             </then></if>
-            <script>visitedList.add(fiscalTaxDocumentId)</script>
             <set field="canModifyDteTypes" from="['Ftdt-40', 'Ftdt-55', 'Ftdt-56', 'Ftdt-60', 'Ftdt-61', 'Ftdt-104', 'Ftdt-106', 'Ftdt-111', 'Ftdt-112', 'Ftdt-103']"/>
             <entity-find entity-name="moqui.basic.Enumeration" list="dteTypeList">
                 <econdition field-name="enumTypeId" value="FiscalTaxDocumentType"/>
                 <econdition field-name="parentEnumId" operator="in" value="Ftdt-DT,Ftdt-DTE"/>
             </entity-find>
             <set field="dteEnumIdList" from="dteTypeList.enumId"/>
-            <!-- Check whether this DTE has been modified by others -->
+            <!-- Check whether this DTE has been modified by others. NOTE: fiscalTaxDocumentId is added to
+                 visitedList by process#ModificationReferencesForDte itself (not here) - adding it beforehand
+                 would make this self-check call an immediate no-op via that service's own visitedList guard,
+                 so this document's own modificationStatusId would never be computed from its existing
+                 referencers at the moment it is received/checked. -->
             <service-call name="mchile.sii.dte.DteModificationRegistrationServices.process#ModificationReferencesForDte" in-map="context"/>
+            <if condition="!(fiscalTaxDocumentId in visitedList)"><then>
+                <script>visitedList.add(fiscalTaxDocumentId)</script>
+            </then></if>
             <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
             <if condition="dte.fiscalTaxDocumentTypeEnumId in canModifyDteTypes"><then>
                 <!-- This document may modify other DTEs -->

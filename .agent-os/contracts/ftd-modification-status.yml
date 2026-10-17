@@ -32,7 +32,7 @@ canonical_read:
     # alias-all but no screen consumes it today (FindBoletas.xml:109, FindDTETerceros.xml:112).
 canonical_writers:
   # Sole writer of both modificationStatusId and modificationAmount.
-  - mchile.sii.dte.DteModificationRegistrationServices.process#ModificationReferencesForDte  # DteModificationRegistrationServices.xml:91-93 (entity-update); reached via check#DteModificationReferences :159
+  - mchile.sii.dte.DteModificationRegistrationServices.process#ModificationReferencesForDte  # DteModificationRegistrationServices.xml:100 (entity-update); reached via check#DteModificationReferences :166
 forbidden_writes: >
   No screen transition and no service other than process#ModificationReferencesForDte may set
   FiscalTaxDocumentAttributes.modificationStatusId / modificationAmount. Callers that need the
@@ -50,8 +50,34 @@ invariants:
   - id: revoked-is-terminal
     assert: A DTE with modificationStatusId == 'FtdmsRevoked' (or 'FtdmsModified') cannot be anulled directly via cancel#Dte; the guard (now routed through get#FiscalTaxDocumentModificationState) rejects it.
     test: FtdModificationStatusContractTests#revokedOrModifiedDteCannotBeAnulled
+  - id: reference-target-type-match
+    assert: A candidate modifying reference (ReferenciaDte row) only contributes to a DTE's modification aggregate when the reference's declared target type (FiscalTaxDocumentAndReferencia.referenceFiscalTaxDocumentTypeEnumId) equals the DTE's own fiscalTaxDocumentTypeEnumId. SII folio sequences are scoped per document type per issuer, not globally unique, so folio + issuer alone is not a sufficient match key.
+    test: FtdModificationStatusContractTests#referenceTargetTypeMustMatch
+  - id: self-check-not-a-noop
+    assert: check#DteModificationReferences's self-check call to process#ModificationReferencesForDte (DteModificationRegistrationServices.xml:166) must actually execute - i.e. fiscalTaxDocumentId must NOT already be in visitedList at that call - so a newly received/checked document's own modificationStatusId is computed from its PRE-EXISTING referencers at receipt time, not only from a later cascade triggered by some other document.
+    test: DTE.DteModificationCascadeTests#015 - a document's self-check must compute its own modificationStatus from pre-existing referencers (visitedList no-op regression)
 
 findings:
+  - Ticket 107022 (2026-10): production fiscalTaxDocumentId 756890 showed modificationStatusId
+    FtdmsUnmodified where the support ticket expected FtdmsRevoked. Confirmed via EntityAuditLog on a
+    restored production copy that this is NOT the reference-target-type-match bug (every ReferenciaDte
+    row involved already declared the correct target type) and NOT a missing-trigger bug. The real
+    mechanism: an anula-NC (codigoReferencia=1) correctly revoked the invoice, but a later ND itself
+    anulated that anula-NC, and the cascade correctly (per the current signed-amount design) reverted
+    the invoice to Unmodified once its sole active modifier was itself revoked. See
+    DteModificationCascadeTests#014 for the exact reproduced sequence. Whether an active
+    codigoReferencia=1 anula should ALWAYS win regardless of what later happens to the anulling
+    document itself is an open product decision, not yet implemented here (would also conflict with
+    the existing partial-cancellation test where a partial anula correctly stays FtdmsModified) -
+    requires explicit product sign-off before any change to this contract's invariant.
+  - While investigating 756890, found and fixed a second, distinct, unrelated bug: check#DteModificationReferences
+    added the document's own fiscalTaxDocumentId to visitedList BEFORE its self-check call to
+    process#ModificationReferencesForDte (which shares that same visitedList by reference), so the
+    self-check's own cycle guard always fired and the self-check was a permanent no-op for every
+    caller. This did not cause 756890's specific symptom (that case's outcome came entirely through the
+    cascade, not the self-check), but is order-dependent and could affect any document checked before
+    something it references already exists. Fixed by deferring the visitedList add to after the
+    self-check call. See invariant self-check-not-a-noop.
   - The anulación guard lives in mchile.sii.dte.DteGenerationServices.cancel#Dte (NOT generate#AnulacionFromDte —
     that service name does not exist). The guard previously read FiscalTaxDocumentAttributes.modificationStatusId
     directly; this contract introduced get#FiscalTaxDocumentModificationState and routed cancel#Dte through it.
