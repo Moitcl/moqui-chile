@@ -938,6 +938,15 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="envioId" required="true"/>
             <parameter name="issuerPartyId"/>
+            <parameter name="minSecondsSinceLastAttempt" type="Integer" default="10">
+                <description>Guard against two concurrent verifications of the SAME envío (the
+                             scheduled job and a manual "Verificar Envío" click can overlap): if
+                             lastAttempt was updated less than this many seconds ago, skip the SOAP
+                             call this round rather than racing a verification already in flight /
+                             just completed. Deliberately small — NOT the job's own
+                             minSecondsBetweenAttempts backoff (which already skips re-selecting an
+                             envío too recently attempted); this just prevents a literal overlap.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="estado"/>
@@ -958,11 +967,23 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="hasError" from="false" type="Boolean"/>
-            <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="envio" for-update="true"/>
+            <!-- Read WITHOUT a lock: this service never writes DteEnvio itself (the caller does, via
+                 update#DteEnvio in its own force-new transaction), so a for-update here only served to
+                 serialize concurrent verifications of the same envío — at the cost of holding a
+                 DTE_ENVIO row lock (which H2 escalates to a TABLE lock) across the SOAP round-trip to
+                 the SII, for as long as the SII takes to answer (minutes when it's slow/down). That
+                 blocked unrelated DTE/Guía generation on FISCAL_TAX_DOCUMENT/DTE_ENVIO for the whole
+                 duration. See the concurrent-verification guard below instead. -->
+            <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="envio"/>
             <if condition="envio.trackId == null">
                 <set field="hasError" from="true"/>
                 <set field="newStatusId" value="Ftde-FailedAtReceiver"/>
                 <return error="true" message="No trackId, cannot verify"/>
+            </if>
+            <if condition="envio.lastAttempt != null &amp;&amp; (ec.user.nowTimestamp.time - envio.lastAttempt.time) &lt; (minSecondsSinceLastAttempt * 1000)">
+                <set field="hasError" from="true"/>
+                <log message="Envío ${envioId} fue verificado hace menos de ${minSecondsSinceLastAttempt}s; se omite esta ronda para no solapar con una verificación concurrente (job + clic manual)."/>
+                <return/>
             </if>
             <service-call name="mchile.GeneralServices.verify#Rut" in-map="[rut:envio.rutEmisor]" out-map="rutMap"/>
             <set field="RutCompania" from="rutMap.rut"/>
