@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Ticket 107460: seed a usable CAF (folio authorization) for TEST-DTE-ORG, tipo 33
+(Factura Electronica), so a fresh `cleanDb load -Ptypes=...,moquichile-test` server has at
+least one folio available for live/manual DTE emission QA — without this, every manual QA
+pass against TEST-DTE-ORG hits "No hay folios disponibles para DTE tipo Factura Electronica (33)"
+because the only existing CAF-provisioning path (mchile.sii.dte.DteFolioTestServices.generate#TestCaf,
+via DTE.TestCafHelper) is called exclusively from Spock setupSpec() methods, which run only during
+`gradlew test`, never during a plain data load.
+
+This element is a SERVICE CALL, not a plain entity row: Moqui's entity-facade-xml loader dispatches
+an element whose name (after replacing '-' with '#', see EntityDataLoaderImpl.replace('-','#'))
+matches a defined service name to that service instead of to an entity. generate#TestCaf:
+  - refuses to run if moquichile.dte.systemIsProduction=true (test/demo environments only)
+  - generates a real RSA (PKCS#8) keypair — avoids the historical PKCS#1/PKCS#8 CAF-signing trap
+  - computes `desde` from the max `hasta` of any existing CAF sharing TEST-DTE-ORG's RUT (none here)
+  - registers the CAF + reserves the FiscalTaxDocument placeholder folios via load#CafInternal
+  - activates the CAF immediately (activateCaf="true") so it's usable without extra steps
+
+TEST-DTE-ORG (and its RUT 76514104-4) is defined in TestDteData.xml, which this file's filename
+sorts after alphabetically ("TestDteData.xml" < "TestDteFolios.xml"), so the party + RUT already
+exist when this loads. Folio range intentionally kept small (100, not the 1000+ used by Spock
+fixtures for their own dynamically-created test parties) to avoid bloating seed data — see ticket.
+-->
+<entity-facade-xml type="moquichile-test">
+
+    <mchile.sii.dte.DteFolioTestServices.generate-TestCaf
+            partyId="TEST-DTE-ORG"
+            fiscalTaxDocumentTypeEnumId="Ftdt-33"
+            folioAmount="100"
+            activateCaf="true"/>
+
+</entity-facade-xml>
