@@ -32,6 +32,7 @@ import org.moqui.Moqui
 @SelectClasses([
     General.RutTests.class,                              // Chilean RUT validation utilities
     DTE.DteGenerationTests.class,                        // All DTE types via generate#Factura and generate#Boleta services + DTE round-trip consistency tests
+    DTE.TestDteOrgSeedCafAvailabilityTests.class,        // Ticket 107460: seed-data CAF for TEST-DTE-ORG/Ftdt-33 (TestDteFolios.xml) is available without any Spock setupSpec() running first
     DTE.DteEnvioSignatureTests.class,                    // EnvioBOLETA and EnvioDTE outer (SetDTE) and inner (Documento) XML signature verification
     DTE.EnvioChunkingTests.class,                        // Ticket 104153: create#PendingEnvioDteForSii splits each issuer's documents into envíos of <= maxDocumentsPerEnvio (SII 500 limit)
     DTE.DteGenerationRoundingTests.class,               // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
