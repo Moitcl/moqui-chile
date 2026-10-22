@@ -148,6 +148,42 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="correct" noun="OcReference">
+        <description>
+            Canonical correction of a DTE's internal Orden de Compra (OC) reference (ticket 104159).
+            Updates the existing REFOC reference row (ReferenciaDte with referenciaTypeEnumId=
+            RefDteTypeFiscalTaxDocument and fiscalTaxDocumentTypeEnumId=Ftdt-801 for this
+            fiscalTaxDocumentId), or creates it when the DTE had no OC reference yet. Does NOT touch
+            the DTE's original received XML — only the internal reference row used for OC association/
+            redirection. No permission check here: callers (the DteDetail screen action) gate access.
+        </description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+            <parameter name="newFolio" required="true"><description>New OC code (OrdenCompra.externalId) to set as the reference folio.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="referenciaId"/>
+            <parameter name="oldFolio"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mchile.dte.ReferenciaDte" list="refOcList">
+                <econdition field-name="fiscalTaxDocumentId"/>
+                <econdition field-name="referenciaTypeEnumId" value="RefDteTypeFiscalTaxDocument"/>
+                <econdition field-name="fiscalTaxDocumentTypeEnumId" value="Ftdt-801"/>
+            </entity-find>
+            <set field="existingRef" from="refOcList?.first"/>
+            <set field="oldFolio" from="existingRef?.folio"/>
+            <if condition="existingRef"><then>
+                <service-call name="update#mchile.dte.ReferenciaDte" in-map="[referenciaId:existingRef.referenciaId, folio:newFolio]" out-map="context"/>
+                <set field="referenciaId" from="existingRef.referenciaId"/>
+            </then><else>
+                <service-call name="create#mchile.dte.ReferenciaDte"
+                               in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, referenciaTypeEnumId:'RefDteTypeFiscalTaxDocument',
+                                        fiscalTaxDocumentTypeEnumId:'Ftdt-801', folio:newFolio]" out-map="context"/>
+            </else></if>
+        </actions>
+    </service>
+
     <service verb="delete" noun="Reference">
         <description>Eliminar referencia de una DTE</description>
         <in-parameters>
