@@ -293,7 +293,22 @@
                     <xsl:otherwise>0</xsl:otherwise>
                 </xsl:choose>
             </xsl:variable>
-            <xsl:variable name="itemAdditionalLinesCount" select="count(siidte:Detalle/siidte:DescuentoPct | Detalle/DescuentoPct | siidte:Detalle/siidte:DescuentoMonto | Detalle/DescuentoMonto)"/>
+            <xsl:variable name="itemAdditionalLinesCount" select="count(siidte:Detalle/siidte:DescuentoPct | Detalle/DescuentoPct | siidte:Detalle/siidte:DescuentoMonto | Detalle/DescuentoMonto | siidte:Detalle/siidte:QtyRef | Detalle/QtyRef)"/>
+            <!-- Datos del Transporte (Res. Ex. N° 154): one condensed roll line per present field, plus a title line. -->
+            <xsl:variable name="transporte" select="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte"/>
+            <xsl:variable name="transporteLinesContainer">
+                <xsl:if test="$transporte/siidte:Patente | $transporte/Patente"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:RUTTrans | $transporte/RUTTrans"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:DirDest | $transporte/DirDest"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:CmnaDest | $transporte/CmnaDest"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:FchSalida | $transporte/FchSalida"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte/siidte:FchLlegada | $transporte/FchLlegada"><linea>1</linea></xsl:if>
+            </xsl:variable>
+            <xsl:variable name="transporteLineCount" select="sum(exsl:node-set($transporteLinesContainer)/linea)"/>
+            <xsl:variable name="transporteHeight" select="($transporteLineCount * 4) + (7 * boolean($transporte))"/>
             <!-- Non-facturable (IndExe 2|6) box + Total a Pagar rows: reserve extra roll height so they don't clip. -->
             <xsl:variable name="nfLines" select="siidte:Detalle[siidte:IndExe=2 or siidte:IndExe=6] | Detalle[IndExe=2 or IndExe=6]"/>
             <xsl:variable name="showNoFactBox" select="boolean($nfLines) and ($cedible != 'true' or $noFacturableWithCedible = 'Y' or $noFacturableWithCedible = 'true')"/>
@@ -325,8 +340,9 @@
                  - Comment after detalle: 4mm per line + 3mm table margin
                  - References section: 14mm base + (references * 2 * 4mm)
                  - Cuenta bancaria text: calculated separately
+                 - Datos del Transporte: 7mm title + 4mm per present field, 0 when Transporte is absent
             -->
-            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight + $sitioConsultaBoletaHeight"/>
+            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight + $sitioConsultaBoletaHeight + $transporteHeight"/>
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" margin-top="5mm" margin-bottom="5mm">
                     <xsl:attribute name="page-height"><xsl:value-of select="$estimatedHeightMm"/>mm</xsl:attribute>
@@ -411,6 +427,10 @@
     <xsl:with-param name="formaPago"><xsl:value-of select="siidte:Encabezado/siidte:IdDoc/siidte:FmaPago | Encabezado/IdDoc/FmaPago"/></xsl:with-param>
     <xsl:with-param name="rutReceptor"><xsl:value-of select="siidte:Encabezado/siidte:Receptor/siidte:RUTRecep | Encabezado/Receptor/RUTRecep"/></xsl:with-param>
 </xsl:apply-templates>
+
+<xsl:if test="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte">
+    <xsl:call-template name="TransporteSection"/>
+</xsl:if>
 
 <xsl:if test="siidte:Referencia | Referencia">
     <fo:block font-size="8pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
@@ -908,6 +928,68 @@
         </xsl:choose>
     </xsl:template>
 
+    <!-- Datos del Transporte (SII Res. Ex. N° 154); condensed one-field-per-line layout for the roll format. -->
+    <xsl:template name="TransporteSection">
+        <xsl:variable name="transporte" select="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte"/>
+        <fo:block font-size="8pt" font-weight="bold" margin-top="3mm" max-width="100%">Datos del Transporte</fo:block>
+        <xsl:if test="$transporte/siidte:Patente | $transporte/Patente">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Patente</fo:inline>: <xsl:value-of select="$transporte/siidte:Patente | $transporte/Patente"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Patente Carro/Remolque</fo:inline>: <xsl:value-of select="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:RUTTrans | $transporte/RUTTrans">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">RUT Transportista</fo:inline>: <xsl:call-template name="RutFormat">
+                    <xsl:with-param name="rut"><xsl:value-of select="$transporte/siidte:RUTTrans | $transporte/RUTTrans"/></xsl:with-param>
+                </xsl:call-template>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">RUT Chofer</fo:inline>: <xsl:call-template name="RutFormat">
+                    <xsl:with-param name="rut"><xsl:value-of select="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer"/></xsl:with-param>
+                </xsl:call-template>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Nombre Chofer</fo:inline>: <xsl:value-of select="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:DirDest | $transporte/DirDest">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Dirección Destino</fo:inline>: <xsl:value-of select="$transporte/siidte:DirDest | $transporte/DirDest"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:CmnaDest | $transporte/CmnaDest">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Comuna Destino</fo:inline>: <xsl:value-of select="$transporte/siidte:CmnaDest | $transporte/CmnaDest"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:FchSalida | $transporte/FchSalida">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Hora de Inicio</fo:inline>: <xsl:call-template name="FechaCortaFormat">
+                    <xsl:with-param name="fecha"><xsl:value-of select="$transporte/siidte:FchSalida | $transporte/FchSalida"/></xsl:with-param>
+                </xsl:call-template>
+                <xsl:if test="$transporte/siidte:HraSalida | $transporte/HraSalida">
+                    <xsl:text>&#160;</xsl:text><xsl:value-of select="$transporte/siidte:HraSalida | $transporte/HraSalida"/>
+                </xsl:if>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$transporte/siidte:FchLlegada | $transporte/FchLlegada">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Fecha Estimada de Llegada</fo:inline>: <xsl:call-template name="FechaCortaFormat">
+                    <xsl:with-param name="fecha"><xsl:value-of select="$transporte/siidte:FchLlegada | $transporte/FchLlegada"/></xsl:with-param>
+                </xsl:call-template>
+            </fo:block>
+        </xsl:if>
+    </xsl:template>
+
     <!-- Detalle -->
     <xsl:template name="ItemColumnsAndHeader">
         <fo:table-column column-width="67%"/>
@@ -946,12 +1028,16 @@
                 <xsl:if test="siidte:DescuentoMonto | DescuentoMonto">
                     <fo:block>Descuento $&#160;<xsl:value-of select="format-number(siidte:DescuentoMonto | DescuentoMonto, '###.###', 'european')"/></fo:block>
                 </xsl:if>
+                <xsl:if test="siidte:QtyRef | QtyRef">
+                    <fo:block font-style="italic">Peso/Volumen: <xsl:value-of select="format-number(siidte:QtyRef | QtyRef, '###.##0,###', 'european')"/>&#160;<xsl:value-of select="siidte:UnmdRef | UnmdRef"/></fo:block>
+                </xsl:if>
             </fo:table-cell>
             <fo:table-cell text-align="right" vertical-align="bottom">
                 <fo:block margin-top="2mm">&#160;</fo:block>
                 <xsl:if test="siidte:DscItem | DscItem"><fo:block>&#160;</fo:block></xsl:if>
                 <xsl:if test="siidte:DescuentoPct | DescuentoPct"><fo:block>&#160;</fo:block></xsl:if>
                 <xsl:if test="siidte:DescuentoMonto | DescuentoMonto"><fo:block>&#160;</fo:block></xsl:if>
+                <xsl:if test="siidte:QtyRef | QtyRef"><fo:block>&#160;</fo:block></xsl:if>
                 <fo:block>$&#160;<xsl:value-of select="format-number(siidte:MontoItem | MontoItem, '###.###', 'european')"/></fo:block>
             </fo:table-cell>
         </fo:table-row>

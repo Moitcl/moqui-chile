@@ -85,6 +85,25 @@ class MoquiDTEUtils {
         return factory
     }
 
+    // Maps a quantityUomId to the abbreviation SII expects in UnmdItem/Subcantidad text (same
+    // mapping already used inline below for the main item uom).
+    private static String resolveSiiUomAbbrev(String quantityUomId) {
+        if (!quantityUomId) return null
+        switch (quantityUomId) {
+            case 'OTH_ea': return "UN"
+            case 'TF_hr': return "Hora"
+            case 'TF_mon': return "Mes"
+            case 'WT_kg': return "Kgs"
+            case 'WT_g': return "grms"
+            case 'LEN_m': return "Mtr"
+            case 'VLIQ_L': return "Ltr"
+            case 'VDRY_m3': return "MCUB"
+            case 'OTH_pair': return "PAR"
+            case 'WT_kn': return "KN"
+            default: return null
+        }
+    }
+
     public static HashMap<String, Object> prepareDetails(ExecutionContext ec, String fiscalTaxDocumentTypeEnumId, List<HashMap> detailList, String detailType, String issuerPartyId, BigDecimal vatTaxRate) throws BaseArtifactException {
         return prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, detailType, null, issuerPartyId, false, false, vatTaxRate)
     }
@@ -383,6 +402,17 @@ class MoquiDTEUtils {
                     detailMap.priceItem = priceItem*-1
                 else
                     detailMap.priceItem = priceItem
+            }
+            // ASSUMPTION (flagged for Jens to verify against the Res. 154 field mapping): DTE_v10.xsd
+            // has no dedicated per-line weight/volume tag. QtyRef/UnmdRef ("Cantidad/Unidad de Medida
+            // de Referencia", already read by generaFactura.groovy from cantidadUnidadReferencia/
+            // unidadMedidaReferencia, no groovy change needed) is the closest schema fit: an
+            // alternate-unit quantity for the same line, which is how Chilean DTEs already express a
+            // per-unit item's weight (e.g. variable-weight products sold by unit).
+            if (detailType == "ShipmentItem" && detailEntry.pesoVolumen != null) {
+                detailMap.cantidadUnidadReferencia = detailEntry.pesoVolumen as BigDecimal
+                String pesoVolumenUomAbbrev = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
+                if (pesoVolumenUomAbbrev) detailMap.unidadMedidaReferencia = pesoVolumenUomAbbrev
             }
 
 
