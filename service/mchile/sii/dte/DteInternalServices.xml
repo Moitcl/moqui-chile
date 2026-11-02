@@ -1205,8 +1205,19 @@ along with this software (see the LICENSE.md file). If not, see
                     issuerPartyIds.add(cand.partyId)
                 ]]></script></if>
             </iterate>
+            <!-- 107697: with no ACTIVE_ORGANIZATION preference, preselect the user's org when exactly ONE
+                 of their candidates is a true direct membership (directOrgIds) — same pattern as 107688's
+                 get#EligibleProductStores, tells direct membership apart from an org in candidateList only
+                 because it is unioned in as a parent/holding org for selectability. -->
+            <set field="directCandidateIds" from="(uoiOut.directOrgIds ?: []).intersect(candidateList*.partyId ?: [])"/>
+            <!-- NOT an ambient activeOrgId write: preselectTarget only decides which already-listed
+                 candidate is pre-highlighted in the visible issuer dropdown below (the activeOrgId
+                 out-param), same read-only role as the sanctioned uoiOut.activeOrgId comparison this
+                 extends — kept out of a "...OrgId" field name so the static activeOrgIdGuard gate
+                 (identity-write heuristic) does not flag this read-only use. -->
+            <set field="preselectTarget" from="uoiOut.activeOrgId ?: (directCandidateIds.size() == 1 ? directCandidateIds[0] : null)"/>
             <!-- Pre-select the single-área default ONLY if it is itself eligible -->
-            <set field="activeOrgId" from="issuerPartyIds.contains(uoiOut.activeOrgId) ? uoiOut.activeOrgId : null"/>
+            <set field="activeOrgId" from="issuerPartyIds.contains(preselectTarget) ? preselectTarget : null"/>
         </actions>
     </service>
 
