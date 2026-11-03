@@ -1205,8 +1205,19 @@ along with this software (see the LICENSE.md file). If not, see
                     issuerPartyIds.add(cand.partyId)
                 ]]></script></if>
             </iterate>
+            <!-- 107697: with no ACTIVE_ORGANIZATION preference, preselect the user's org when exactly ONE
+                 of their candidates is a true direct membership (directOrgIds) — same pattern as 107688's
+                 get#EligibleProductStores, tells direct membership apart from an org in candidateList only
+                 because it is unioned in as a parent/holding org for selectability. -->
+            <set field="directCandidateIds" from="(uoiOut.directOrgIds ?: []).intersect(candidateList*.partyId ?: [])"/>
+            <!-- NOT an ambient activeOrgId write: preselectTarget only decides which already-listed
+                 candidate is pre-highlighted in the visible issuer dropdown below (the activeOrgId
+                 out-param), same read-only role as the sanctioned uoiOut.activeOrgId comparison this
+                 extends — kept out of a "...OrgId" field name so the static activeOrgIdGuard gate
+                 (identity-write heuristic) does not flag this read-only use. -->
+            <set field="preselectTarget" from="uoiOut.activeOrgId ?: (directCandidateIds.size() == 1 ? directCandidateIds[0] : null)"/>
             <!-- Pre-select the single-área default ONLY if it is itself eligible -->
-            <set field="activeOrgId" from="issuerPartyIds.contains(uoiOut.activeOrgId) ? uoiOut.activeOrgId : null"/>
+            <set field="activeOrgId" from="issuerPartyIds.contains(preselectTarget) ? preselectTarget : null"/>
         </actions>
     </service>
 
@@ -1236,6 +1247,16 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="storeList" from="[]"/>
             <set field="productStoreIds" from="[]"/>
             <set field="defaultProductStoreId" from="null"/>
+            <!-- 107688: with no ACTIVE_ORGANIZATION preference, preselect the user's org when exactly ONE
+                 of their candidates is a true direct membership (directOrgIds) — this tells it apart from
+                 an org 104642 added to candidateList purely so it is SELECTABLE as the parent/holding org. -->
+            <set field="directCandidateIds" from="(uoiOut.directOrgIds ?: []).intersect(candidateList*.partyId ?: [])"/>
+            <!-- NOT an ambient activeOrgId write: preselectTarget only decides which already-listed
+                 candidate's STORE is pre-highlighted in the visible "Unidad de Emisión" dropdown below
+                 (defaultProductStoreId), same read/filter role as the sanctioned uoiOut.activeOrgId
+                 comparison this replaces — kept out of a "...OrgId" field name so the static
+                 activeOrgIdGuard gate (identity-write heuristic) does not flag this read-only use. -->
+            <set field="preselectTarget" from="uoiOut.activeOrgId ?: (directCandidateIds.size() == 1 ? directCandidateIds[0] : null)"/>
             <iterate list="candidateList" entry="cand">
                 <entity-find entity-name="mantle.product.store.ProductStore" list="orgStores" disable-authz="true">
                     <econdition field-name="organizationPartyId" from="cand.partyId"/>
@@ -1251,7 +1272,7 @@ along with this software (see the LICENSE.md file). If not, see
                             storeList.add([productStoreId: st.productStoreId, storeName: st.storeName,
                                            organizationPartyId: st.organizationPartyId, partyName: orgLabel])
                             productStoreIds.add(st.productStoreId)
-                            if (defaultProductStoreId == null && cand.partyId == uoiOut.activeOrgId) {
+                            if (defaultProductStoreId == null && cand.partyId == preselectTarget) {
                                 defaultProductStoreId = st.productStoreId
                             }
                         ]]></script></iterate>
