@@ -1242,21 +1242,34 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!agentRoleTypeIdList"><set field="agentRoleTypeIdList" from="['Agent', 'DteIssuingAgent']"/></if>
             <service-call name="mchile.org.OrgContextServices.get#UserOrganizationInfo"
                           in-map="[agentRoleTypeId:agentRoleTypeIdList, checkValidActiveOrgId:true]" out-map="uoiOut" disable-authz="true"/>
-            <set field="candidateList" from="uoiOut.userOrgList ?: []"/>
+            <!-- 107684 item #3: a user with at most one direct org membership offers only their own
+                 scope (directScopeOrgIds: direct org + children, no parent) as "Unidad de Emisión"
+                 candidates. A user with MORE than one direct unit also gets the 104642-unioned parent/
+                 holding org, so they can legitimately pick the broader scope to issue under. ADMIN_ADV
+                 has neither directOrgIds nor directScopeOrgIds, so it falls through to the full
+                 userOrgIds (its active-tenant subtree) unchanged. -->
+            <set field="directOrgCount" from="(uoiOut.directOrgIds ?: []).size()"/>
+            <set field="candidateScopeOrgIds" from="directOrgCount &lt;= 1 ?
+                (uoiOut.directScopeOrgIds ?: uoiOut.userOrgIds ?: []) : (uoiOut.userOrgIds ?: [])"/>
+            <set field="candidateList" from="(uoiOut.userOrgList ?: []).findAll { candidateScopeOrgIds.contains(it.partyId) }"/>
             <set field="currentTenantId" from="uoiOut.currentTenantId"/>
             <set field="storeList" from="[]"/>
             <set field="productStoreIds" from="[]"/>
             <set field="defaultProductStoreId" from="null"/>
             <!-- 107688: with no ACTIVE_ORGANIZATION preference, preselect the user's org when exactly ONE
                  of their candidates is a true direct membership (directOrgIds) — this tells it apart from
-                 an org 104642 added to candidateList purely so it is SELECTABLE as the parent/holding org. -->
+                 an org 104642 added to candidateList purely so it is SELECTABLE as the parent/holding org.
+                 107684: only honor uoiOut.activeOrgId when it still names a listed candidate — the 107684
+                 restriction above can drop it from candidateList (e.g. an ACTIVE_ORGANIZATION preference
+                 set to a parent org that a single-direct-unit user no longer sees). -->
             <set field="directCandidateIds" from="(uoiOut.directOrgIds ?: []).intersect(candidateList*.partyId ?: [])"/>
             <!-- NOT an ambient activeOrgId write: preselectTarget only decides which already-listed
                  candidate's STORE is pre-highlighted in the visible "Unidad de Emisión" dropdown below
                  (defaultProductStoreId), same read/filter role as the sanctioned uoiOut.activeOrgId
                  comparison this replaces — kept out of a "...OrgId" field name so the static
                  activeOrgIdGuard gate (identity-write heuristic) does not flag this read-only use. -->
-            <set field="preselectTarget" from="uoiOut.activeOrgId ?: (directCandidateIds.size() == 1 ? directCandidateIds[0] : null)"/>
+            <set field="preselectTarget" from="(uoiOut.activeOrgId &amp;&amp; candidateScopeOrgIds.contains(uoiOut.activeOrgId)) ?
+                uoiOut.activeOrgId : (directCandidateIds.size() == 1 ? directCandidateIds[0] : null)"/>
             <iterate list="candidateList" entry="cand">
                 <entity-find entity-name="mantle.product.store.ProductStore" list="orgStores" disable-authz="true">
                     <econdition field-name="organizationPartyId" from="cand.partyId"/>
