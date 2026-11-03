@@ -243,6 +243,8 @@ class MoquiDTEUtils {
             if (detailType == "ShipmentItem" && detailEntry.shipmentId) {
                 //ec.logger.info("handling price for productId ${detailEntry.productId}")
                 BigDecimal quantityHandled = 0
+                EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
+                Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
                 List<EntityValue> sisList = ec.entity.find("mantle.shipment.ShipmentItemSource").condition([shipmentId: detailEntry.shipmentId, productId: detailEntry.productId]).list()
                 if (sisList) {
                     sisList.each { sis ->
@@ -255,25 +257,27 @@ class MoquiDTEUtils {
                             totalItem = totalItem + sis.quantity * item.unitAmount
                         }
                         if (!item) {
-                            EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition([shipmentId: sis.shipmentId]).one()
-                            ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters(productId:detailEntry.productId, quantity:sis.quantity, priceUomId:'CLP')
-                            item = ec.entity.find("mantle.product.ProductPrice").condition([productId: detailEntry.productId, productStoreId: shipment.productStoreId]).one()
-                            totalItem = totalItem + sis.quantity * item.price
+                            Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice")
+                                    .parameters([productId: detailEntry.productId, quantity: sis.quantity, validDate: shipmentDate]).call()
+                            if (priceMap?.price == null)
+                                throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
+                            totalItem = totalItem + sis.quantity * priceMap.price
+                            item = priceMap.productPriceId ? ec.entity.find("mantle.product.ProductPrice").condition("productPriceId", priceMap.productPriceId).one() : null
                         }
                         quantityHandled = quantityHandled + sis.quantity
-                        if (item.quantityUomId.equals('TF_hr'))
+                        if (item?.quantityUomId?.equals('TF_hr'))
                             uom = "Hora"
-                        else if (item.quantityUomId.equals('TF_mon'))
+                        else if (item?.quantityUomId?.equals('TF_mon'))
                             uom = "Mes"
-                        else if (item.quantityUomId.equals('WT_kg'))
+                        else if (item?.quantityUomId?.equals('WT_kg'))
                             uom = "Kgs"
                     }
                 }
                 if (quantityHandled < quantity) {
                     ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
-                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
-                    Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
                     Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
+                    if (priceMap?.price == null)
+                        throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
                     totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
                 }
                 priceItem = totalItem / quantity as BigDecimal
