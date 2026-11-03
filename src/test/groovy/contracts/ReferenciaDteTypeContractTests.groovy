@@ -281,4 +281,36 @@ class ReferenciaDteTypeContractTests extends Specification {
             ref != null && ref.referenciaTypeEnumId != null && ref.referenciaTypeEnumId == expectedEnumId
         }
     }
+
+    def "shipmentReferenceAllowsNullCodigoReferenciaForInformationalNotes"() {
+        // Regression test for #107535: create#ShipmentMemo (moit-erp) calls add#ShipmentReference
+        // for purely informational traslado notes (chofer/patente/transportista) with no RUT emisor
+        // and no codigoReferenciaEnumId -- the real call shape used by that caller, which the other
+        // addShipmentRef() fixture (always passing codigoReferenciaEnumId + a valid RUT) never exercised.
+        // codigoReferenciaEnumId must stay optional (not required="true") and rutEmisorFolio-less calls
+        // must not blow up on verify#Rut -- see dte-codigo-referencia.yml forbidden_writes.
+
+        given: "a shipment to attach an informational traslado reference to"
+        String shipmentId = createShipment()
+
+        when: "add#ShipmentReference is called the way create#ShipmentMemo does: folio, Ftdt-803, no rutEmisorFolio, no codigoReferenciaEnumId"
+        Map r = ec.service.sync().name(ADD_SHIPMENT)
+                .parameters([shipmentId: shipmentId, folio: 1, fiscalTaxDocumentTypeEnumId: 'Ftdt-803',
+                             fecha: Date.valueOf('2026-04-05'), razonReferencia: 'Transporta Juan Perez'])
+                .disableAuthz().call()
+
+        then: "it succeeds and persists a RefDteTypeShipment row with codigoReferenciaEnumId left null"
+        !ec.message.hasError()
+        EntityValue ref = loadRef(r.referenciaId as String)
+        ref != null
+        ref.referenciaTypeEnumId == 'RefDteTypeShipment'
+        ref.shipmentId == shipmentId
+        ref.codigoReferenciaEnumId == null
+
+        and: "the generation-side mapping (MoquiDTEUtils.prepareReferences) omits the codigo key entirely, so CodRef is never emitted (SII DTE_v10 Referencia/CodRef minOccurs=0)"
+        Map prepared = cl.moit.dte.MoquiDTEUtils.prepareReferences(ec, [ref], '11111111-1', '52')
+        List preparedReferencias = prepared.referenciaList as List
+        preparedReferencias.size() == 1
+        !((Map) preparedReferencias[0]).containsKey('codigo')
+    }
 }
