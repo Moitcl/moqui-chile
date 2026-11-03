@@ -908,7 +908,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="shipmentId"/>
                 <order-by field-name="shipmentRouteSegmentSeqId"/>
             </entity-find>
-            <set field="destPostalContactMechId" from="shipmentRouteSegmentList.find { it.destPostalContactMechId }?.destPostalContactMechId"/>
+            <!-- EntityList.find(Closure<Boolean>) unboxes the closure's return value directly to a
+                 primitive boolean (EntityListImpl.find, Java source): it does NOT apply Groovy-truth
+                 coercion like a plain List.find. A closure returning the field value itself throws
+                 ClassCastException (String cannot be cast to Boolean) when a segment has a
+                 destPostalContactMechId, or NullPointerException (Closure.call(Object) is null) when
+                 none do. The closure must return an actual Boolean. -->
+            <set field="destPostalContactMechId" from="shipmentRouteSegmentList.find { it.destPostalContactMechId != null }?.destPostalContactMechId"/>
             <if condition="destPostalContactMechId">
                 <entity-find-one entity-name="mantle.party.contact.PostalAddress" value-field="destPostalAddress">
                     <field-map field-name="contactMechId" from="destPostalContactMechId"/>

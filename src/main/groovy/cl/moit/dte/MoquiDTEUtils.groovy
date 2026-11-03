@@ -271,7 +271,7 @@ class MoquiDTEUtils {
                 }
                 if (quantityHandled < quantity) {
                     ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
-                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", shipmentId).one()
+                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
                     Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
                     Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
                     totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
