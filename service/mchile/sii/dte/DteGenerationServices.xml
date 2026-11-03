@@ -81,6 +81,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="formatoPdf" default-value="carta">
                 <description>Tipo de formato para generar PDF (valores válidos: 'carta', 'rollo57mm', 'rollo80mm')</description>
             </parameter>
+            <parameter name="direccionOrigen">
+                <description>Se emite como &lt;DirOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la dirección por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
+            <parameter name="comunaOrigen">
+                <description>Se emite como &lt;CmnaOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la comuna por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -177,6 +183,12 @@ along with this software (see the LICENSE.md file). If not, see
             </parameter>
             <parameter name="skipIvaMismatchCalculation" type="Boolean" default="false"/>
             <parameter name="indicadorServicio"/>
+            <parameter name="direccionOrigen">
+                <description>Se emite como &lt;DirOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la dirección por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
+            <parameter name="comunaOrigen">
+                <description>Se emite como &lt;CmnaOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la comuna por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -834,7 +846,10 @@ along with this software (see the LICENSE.md file). If not, see
                     direccionDestino/comunaDestino are resolved here from the shipment's own
                     ShipmentRouteSegment/PostalAddress data and merged in, regardless of whether the
                     caller passes transporteMap. fchSalida/hraSalida/fchLlegada are also resolved
-                    here from the shipment's own optional estimatedShipDate/estimatedArrivalDate.</description>
+                    here from the shipment's own optional estimatedShipDate/estimatedArrivalDate.
+                    direccionOrigen/comunaOrigen are resolved the same way (from
+                    ShipmentRouteSegment.originPostalContactMechId) and passed to generate#Factura
+                    directly (not via transporteMap), overriding the issuer's default address.</description>
             </parameter>
         </in-parameters>
         <out-parameters>
@@ -920,6 +935,12 @@ along with this software (see the LICENSE.md file). If not, see
                     <field-map field-name="contactMechId" from="destPostalContactMechId"/>
                 </entity-find-one>
             </if>
+            <set field="originPostalContactMechId" from="shipmentRouteSegmentList.find { it.originPostalContactMechId != null }?.originPostalContactMechId"/>
+            <if condition="originPostalContactMechId">
+                <entity-find-one entity-name="mantle.party.contact.PostalAddress" value-field="originPostalAddress">
+                    <field-map field-name="contactMechId" from="originPostalContactMechId"/>
+                </entity-find-one>
+            </if>
             <script><![CDATA[
                 // Drop null/blank values first: a Map with keys but all-null values is still
                 // non-empty (truthy) for Groovy and would wrongly trigger an empty <Transporte> in
@@ -946,6 +967,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (destPostalAddress?.address1) resolvedTransporteMap.direccionDestino = destPostalAddress.address1
                 if (destPostalAddress?.city) resolvedTransporteMap.comunaDestino = destPostalAddress.city
 
+                // direccionOrigen/comunaOrigen resolved the same way, from the shipment's own
+                // origin ShipmentRouteSegment/PostalAddress.
+                if (originPostalAddress?.address1) direccionOrigen = originPostalAddress.address1
+                if (originPostalAddress?.city) comunaOrigen = originPostalAddress.city
+
                 // Res. Ex. SII N° 154: patenteCarro passes through as-is from the caller (populated
                 // by moit.erp.ShipmentServices.create#ShipmentMemo's transporterInfo.patenteCarro).
                 // FchSalida/HraSalida/FchLlegada are derived here from the shipment's own optional
@@ -967,7 +993,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 comunaReceptor:comunaReceptor, ciudadReceptor:ciudadReceptor, detailList:shipmentItemDetailList, invoiceId:invoiceId, returnId:returnId,
                                 formaPago:formaPago, medioPago:medioPago, referenciaList:referenciaList, issuerPartyId:issuerPartyId, receiverPartyId:receiverPartyId,
                                 indTrasladoEnumId:indTrasladoEnumId, tipoDespachoEnumId:tipoDespachoEnumId, shipmentId:shipmentId, glosaPagos:glosaPagos, settlementTermId:settlementTermId,
-                                fechaEmision:fechaEmision, transporteMap:transporteMap]" out-map="context"/>
+                                fechaEmision:fechaEmision, transporteMap:transporteMap, direccionOrigen:direccionOrigen, comunaOrigen:comunaOrigen]" out-map="context"/>
             <if condition="sendToSii">
                 <service-call name="mchile.sii.dte.DteEnvioServices.genera#Envio" in-map="[organizationPartyId:issuerPartyId, documentIdList:[fiscalTaxDocumentId]]" out-map="context"/>
                 <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="systemProd"/>

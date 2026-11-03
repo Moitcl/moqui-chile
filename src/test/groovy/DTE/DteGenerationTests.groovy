@@ -816,6 +816,42 @@ class DteGenerationTests extends Specification {
         logger.info("✓ Basic Factura generation test passed - Document ID: ${result.fiscalTaxDocumentId}")
     }
 
+    def "001b - generate Factura with explicit direccionOrigen/comunaOrigen overrides issuer default"() {
+        // Ticket #107535 QA round 2: generate#Factura/generate#FacturaInternal must emit the
+        // caller-provided direccionOrigen/comunaOrigen in <Emisor>, not fall back to the issuer's
+        // configured default ("Av. Test 123"/"Santiago" per PartyDteParams in initializeTestData()).
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: 'Giro de Prueba Receptor',
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                direccionOrigen: "Camino Entrada 999",
+                comunaOrigen: "Puente Alto",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 100000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:19000 ]]
+            ]).call()
+        if (result.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+
+        Map xmlResult = validateXmlContent(result.fiscalTaxDocumentId, [
+            [xpath: "//Emisor/DirOrigen", expected: "Camino Entrada 999", name: "DirOrigen"],
+            [xpath: "//Emisor/CmnaOrigen", expected: "Puente Alto", name: "CmnaOrigen"]
+        ])
+
+        then:
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        xmlResult.valid
+
+        cleanup:
+        totalFieldsChecked += 2
+    }
+
     def "002 - generate Factura with complete parameter set"() {
         when:
         Timestamp emissionDate = ec.user.nowTimestamp
