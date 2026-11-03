@@ -69,15 +69,23 @@ if (invoiceId != null && (fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeL
     }
 }
 
-// load#DteConfig siempre retorna codigosActividadEconomica (desde PartyDteParams), pisando el valor
-// entregado por el llamador; se preserva antes del putAll para que el valor del llamador tenga prioridad
+// load#DteConfig siempre retorna codigosActividadEconomica/direccionOrigen/comunaOrigen (desde
+// PartyDteParams), pisando el valor entregado por el llamador; se preservan antes del putAll para
+// que el valor del llamador (p.ej. la dirección de origen ingresada en "Nuevo Traslado") tenga
+// prioridad sobre la dirección por defecto configurada del emisor.
 codigosActividadEconomicaLlamador = codigosActividadEconomica
+direccionOrigenLlamador = direccionOrigen
+comunaOrigenLlamador = comunaOrigen
 
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", issuerPartyId).call())
 
 if (codigosActividadEconomicaLlamador)
     codigosActividadEconomica = codigosActividadEconomicaLlamador
+if (direccionOrigenLlamador)
+    direccionOrigen = direccionOrigenLlamador
+if (comunaOrigenLlamador)
+    comunaOrigen = comunaOrigenLlamador
 
 // Get document storage base URL (includes tenant prefix when override is active)
 storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", issuerPartyId).call()
