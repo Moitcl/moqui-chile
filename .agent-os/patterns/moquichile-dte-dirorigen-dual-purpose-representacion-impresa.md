@@ -43,23 +43,25 @@ field, no schema change needed, just the correct printed caption.
 Verified structurally via `xsltproc` against synthetic with/without-`Transporte` samples (no local FOP to
 confirm actual rendered pixels) — see ticket #107535 commit `95cfe6ee`.
 
-## Known gap: `plantilla_continuo.xsl` (rollo format) still has the old unconditional behavior
+## `plantilla_continuo.xsl` (rollo format): same fix applied, with one roll-specific gotcha
 
-The roll/ticket-printer template (`plantilla_continuo.xsl`, ~line 704-706) has its own, separate
-"Casa Matriz" line:
-```xml
-<!-- Dirección Casa Matriz -->
-<fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
-```
-This was **not** touched by #107535's fix — it still unconditionally prints the shipment's origin under
-"Casa Matriz" for a Guía de Despacho printed in roll format, the same defect the carta-format fix just
-resolved. The condensed one-field-per-line Transporte section in this template (~line 931) also does not
-yet have Dirección Origen/Comuna Origen rows. Applying the same fix here means: the same `../Transporte`
-presence check around the Casa Matriz inline block, and adding Dirección Origen/Comuna Origen to the
-condensed Transporte list — structurally simpler than the carta fix since the roll format has no 2-column
-layout to coordinate (every field is already its own line), so there's no "same line" pairing concern to
-replicate for Hora de Inicio/Fecha Estimada de Llegada either. Not done as part of #107535 — flag as a
-follow-up before relying on roll-format Guía de Despacho printouts for a traslado with a custom origin.
+The roll/ticket-printer template got the same fix (commit `c24f5a9e`): the "Casa Matriz" line suppressed
+when `Transporte` is present, and "Dirección Origen"/"Comuna Origen" added to the condensed
+one-field-per-line Transporte list. Structurally simpler than carta — no 2-column layout to coordinate,
+so "Hora de Inicio" was just renamed to "Fecha/Hora de Inicio" for label consistency with no layout
+change (this format has no wrap problem to solve for that field).
+
+**Roll-specific gotcha this format has that carta doesn't**: `plantilla_continuo.xsl` computes its
+physical page height *dynamically* from a per-field line count (`$transporteLinesContainer`, feeding
+`$estimatedHeightMm`), unlike carta's fixed page size. Adding rendered fields without also adding them to
+this count under-sizes the roll and **clips the printed receipt** — not just a cosmetic miss. The fix adds
+two `<linea>1</linea>` entries gated on `$transporte and ($emisor/.../DirOrigen | ...)` — gated on
+**both** conditions, not just the field's presence, because `Emisor/DirOrigen` is populated on nearly
+every DTE regardless of `Transporte` (it's the issuer's own address in the non-dispatch case); gating on
+the field alone would have padded every ordinary boleta/factura's roll length by 8mm for no reason.
+Verified by comparing `xsltproc`-rendered `page-height` before/after on synthetic samples: a Transporte
+document moved exactly 184mm→192mm (+8mm = 2 new fields × 4mm/line), a non-Transporte document stayed at
+137mm (unchanged).
 
 ## Related
 
