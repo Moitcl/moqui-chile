@@ -1115,4 +1115,362 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="list" noun="AnularFolioCafs">
+        <description>Query SII for CAFs eligible to have folios voided ("anular"), for a party + document
+            type. Drives the af_anular1/af_anular2 CVC flow (af_anular1 is a static informational form, not
+            fetched here) and returns the hidden field set of every eligible CAF row. Pass one of the
+            returned Maps verbatim as cafRangeFields to anular#Folios.</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="codDocto" required="true"><description>SII document type code (e.g., 33, 34, 39, 41, 43, 46, 52, 56, 61, 110, 111, 112)</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cafList" type="List"><description>List of Maps, one per eligible CAF row, with keys
+                rutEmp, dvEmp, dia, ano, mes, codDocto, folioIni, folioFin, cantDoctos (folioIni/folioFin are the
+                CAF's full authorized range).</description></parameter>
+        </out-parameters>
+        <actions>
+            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
+            <if condition="codDocto in ['39', '41']"><then>
+                <set field="isProduction" from="boletaIsProductionByPartyId[partyId]"/>
+            </then><else>
+                <set field="isProduction" from="dteIsProductionByPartyId[partyId]"/>
+            </else></if>
+            <set field="hostName" from="isProduction ? 'palena.sii.cl' : 'maullin.sii.cl'"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:partyId]" out-map="context"/>
+            <set field="rutEmp" from="rutOrganizacion.substring(0,rutOrganizacion.length()-2)"/>
+            <set field="dvEmp" from="rutOrganizacion.substring(rutOrganizacion.length()-1, rutOrganizacion.length()).toUpperCase()"/>
+            <set field="cafList" from="[]"/>
+            <set field="siiAccessLogMap" from="[partyId:partyId, purposeEnumId:'SiiapEmisionDte', authenticationTypeEnumId:'SiiaatCertificate', resultEnumId:'SiiartSuccess']"/>
+            <script><![CDATA[
+                import org.moqui.util.RestClient
+                import cl.moit.sii.SiiAuthenticator
+
+                SiiAuthenticator authenticator = new SiiAuthenticator().setCertData(certData).setCertPass(passCert)
+                try {
+                    RestClient restClient = authenticator.restClient
+
+                    // af_anular1 is a static RUT_EMP/DV_EMP/COD_DOCTO form, nothing to scrape from it;
+                    // af_anular2 is the first step that depends on live SII state (the eligible CAF rows).
+                    restClient.method("POST").text("RUT_EMP=${rutEmp}&DV_EMP=${dvEmp}&COD_DOCTO=${codDocto}&PAGINA=1&ACEPTAR=Consultar").uri("https://${hostName}/cvc_cgi/dte/af_anular2")
+                    response = restClient.call()
+                    responseText = new String(response.bytes(), "iso-8859-1")
+
+                    // Each eligible CAF is its own <form>...</form> block (not shared radio buttons) —
+                    // selecting a CAF means re-posting that block's hidden fields to af_anular3.
+                    def formBlockMatcher = responseText =~ /(?is)<form[^>]*>(.*?)<\/form>/
+                    def formBlocks = formBlockMatcher.findAll().collect { it[1] }
+                    formBlocks.each { String block ->
+                        def fieldValues = [:]
+                        def inputMatcher = block =~ /(?i)<input\s+[^>]*name="([^"]*)"[^>]*value\s*=\s*"([^"]*)"/
+                        inputMatcher.findAll().each { match -> fieldValues[match[1]] = match[2] }
+                        def inputMatcher2 = block =~ /(?i)<input\s+[^>]*value\s*=\s*"([^"]*)"[^>]*name="([^"]*)"/
+                        inputMatcher2.findAll().each { match -> if (!fieldValues.containsKey(match[2])) fieldValues[match[2]] = match[1] }
+                        if (fieldValues.FOLIO_INI && fieldValues.FOLIO_FIN) {
+                            cafList.add([
+                                rutEmp: fieldValues.RUT_EMP ?: rutEmp,
+                                dvEmp: fieldValues.DV_EMP ?: dvEmp,
+                                dia: fieldValues.DIA,
+                                ano: fieldValues.ANO,
+                                mes: fieldValues.MES,
+                                codDocto: fieldValues.COD_DOCTO ?: codDocto,
+                                folioIni: Integer.parseInt(fieldValues.FOLIO_INI),
+                                folioFin: Integer.parseInt(fieldValues.FOLIO_FIN),
+                                cantDoctos: fieldValues.CANT_DOCTOS
+                            ])
+                        }
+                    }
+                    if (!cafList) {
+                        ec.logger.info("list#AnularFolioCafs: no eligible CAF rows returned by SII for codDocto ${codDocto}, party ${partyId}")
+                    }
+                } catch (Exception e) {
+                    siiAccessLogMap.errorMessage = e.message
+                    siiAccessLogMap.resultEnumId = authenticator.failureEnumId ?: 'SiiartRestClientFailure'
+                    ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+                    ec.message.addError("Error consultando CAFs anulables en SII: ${e.message}")
+                    return
+                } finally {
+                    try { authenticator.cleanup() } catch (Exception ce) {
+                        ec.logger.error("Error closing session: ${ce.message}")
+                    }
+                }
+                ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+            ]]></script>
+        </actions>
+    </service>
+
+    <service verb="anular" noun="Folios">
+        <description>Void ("anular") a range of unused CAF folios at SII. Drives the af_anular3/af_anular
+            CVC flow: submits the full requested range first, and on SII's generic "al menos un folio...ha
+            sido recepcionado" rejection, falls back to resubmitting one folio at a time so the ambiguity
+            is resolved locally. A folio SII confirms voided moves Ftd-NotIssued -&gt; Ftd-Cancelled
+            locally; a folio SII reports as already used/recepcionado moves to Ftd-LocallyUnknown (only
+            when that StatusFlowTransition edge is defined — see the warning logged otherwise, and the
+            handback note about the missing seed row).</description>
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="cafRangeFields" type="Map" required="true">
+                <description>The step-3 hidden field set identifying the target CAF, i.e. one entry of
+                    list#AnularFolioCafs' cafList: rutEmp, dvEmp, dia, ano, mes, codDocto, folioIni, folioFin,
+                    cantDoctos. folioIni/folioFin here are the CAF's FULL authorized range, not the sub-range
+                    to void.</description>
+            </parameter>
+            <parameter name="folioInicial" type="Integer" required="true"><description>First folio of the sub-range to void (inclusive).</description></parameter>
+            <parameter name="folioFinal" type="Integer" required="true"><description>Last folio of the sub-range to void (inclusive).</description></parameter>
+            <parameter name="motivo" required="true"><description>Free-text reason, max 100 characters — SII's
+                MOTIVO field has no fixed categories.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="folioResultList" type="List"><description>One Map per folio in
+                [folioInicial, folioFinal]: [folio:Integer, resultado:String], resultado one of
+                Anulado, YaUtilizado, Error, NoProcesado.</description></parameter>
+            <parameter name="totalAnulados" type="Integer"/>
+            <parameter name="totalYaUtilizados" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <if condition="motivo == null || motivo.trim().isEmpty()">
+                <return error="true" message="Debe especificar un motivo para la anulación"/>
+            </if>
+            <if condition="motivo.trim().length() > 100">
+                <return error="true" message="El motivo no puede exceder los 100 caracteres (recibido: ${motivo.trim().length()})"/>
+            </if>
+            <if condition="folioInicial == null || folioFinal == null || folioInicial > folioFinal">
+                <return error="true" message="Rango de folios inválido: ${folioInicial} - ${folioFinal}"/>
+            </if>
+            <if condition="cafRangeFields?.folioIni == null || cafRangeFields?.folioFin == null ||
+                            folioInicial &lt; (cafRangeFields.folioIni as Integer) || folioFinal &gt; (cafRangeFields.folioFin as Integer)">
+                <return error="true" message="El rango ${folioInicial}-${folioFinal} no está contenido en el CAF seleccionado (${cafRangeFields?.folioIni}-${cafRangeFields?.folioFin})"/>
+            </if>
+            <set field="codDocto" from="cafRangeFields.codDocto"/>
+            <set field="fiscalTaxDocumentTypeEnumId" value="Ftdt-${codDocto}"/>
+
+            <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="context"/>
+            <if condition="codDocto in ['39', '41']"><then>
+                <set field="isProduction" from="boletaIsProductionByPartyId[partyId]"/>
+            </then><else>
+                <set field="isProduction" from="dteIsProductionByPartyId[partyId]"/>
+            </else></if>
+            <set field="hostName" from="isProduction ? 'palena.sii.cl' : 'maullin.sii.cl'"/>
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:partyId]" out-map="context"/>
+            <set field="rutEmp" from="rutOrganizacion.substring(0,rutOrganizacion.length()-2)"/>
+            <set field="dvEmp" from="rutOrganizacion.substring(rutOrganizacion.length()-1, rutOrganizacion.length()).toUpperCase()"/>
+            <if condition="cafRangeFields.rutEmp &amp;&amp; cafRangeFields.rutEmp != rutEmp">
+                <return error="true" message="El RUT del CAF seleccionado (${cafRangeFields.rutEmp}) no corresponde al emisor ${rutEmp}"/>
+            </if>
+
+            <service-call name="mchile.GeneralServices.get#RutForParty" in-map="[partyId:partyId]" out-map="salidaRut"/>
+            <set field="issuerPartyIdValue" from="salidaRut.rutSinFormato"/>
+
+            <!-- Pre-flight: read local status for every folio in range BEFORE touching SII. Anulación is
+                 irreversible at SII, so a folio that is not locally Ftd-NotIssued/Ftd-Cancelled must block
+                 the whole call rather than risk voiding something SII could still send/validate
+                 (e.g. Ftd-Issued-but-not-yet-sent, or Ftd-Blocked). -->
+            <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="localFtdList">
+                <econdition field-name="issuerPartyIdValue"/>
+                <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
+                <econdition field-name="fiscalTaxDocumentNumber" operator="greater-equals" from="folioInicial"/>
+                <econdition field-name="fiscalTaxDocumentNumber" operator="less-equals" from="folioFinal"/>
+                <select-field field-name="fiscalTaxDocumentId"/>
+                <select-field field-name="fiscalTaxDocumentNumber"/>
+                <select-field field-name="statusId"/>
+                <order-by field-name="fiscalTaxDocumentNumber"/>
+            </entity-find>
+            <script><![CDATA[
+                localStatusByFolio = [:]
+                localFtdIdByFolio = [:]
+                localFtdList.each { ftd ->
+                    Integer folioNum = ftd.fiscalTaxDocumentNumber as Integer
+                    localStatusByFolio[folioNum] = ftd.statusId
+                    localFtdIdByFolio[folioNum] = ftd.fiscalTaxDocumentId
+                }
+                missingFolioList = []
+                invalidStatusFolioList = []
+                for (int f = folioInicial; f <= folioFinal; f++) {
+                    String st = localStatusByFolio[f]
+                    if (st == null) missingFolioList.add(f)
+                    else if (st != 'Ftd-NotIssued' && st != 'Ftd-Cancelled') invalidStatusFolioList.add("${f} (${st})".toString())
+                }
+            ]]></script>
+            <if condition="missingFolioList">
+                <return error="true" message="Folio(s) sin registro local, no se puede verificar su estado: ${missingFolioList}"/>
+            </if>
+            <if condition="invalidStatusFolioList">
+                <return error="true" message="Folio(s) en un estado distinto a Ftd-NotIssued/Ftd-Cancelled, no se pueden anular: ${invalidStatusFolioList}"/>
+            </if>
+
+            <script><![CDATA[
+                pendingFolioList = []
+                alreadyCancelledFolioList = []
+                for (int f = folioInicial; f <= folioFinal; f++) {
+                    if (localStatusByFolio[f] == 'Ftd-Cancelled') alreadyCancelledFolioList.add(f)
+                    else pendingFolioList.add(f)
+                }
+                folioResultList = []
+                // Idempotent re-run: a folio already Ftd-Cancelled locally (from an earlier, partially
+                // completed attempt) is reported Anulado without ever resubmitting it to SII.
+                alreadyCancelledFolioList.each { f -> folioResultList.add([folio:f, resultado:'Anulado']) }
+            ]]></script>
+
+            <!-- Nothing left to submit to SII — every folio in range was already Ftd-Cancelled locally. -->
+            <if condition="!pendingFolioList"><then>
+                <script><![CDATA[
+                    totalAnulados = folioResultList.count { it.resultado == 'Anulado' }
+                    totalYaUtilizados = folioResultList.count { it.resultado == 'YaUtilizado' }
+                ]]></script>
+                <return/>
+            </then></if>
+
+            <set field="siiAccessLogMap" from="[partyId:partyId, purposeEnumId:'SiiapEmisionDte', authenticationTypeEnumId:'SiiaatCertificate', resultEnumId:'SiiartSuccess']"/>
+            <script><![CDATA[
+                import org.moqui.util.RestClient
+                import cl.moit.sii.SiiAuthenticator
+
+                String motivoNormalized = motivo.trim().toUpperCase()
+                String motivoEncoded = URLEncoder.encode(motivoNormalized, "ISO-8859-1")
+
+                // Posts cafRangeFields (the af_anular2 row identifying the CAF) to af_anular3, then the
+                // editable FOLIO_INI_A/FOLIO_FIN_A/MOTIVO plus the hidden identity fields echoed back by
+                // that response to the real mutating endpoint, af_anular. Returns af_anular's raw body.
+                Closure submitAnulacion = { RestClient restClient, int folioA, int folioB ->
+                    String step3Params = "RUT_EMP=${cafRangeFields.rutEmp}&DV_EMP=${cafRangeFields.dvEmp}" +
+                            "&DIA=${cafRangeFields.dia}&ANO=${cafRangeFields.ano}&MES=${cafRangeFields.mes}" +
+                            "&COD_DOCTO=${cafRangeFields.codDocto}&FOLIO_INI=${cafRangeFields.folioIni}" +
+                            "&FOLIO_FIN=${cafRangeFields.folioFin}&CANT_DOCTOS=${cafRangeFields.cantDoctos}"
+                    restClient.method("POST").text(step3Params).uri("https://${hostName}/cvc_cgi/dte/af_anular3")
+                    def step3Response = restClient.call()
+                    String step3Text = new String(step3Response.bytes(), "iso-8859-1")
+
+                    def hiddenFields = [:]
+                    def inputMatcher = step3Text =~ /(?i)<input\s+[^>]*name="([^"]*)"[^>]*value\s*=\s*"([^"]*)"/
+                    inputMatcher.findAll().each { match -> hiddenFields[match[1]] = match[2] }
+                    def inputMatcher2 = step3Text =~ /(?i)<input\s+[^>]*value\s*=\s*"([^"]*)"[^>]*name="([^"]*)"/
+                    inputMatcher2.findAll().each { match -> if (!hiddenFields.containsKey(match[2])) hiddenFields[match[2]] = match[1] }
+
+                    // Hidden identity fields echoed back by af_anular3 take precedence over our own
+                    // request values — FOLIO_INI/FOLIO_FIN here are always the CAF's full range, never the
+                    // narrowed sub-range being voided (that goes in FOLIO_INI_A/FOLIO_FIN_A only).
+                    String finalParams = "RUT_EMP=${hiddenFields.RUT_EMP ?: cafRangeFields.rutEmp}" +
+                            "&DV_EMP=${hiddenFields.DV_EMP ?: cafRangeFields.dvEmp}" +
+                            "&COD_DOCTO=${hiddenFields.COD_DOCTO ?: cafRangeFields.codDocto}" +
+                            "&FOLIO_INI=${hiddenFields.FOLIO_INI ?: cafRangeFields.folioIni}" +
+                            "&FOLIO_FIN=${hiddenFields.FOLIO_FIN ?: cafRangeFields.folioFin}" +
+                            "&FOLIO_INI_A=${folioA}&FOLIO_FIN_A=${folioB}&MOTIVO=${motivoEncoded}"
+                    restClient.method("POST").text(finalParams).uri("https://${hostName}/cvc_cgi/dte/af_anular")
+                    def finalResponse = restClient.call()
+                    return new String(finalResponse.bytes(), "iso-8859-1")
+                }
+
+                // Three-way classification of an af_anular response. Neither SII's real success nor
+                // rejection markup has been observed live (only the read-only af_anular1/2/3 steps were
+                // probed) — matches are intentionally loose substring/regex checks on decoded text, never
+                // a brittle exact string, and default to 'unknown' (no status change) rather than guessing.
+                Closure classifyResponse = { String html ->
+                    if (html == null || html.contains("Request Rejected")) return 'unknown'
+                    String msg = cl.moit.dte.MoquiDTEUtils.extractSiiTextoMessage(html) ?: html
+                    if (msg =~ /(?i)al\s+menos\s+un\s+folio.{0,80}recepcionad/) return 'ambiguous'
+                    if (msg =~ /(?i)ya\s+(fue\s+|se\s+encuentra\s+)?anulad/) return 'already-cancelled'
+                    if (msg =~ /(?i)recepcionad|utilizad/) return 'rejected'
+                    if (msg =~ /(?i)anulad/) return 'success'
+                    return 'unknown'
+                }
+
+                SiiAuthenticator authenticator = new SiiAuthenticator().setCertData(certData).setCertPass(passCert)
+                try {
+                    RestClient restClient = authenticator.restClient
+
+                    String fullRangeResponse = submitAnulacion(restClient, folioInicial, folioFinal)
+                    String classification = classifyResponse(fullRangeResponse)
+                    ec.logger.info("anular#Folios: full-range ${folioInicial}-${folioFinal} classified as '${classification}'")
+
+                    if (classification == 'success' || classification == 'already-cancelled') {
+                        pendingFolioList.each { f ->
+                            ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                    .parameters([fiscalTaxDocumentId: localFtdIdByFolio[f], statusId: 'Ftd-Cancelled'])
+                                    .requireNewTransaction(true).call()
+                            folioResultList.add([folio: f, resultado: 'Anulado'])
+                        }
+                    } else if (classification == 'ambiguous' || classification == 'rejected') {
+                        // Resolve folio-by-folio, sequentially, with the same human-paced jitter the rest
+                        // of the SII integration uses (SiiAuthenticator.humanDelay is protected to that
+                        // class, so the same 200-600ms window is inlined here).
+                        def random = new Random()
+                        boolean aborted = false
+                        for (folio in pendingFolioList) {
+                            if (aborted) {
+                                folioResultList.add([folio: folio, resultado: 'NoProcesado'])
+                                continue
+                            }
+                            Thread.sleep(200 + random.nextInt(400))
+                            String singleResponse
+                            try {
+                                singleResponse = submitAnulacion(restClient, folio, folio)
+                            } catch (Exception e) {
+                                ec.logger.error("anular#Folios: error anulando folio ${folio}", e)
+                                folioResultList.add([folio: folio, resultado: 'Error'])
+                                aborted = true
+                                continue
+                            }
+                            String singleClassification = classifyResponse(singleResponse)
+                            if (singleClassification == 'success' || singleClassification == 'already-cancelled') {
+                                ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                        .parameters([fiscalTaxDocumentId: localFtdIdByFolio[folio], statusId: 'Ftd-Cancelled'])
+                                        .requireNewTransaction(true).call()
+                                folioResultList.add([folio: folio, resultado: 'Anulado'])
+                            } else if (singleClassification == 'rejected') {
+                                // Ftd-NotIssued -> Ftd-LocallyUnknown is NOT yet a defined StatusFlowTransition
+                                // edge (entity/DteEntities.xml only declares the reverse edges, out of
+                                // Ftd-LocallyUnknown). update#mchile.dte.FiscalTaxDocument enforces the Default
+                                // StatusFlowTransition graph (EntityAutoServiceRunner.checkStatus) and would throw
+                                // if called for an undefined edge, so guard with a runtime lookup rather than
+                                // letting the whole fallback loop fail. See handback note re: seeding that edge.
+                                def edge = ec.entity.find("moqui.basic.StatusFlowTransition")
+                                        .condition("statusFlowId", "Default")
+                                        .condition("statusId", "Ftd-NotIssued")
+                                        .condition("toStatusId", "Ftd-LocallyUnknown").disableAuthz().one()
+                                if (edge != null) {
+                                    ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                            .parameters([fiscalTaxDocumentId: localFtdIdByFolio[folio], statusId: 'Ftd-LocallyUnknown'])
+                                            .requireNewTransaction(true).call()
+                                } else {
+                                    ec.logger.warn("anular#Folios: folio ${folio} rejected by SII as ya recepcionado, but the " +
+                                            "Ftd-NotIssued -> Ftd-LocallyUnknown StatusFlowTransition edge is not defined — " +
+                                            "local statusId left at Ftd-NotIssued. Add " +
+                                            "<moqui.basic.StatusFlowTransition statusFlowId=\"Default\" statusId=\"Ftd-NotIssued\" " +
+                                            "toStatusId=\"Ftd-LocallyUnknown\"/> to entity/DteEntities.xml.")
+                                }
+                                folioResultList.add([folio: folio, resultado: 'YaUtilizado'])
+                            } else {
+                                ec.logger.warn("anular#Folios: folio ${folio} response could not be classified, raw HTML: ${singleResponse?.take(2000)}")
+                                folioResultList.add([folio: folio, resultado: 'Error'])
+                                aborted = true
+                            }
+                        }
+                    } else {
+                        ec.logger.warn("anular#Folios: unrecognized SII response for full range ${folioInicial}-${folioFinal}, raw HTML: ${fullRangeResponse?.take(2000)}")
+                        siiAccessLogMap.resultEnumId = 'SiiartUnexpectedResponse'
+                        siiAccessLogMap.errorMessage = "Respuesta de SII no reconocida al anular folios ${folioInicial}-${folioFinal}".toString()
+                        ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+                        ec.message.addError("SII devolvió una respuesta no reconocida al intentar anular los folios. No se realizó ningún cambio.")
+                        return
+                    }
+                } catch (Exception e) {
+                    siiAccessLogMap.errorMessage = e.message
+                    siiAccessLogMap.resultEnumId = authenticator.failureEnumId ?: 'SiiartRestClientFailure'
+                    ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+                    ec.logger.error("Error de comunicación con el SII anulando folios", e)
+                    ec.message.addError("Error de comunicación con el SII: ${e.toString()}")
+                    return
+                } finally {
+                    try { authenticator.cleanup() } catch (Exception ce) {
+                        ec.logger.error("Error closing session: ${ce.message}")
+                    }
+                }
+                ec.service.sync().name("create#mchile.sii.SiiAccessLog").parameters(siiAccessLogMap).requireNewTransaction(true).call()
+
+                totalAnulados = folioResultList.count { it.resultado == 'Anulado' }
+                totalYaUtilizados = folioResultList.count { it.resultado == 'YaUtilizado' }
+            ]]></script>
+        </actions>
+    </service>
+
 </services>

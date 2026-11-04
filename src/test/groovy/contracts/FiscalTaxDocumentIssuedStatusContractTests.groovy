@@ -2,10 +2,13 @@ package contracts
 
 import org.moqui.Moqui
 import org.moqui.context.ExecutionContext
+import org.moqui.entity.EntityCondition
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import spock.lang.Shared
 import spock.lang.Specification
+
+import java.sql.Timestamp
 
 /* Data-contract test for `fiscal-tax-document-issued-status`.
    See runtime/component/MoquiChile/.agent-os/contracts/fiscal-tax-document-issued-status.yml
@@ -20,8 +23,13 @@ import spock.lang.Specification
    - statusGroupsAreDefinedStatuses                -> every ISSUED/LIBRO group status is defined
    - writtenStatusesAreDefinedAndTransitionsValid  -> writer statuses defined + writer transitions exist
    - libroReadersUseCanonicalSet                   -> statusGroups.LIBRO == ['Ftd-Issued','Ftd-Cancelled']
+   - neverIssuedAnuladoExcludedFromLibro           -> a never-issued placeholder FTD moved to
+                                                       Ftd-Cancelled by anular#Folios is excluded from a
+                                                       libro/RCOF-shaped query by the sentAuthStatusId
+                                                       guard, not by its (real, non-null) 'date'
 
-   These tests are read-only (no entity writes), so no transaction wrapping is needed.
+   neverIssuedAnuladoExcludedFromLibro writes a fixture row and rolls its own transaction back; the
+   other three tests are read-only.
 
    To run these tests make sure moqui, mantle and the DTE components are in place and run:
     "gradle cleanAll load runtime/component/MoquiChile:test"
@@ -86,7 +94,8 @@ class FiscalTaxDocumentIssuedStatusContractTests extends Specification {
             'Ftd-Issued',
             'Ftd-NotIssued',
             'Ftd-Blocked',
-            'Ftd-Cancelled'
+            'Ftd-Cancelled',
+            'Ftd-LocallyUnknown'
         ] as Set
 
         when: "the defined FiscalTaxDocumentStatus StatusItem set is loaded"
@@ -114,11 +123,24 @@ class FiscalTaxDocumentIssuedStatusContractTests extends Specification {
                 .condition("statusFlowId", "Default")
                 .condition("statusId", "Ftd-Blocked")
                 .condition("toStatusId", "Ftd-NotIssued").one()
+        // anular#Folios (DteFolioServices.xml:1202-1474): SII-confirmed void of a never-issued folio.
+        def notIssuedToCancelled = ec.entity.find("moqui.basic.StatusFlowTransition")
+                .condition("statusFlowId", "Default")
+                .condition("statusId", "Ftd-NotIssued")
+                .condition("toStatusId", "Ftd-Cancelled").one()
+        // anular#Folios: SII reports the folio was already recepcionado/used (DteEntities.xml:150, added
+        // for the "Anulación de Folios" feature).
+        def notIssuedToLocallyUnknown = ec.entity.find("moqui.basic.StatusFlowTransition")
+                .condition("statusFlowId", "Default")
+                .condition("statusId", "Ftd-NotIssued")
+                .condition("toStatusId", "Ftd-LocallyUnknown").one()
 
         then: "each writer transition exists in the Default StatusFlowTransition graph"
         notIssuedToIssued != null
         notIssuedToBlocked != null
         blockedToNotIssued != null
+        notIssuedToCancelled != null
+        notIssuedToLocallyUnknown != null
     }
 
     def "libroReadersUseCanonicalSet"() {
@@ -130,5 +152,87 @@ class FiscalTaxDocumentIssuedStatusContractTests extends Specification {
         then: "statusGroups.LIBRO equals the canonical libro/RCOF inclusion pair"
         !ec.message.hasError()
         (statusGroups.LIBRO as Set) == (['Ftd-Issued', 'Ftd-Cancelled'] as Set)
+    }
+
+    def "neverIssuedAnuladoExcludedFromLibro"() {
+        // This is a data-shape unit test, not an end-to-end call into anular#Folios (which needs a live
+        // SII session) — out of scope for a unit contract test. It instead reproduces, field-for-field,
+        // the two writes anular#Folios actually performs:
+        //   1. create#mchile.dte.FiscalTaxDocument with load#CafInternal's exact createMap
+        //      (DteFolioServices.xml:260-261) — no `date` param.
+        //   2. update#mchile.dte.FiscalTaxDocument with only statusId:'Ftd-Cancelled'
+        //      (DteFolioServices.xml:1387-1389) — no `date` param either.
+        given: "a never-issued placeholder FiscalTaxDocument fixture, isolated in its own transaction"
+        ec.transaction.begin(null)
+        ec.artifactExecution.disableEntityEca()
+        String ftdId = 'TEST-FTD-ANULADO1'
+        String issuerPartyId = 'TEST-ISSUER-ANULADO1'
+        String issuerPartyIdValue = '99999999-9'
+        String fiscalTaxDocumentTypeEnumId = 'Ftdt-33'
+        ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
+                .parameters([fiscalTaxDocumentId: ftdId, fiscalTaxDocumentTypeEnumId: fiscalTaxDocumentTypeEnumId,
+                             fiscalTaxDocumentNumber: 1, issuerPartyId: issuerPartyId,
+                             issuerPartyIdTypeEnumId: 'PtidNationalTaxId', issuerPartyIdValue: issuerPartyIdValue,
+                             statusId: 'Ftd-NotIssued', sentAuthStatusId: 'Ftd-NotSentAuth',
+                             sentRecStatusId: 'Ftd-NotSentRec'])
+                .disableAuthz().call()
+
+        expect: "the entity engine's own 'date' field default (DteEntities.xml:20) fires on create, even though load#CafInternal's createMap never passes 'date' — the placeholder's date is NOT null, it's the CAF-load timestamp"
+        !ec.message.hasError()
+        def created = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                .condition("fiscalTaxDocumentId", ftdId).disableAuthz().one()
+        created != null
+        created.date != null
+
+        when: "the folio is voided at SII, moving it Ftd-NotIssued -> Ftd-Cancelled exactly as anular#Folios does (statusId only, no 'date')"
+        ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                .parameters([fiscalTaxDocumentId: ftdId, statusId: 'Ftd-Cancelled'])
+                .disableAuthz().call()
+
+        then: "the update succeeded, left 'date' untouched (still the CAF-load timestamp, not null), and left sentAuthStatusId untouched -- anular#Folios only writes statusId"
+        !ec.message.hasError()
+        def cancelled = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                .condition("fiscalTaxDocumentId", ftdId).disableAuthz().one()
+        cancelled.statusId == 'Ftd-Cancelled'
+        cancelled.date != null
+        cancelled.sentAuthStatusId == 'Ftd-NotSentAuth'
+
+        and: "positive control: the fixture IS a normal member of the libro/RCOF status set when no sentAuthStatusId or date condition is applied, proving the view-entity join alone doesn't exclude it"
+        def undatedMatch = ec.entity.find("mchile.dte.FiscalTaxDocumentAndAttributes")
+                .condition("fiscalTaxDocumentId", ftdId)
+                .condition("statusId", EntityCondition.ComparisonOperator.IN, ['Ftd-Issued', 'Ftd-Cancelled'])
+                .disableAuthz().list()
+        undatedMatch.size() == 1
+
+        and: "the window check: the fixture's real, non-null 'date' falls inside a +/-24h window around itself, so the window itself is not what excludes it below"
+        Timestamp fixtureDate = cancelled.date as Timestamp
+        Timestamp fromDate = new Timestamp(fixtureDate.time - 24L * 60L * 60L * 1000L)
+        Timestamp thruDate = new Timestamp(fixtureDate.time + 24L * 60L * 60L * 1000L)
+        def libroWindowMatchWithoutGuard = ec.entity.find("mchile.dte.FiscalTaxDocumentAndAttributes")
+                .condition("fiscalTaxDocumentId", ftdId)
+                .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+                .condition("issuerPartyId", issuerPartyId)
+                .condition("statusId", EntityCondition.ComparisonOperator.IN, ['Ftd-Issued', 'Ftd-Cancelled'])
+                .condition("date", EntityCondition.ComparisonOperator.GREATER_THAN_EQUAL_TO, fromDate)
+                .condition("date", EntityCondition.ComparisonOperator.LESS_THAN, thruDate)
+                .disableAuthz().list()
+        libroWindowMatchWithoutGuard.size() == 1
+
+        and: "the invariant under test: reproducing the fixed DteRcofServices.xml get#ResumenRcof query shape (lines 76-87) -- same window, same statusId pair, plus its sentAuthStatusId guard -- excludes the never-sent placeholder regardless of the date window matching"
+        def libroWindowMatchWithGuard = ec.entity.find("mchile.dte.FiscalTaxDocumentAndAttributes")
+                .condition("fiscalTaxDocumentId", ftdId)
+                .condition("fiscalTaxDocumentTypeEnumId", fiscalTaxDocumentTypeEnumId)
+                .condition("statusId", EntityCondition.ComparisonOperator.IN, ['Ftd-Issued', 'Ftd-Cancelled'])
+                .condition("sentAuthStatusId", EntityCondition.ComparisonOperator.IN,
+                        ['Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies', 'Ftd-SentAuthUnverified'])
+                .condition("issuerPartyId", issuerPartyId)
+                .condition("date", EntityCondition.ComparisonOperator.GREATER_THAN_EQUAL_TO, fromDate)
+                .condition("date", EntityCondition.ComparisonOperator.LESS_THAN, thruDate)
+                .disableAuthz().list()
+        libroWindowMatchWithGuard.isEmpty()
+
+        cleanup:
+        ec.artifactExecution.enableEntityEca()
+        ec.transaction.rollback("Test isolation rollback", null)
     }
 }
