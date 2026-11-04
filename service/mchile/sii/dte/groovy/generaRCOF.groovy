@@ -58,10 +58,18 @@ xmlBuilder.ConsumoFolios(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http:/
             FoliosEmitidos(mapBoleta.cantDocEmitidos)
             FoliosAnulados(mapBoleta.cantFoliosAnulados)
             FoliosUtilizados(mapBoleta.cantDocUtilizados)
-            RangoUtilizados {
-                mapBoleta.rangosFoliosUtilizados.each { rangoField ->
-                    setInicial(rangoField[0])
-                    setFinal(rangoField[1])
+            mapBoleta.rangosFoliosUtilizados.each { rangoField ->
+                RangoUtilizados {
+                    Inicial(rangoField[0])
+                    Final(rangoField[1])
+                }
+            }
+            // ConsumoFolio_v10.xsd:173-191 — RangoAnulados, same shape as RangoUtilizados (one
+            // element per range), declared right after it in the schema sequence.
+            mapBoleta.rangosFoliosAnulados.each { rangoField ->
+                RangoAnulados {
+                    Inicial(rangoField[0])
+                    Final(rangoField[1])
                 }
             }
         }
