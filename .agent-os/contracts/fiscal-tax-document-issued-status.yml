@@ -5,18 +5,33 @@ status: enforced
 description: >
   The issuance lifecycle of mchile.dte.FiscalTaxDocument.statusId (StatusType
   FiscalTaxDocumentStatus: Ftd-NotIssued / Ftd-Issued / Ftd-Cancelled / Ftd-Blocked /
-  Ftd-LocallyUnknown, entity/DteEntities.xml:131-143). 'Ftd-Issued' is the single gate for
+  Ftd-LocallyUnknown, entity/DteEntities.xml:131-153). 'Ftd-Issued' is the single gate for
   envio / validation / RCOF / content download / libro inclusion / delete; libro/RCOF
-  inclusion is exactly statusId IN ['Ftd-Issued','Ftd-Cancelled'].
+  inclusion is exactly statusId IN ['Ftd-Issued','Ftd-Cancelled']. Extended for the "Anulación de
+  Folios" feature (specs/2026-11-03-1400-anulacion-folios-caf): anular#Folios writes Ftd-Cancelled /
+  Ftd-LocallyUnknown onto never-issued placeholder folios (SII-side CAF folio voiding), which must
+  never be mistaken by libro/RCOF reporting for a real issued-then-cancelled document.
 invariant: >
   FiscalTaxDocument.statusId is always a defined StatusItem of statusTypeId='FiscalTaxDocumentStatus'.
   The send/validate/content gate is statusId == 'Ftd-Issued'; the libro/RCOF inclusion set is exactly
   statusId IN ['Ftd-Issued','Ftd-Cancelled']. Both sets are single-sourced by the canonical read.
   Every statusId the canonical writers assign is a defined member, and transitions follow the
-  FiscalTaxDocumentStatus 'Default' StatusFlowTransition graph (entity/DteEntities.xml:137-143).
+  FiscalTaxDocumentStatus 'Default' StatusFlowTransition graph (entity/DteEntities.xml:137-153).
   Reader gates legitimately use two distinct subsets (the single 'Ftd-Issued' gate vs the libro pair) —
   the contract does NOT force them equal, only that each references defined statuses and the libro
-  readers use exactly the pair.
+  readers use exactly the pair. A never-issued placeholder FiscalTaxDocument row (materialized by
+  load#CafInternal, never generated/sent) has `sentAuthStatusId == 'Ftd-NotSentAuth'` (it was never sent
+  to SII) — NOT `date IS NULL` (an earlier version of this invariant claimed that; it is false: `date`
+  defaults to `ec.user.nowTimestamp` at create/update, so a placeholder carries a real CAF-load
+  timestamp, not null — see entity/DteEntities.xml:20 and the Spock trace in
+  neverIssuedAnuladoExcludedFromLibro). Every libro/RCOF consumer of the LIBRO set must additionally
+  filter `sentAuthStatusId IN ['Ftd-SentAuthAccepted','Ftd-SentAuthAcceptedWithDiscrepancies',
+  'Ftd-SentAuthUnverified']` (the "accepted by SII" set per the `dte-sent-auth-status` contract) so a
+  never-sent placeholder is excluded regardless of statusId — this is what protects reporting even after
+  anular#Folios moves such a row to Ftd-Cancelled. generaLibroCV.groovy/generaLibroGuia.groovy already
+  had this guard; DteRcofServices.xml's two report queries (get#ResumenRcof, get#ResumenRcofNC) did not
+  and were fixed (2026-11-04) to add it, closing a real pre-existing gap this feature would otherwise
+  have exposed.
 canonical_read:
   type: finder-service
   name: mchile.sii.dte.DteInfoServices.get#IssuedFiscalTaxDocumentStatusGroups   # out: statusGroups = [ISSUED:['Ftd-Issued'], LIBRO:['Ftd-Issued','Ftd-Cancelled']]
@@ -28,10 +43,12 @@ canonical_read:
     - service/mchile/sii/dte/DteContentServices.xml        # :105, :131
     - service/mchile/sii/dte/DteCommServices.xml           # :1790
     - screen/MChileAdmin/DTEAdmin/FindDTE.xml              # :74
-    # Libro/RCOF pair IN ['Ftd-Issued','Ftd-Cancelled']:
-    - service/mchile/sii/dte/DteRcofServices.xml           # :78, :233 (pair); :120/:155/:276 split issued/cancelled
-    - service/mchile/sii/dte/groovy/generaLibroCV.groovy   # :55 IN ['Ftd-Issued','Ftd-Cancelled']
-    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy # :45 IN ['Ftd-Issued','Ftd-Cancelled']
+    # Libro/RCOF pair IN ['Ftd-Issued','Ftd-Cancelled'], each additionally guarded by
+    # sentAuthStatusId IN [accepted] to exclude never-sent placeholders (the real discriminator —
+    # see "invariant" above):
+    - service/mchile/sii/dte/DteRcofServices.xml           # get#ResumenRcof / get#ResumenRcofNC (pair); :120/:155/:276 split issued/cancelled; sentAuthStatusId guard added 2026-11-04
+    - service/mchile/sii/dte/groovy/generaLibroCV.groovy   # :55 IN ['Ftd-Issued','Ftd-Cancelled'] + :59 sentAuthStatusId guard (when includeUnsentDtes=false)
+    - service/mchile/sii/dte/groovy/generaLibroGuia.groovy # :45 IN ['Ftd-Issued','Ftd-Cancelled'] + :49 sentAuthStatusId guard (when includeUnsentDtes=false)
 canonical_writers:
   # Only these set FiscalTaxDocument.statusId, along a defined 'Default' transition edge.
   - mchile.sii.dte.DteGenerationServices.generate#Factura   # generaFactura.groovy:1369 -> Ftd-Issued; delete/modify revert :1120/:1615 -> Ftd-NotIssued
@@ -39,6 +56,7 @@ canonical_writers:
   - mchile.sii.dte.DteLoadServices.load#DteFromDom          # loadDteFromDom.groovy:166,:296 -> Ftd-Issued
   - mchile.sii.dte.DteFolioServices.load#Caf                # DteFolioServices.xml:121/:123/:125 seeds Ftd-NotIssued / Ftd-Blocked
   - mchile.sii.dte.DteFolioServices.block#Folio             # :339 -> Ftd-Blocked; unblock#Folio :365 -> Ftd-NotIssued
+  - mchile.sii.dte.DteFolioServices.anular#Folios           # DteFolioServices.xml:1202-1474 -> Ftd-NotIssued->Ftd-Cancelled (SII-confirmed void) / Ftd-NotIssued->Ftd-LocallyUnknown (SII reports already recepcionado); never touches a folio outside {Ftd-NotIssued,Ftd-Cancelled} (pre-flight gate aborts first)
 forbidden_writes: >
   No screen transition and no non-DTE service may set FiscalTaxDocument.statusId; only the canonical
   writers may, and only along a defined FiscalTaxDocumentStatus 'Default' StatusFlowTransition edge.
@@ -49,11 +67,14 @@ invariants:
     assert: Every statusId in get#IssuedFiscalTaxDocumentStatusGroups ISSUED and LIBRO groups is a defined StatusItem of statusTypeId='FiscalTaxDocumentStatus'.
     test: FiscalTaxDocumentIssuedStatusContractTests#statusGroupsAreDefinedStatuses
   - id: written-statuses-defined-transitions-valid
-    assert: Every statusId the canonical writers assign (Ftd-Issued, Ftd-NotIssued, Ftd-Blocked, Ftd-Cancelled) is a defined FiscalTaxDocumentStatus StatusItem, and the writer transitions (NotIssued->Issued, NotIssued->Blocked, Blocked->NotIssued) exist in the Default StatusFlowTransition graph.
+    assert: Every statusId the canonical writers assign (Ftd-Issued, Ftd-NotIssued, Ftd-Blocked, Ftd-Cancelled, Ftd-LocallyUnknown) is a defined FiscalTaxDocumentStatus StatusItem, and the writer transitions (NotIssued->Issued, NotIssued->Blocked, Blocked->NotIssued, NotIssued->Cancelled, NotIssued->LocallyUnknown) exist in the Default StatusFlowTransition graph.
     test: FiscalTaxDocumentIssuedStatusContractTests#writtenStatusesAreDefinedAndTransitionsValid
   - id: libro-readers-use-canonical-set
     assert: The libro/RCOF reader literal ['Ftd-Issued','Ftd-Cancelled'] equals statusGroups.LIBRO.
     test: FiscalTaxDocumentIssuedStatusContractTests#libroReadersUseCanonicalSet
+  - id: never-issued-anulado-excluded-from-libro
+    assert: A never-issued placeholder FiscalTaxDocument (sentAuthStatusId=Ftd-NotSentAuth) moved to Ftd-Cancelled by anular#Folios is excluded by the sentAuthStatusId-accepted guard from a libro/RCOF-shaped query, for any date window that would otherwise include it (date is a real non-null timestamp and does NOT provide this exclusion on its own).
+    test: FiscalTaxDocumentIssuedStatusContractTests#neverIssuedAnuladoExcludedFromLibro
 enforcement:
   spock: FiscalTaxDocumentIssuedStatusContractTests
   gradle: validateContracts
