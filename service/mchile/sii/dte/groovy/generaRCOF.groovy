@@ -48,28 +48,33 @@ xmlBuilder.ConsumoFolios(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http:/
             SecEnvio(1)
             TmstFirmaEnv(tmstFirmaResp)
         }
-        Resumen {
-            TipoDocumento(39)
-            MntNeto(mapBoleta.totalMontoNeto)
-            MntIva(mapBoleta.totalMontoIva)
-            TasaIVA(19)
-            MntExento(mapBoleta.totalMontoExento)
-            MntTotal(mapBoleta.totalMontoTotal)
-            FoliosEmitidos(mapBoleta.cantDocEmitidos)
-            FoliosAnulados(mapBoleta.cantFoliosAnulados)
-            FoliosUtilizados(mapBoleta.cantDocUtilizados)
-            mapBoleta.rangosFoliosUtilizados.each { rangoField ->
-                RangoUtilizados {
-                    Inicial(rangoField[0])
-                    Final(rangoField[1])
-                }
-            }
-            // ConsumoFolio_v10.xsd:173-191 — RangoAnulados, same shape as RangoUtilizados (one
-            // element per range), declared right after it in the schema sequence.
-            mapBoleta.rangosFoliosAnulados.each { rangoField ->
-                RangoAnulados {
-                    Inicial(rangoField[0])
-                    Final(rangoField[1])
+        // ConsumoFolio_v10.xsd:88 Resumen 1..3; 39 always, 41/61 only with folio activity.
+        [39: mapBoleta, 41: mapBoletaExenta, 61: mapNotaCredito].each { tipoDocumento, resumen ->
+            if (tipoDocumento == 39 || (resumen.cantDocUtilizados ?: 0) > 0) {
+                Resumen {
+                    TipoDocumento(tipoDocumento)
+                    MntNeto(resumen.totalMontoNeto)
+                    MntIva(resumen.totalMontoIva)
+                    TasaIVA(19)
+                    MntExento(resumen.totalMontoExento)
+                    MntTotal(resumen.totalMontoTotal)
+                    FoliosEmitidos(resumen.cantDocEmitidos)
+                    FoliosAnulados(resumen.cantFoliosAnulados)
+                    FoliosUtilizados(resumen.cantDocUtilizados)
+                    resumen.rangosFoliosUtilizados.each { rangoField ->
+                        RangoUtilizados {
+                            Inicial(rangoField[0])
+                            Final(rangoField[1])
+                        }
+                    }
+                    // ConsumoFolio_v10.xsd:173-191 — RangoAnulados, same shape as RangoUtilizados (one
+                    // element per range), declared right after it in the schema sequence.
+                    resumen.rangosFoliosAnulados.each { rangoField ->
+                        RangoAnulados {
+                            Inicial(rangoField[0])
+                            Final(rangoField[1])
+                        }
+                    }
                 }
             }
         }
