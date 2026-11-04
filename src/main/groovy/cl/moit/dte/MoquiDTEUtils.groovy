@@ -273,6 +273,14 @@ class MoquiDTEUtils {
                             uom = "Kgs"
                     }
                 }
+                // Fallback when no order/invoice-linked ShipmentItemSource determined a uom above (the
+                // case for a ShipmentItem added via "Nuevo Traslado" -> "Agregar Item", never linked to
+                // any order/invoice, so sisList is always empty): reuse the item's own pesoVolumenUomId
+                // (MoquiChile extended field, set via the dialog's "Unidad" field) as the best available
+                // unit for UnmdItem.
+                if (uom == null && detailEntry.pesoVolumenUomId) {
+                    uom = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
+                }
                 if (quantityHandled < quantity) {
                     ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
                     Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
