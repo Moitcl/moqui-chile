@@ -852,6 +852,33 @@ class DteGenerationTests extends Specification {
         totalFieldsChecked += 2
     }
 
+    def "001c - prepareDetails ShipmentItem: manual precioUnitario skips catalog lookup, pesoVolumenUomId fills uom"() {
+        // Ticket #107535 QA round 3: a ShipmentItem added via Nuevo Traslado -> Agregar Item is never
+        // linked to any order/invoice (no ShipmentItemSource row), so (1) UnmdItem never appeared
+        // because uom was only ever set from the ShipmentItemSource-linked path, and (4) PrcItem always
+        // fell back to an automatic catalog-price lookup that can legitimately be $0. Exercises
+        // cl.moit.dte.MoquiDTEUtils.prepareDetails directly (unit-level, no shipment/CAF fixtures
+        // needed: a manual precioUnitario makes the method skip the ShipmentItemSource/get#ProductPrice
+        // lookups entirely, so shipmentId only needs to be truthy, not a real row).
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-52",
+            [[ description: "Item sin orden ni factura", quantity: 2, shipmentId: "DUMMY-SHIPMENT-FOR-TEST",
+               productId: testProductId, precioUnitario: 1500, pesoVolumen: 10, pesoVolumenUomId: "WT_kg",
+               afecto: true ]],
+            "ShipmentItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        result.detalleList.size() == 1
+        detalle.priceItem == 1500
+        detalle.montoItem == 3000
+        detalle.uom == "Kgs"
+
+        cleanup:
+        totalFieldsChecked += 3
+    }
+
     def "002 - generate Factura with complete parameter set"() {
         when:
         Timestamp emissionDate = ec.user.nowTimestamp

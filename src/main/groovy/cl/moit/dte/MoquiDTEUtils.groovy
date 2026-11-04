@@ -242,45 +242,61 @@ class MoquiDTEUtils {
             BigDecimal totalItemClp = 0.0
             if (detailType == "ShipmentItem" && detailEntry.shipmentId) {
                 //ec.logger.info("handling price for productId ${detailEntry.productId}")
-                BigDecimal quantityHandled = 0
-                EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
-                Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
-                List<EntityValue> sisList = ec.entity.find("mantle.shipment.ShipmentItemSource").condition([shipmentId: detailEntry.shipmentId, productId: detailEntry.productId]).list()
-                if (sisList) {
-                    sisList.each { sis ->
-                        EntityValue item
-                        if (sis.invoiceId) {
-                            item = ec.entity.find("mantle.account.invoice.InvoiceItem").condition([invoiceId: sis.invoiceId, invoiceItemSeqId: sis.invoiceItemSeqId]).one()
-                            totalItem = totalItem + sis.quantity * item.amount
-                        } else if (sis.orderId) {
-                            item = ec.entity.find("mantle.account.order.OrderItem").condition([orderId: sis.orderId, orderItemSeqId: sis.orderItemSeqId]).one()
-                            totalItem = totalItem + sis.quantity * item.unitAmount
+                BigDecimal manualPrecioUnitario = detailEntry.precioUnitario as BigDecimal
+                if (manualPrecioUnitario != null) {
+                    // Manual Precio Unitario entered in the "Agregar Item" dialog (ticket #107535):
+                    // use it directly, skipping the catalog-price lookup and ShipmentItemSource
+                    // traversal entirely for pricing purposes (uom resolution, below, is unaffected).
+                    priceItem = manualPrecioUnitario
+                    totalItem = quantity * manualPrecioUnitario
+                } else {
+                    BigDecimal quantityHandled = 0
+                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
+                    Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
+                    List<EntityValue> sisList = ec.entity.find("mantle.shipment.ShipmentItemSource").condition([shipmentId: detailEntry.shipmentId, productId: detailEntry.productId]).list()
+                    if (sisList) {
+                        sisList.each { sis ->
+                            EntityValue item
+                            if (sis.invoiceId) {
+                                item = ec.entity.find("mantle.account.invoice.InvoiceItem").condition([invoiceId: sis.invoiceId, invoiceItemSeqId: sis.invoiceItemSeqId]).one()
+                                totalItem = totalItem + sis.quantity * item.amount
+                            } else if (sis.orderId) {
+                                item = ec.entity.find("mantle.account.order.OrderItem").condition([orderId: sis.orderId, orderItemSeqId: sis.orderItemSeqId]).one()
+                                totalItem = totalItem + sis.quantity * item.unitAmount
+                            }
+                            if (!item) {
+                                Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice")
+                                        .parameters([productId: detailEntry.productId, quantity: sis.quantity, validDate: shipmentDate]).call()
+                                if (priceMap?.price == null)
+                                    throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
+                                totalItem = totalItem + sis.quantity * priceMap.price
+                                item = priceMap.productPriceId ? ec.entity.find("mantle.product.ProductPrice").condition("productPriceId", priceMap.productPriceId).one() : null
+                            }
+                            quantityHandled = quantityHandled + sis.quantity
+                            if (item?.quantityUomId?.equals('TF_hr'))
+                                uom = "Hora"
+                            else if (item?.quantityUomId?.equals('TF_mon'))
+                                uom = "Mes"
+                            else if (item?.quantityUomId?.equals('WT_kg'))
+                                uom = "Kgs"
                         }
-                        if (!item) {
-                            Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice")
-                                    .parameters([productId: detailEntry.productId, quantity: sis.quantity, validDate: shipmentDate]).call()
-                            if (priceMap?.price == null)
-                                throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
-                            totalItem = totalItem + sis.quantity * priceMap.price
-                            item = priceMap.productPriceId ? ec.entity.find("mantle.product.ProductPrice").condition("productPriceId", priceMap.productPriceId).one() : null
-                        }
-                        quantityHandled = quantityHandled + sis.quantity
-                        if (item?.quantityUomId?.equals('TF_hr'))
-                            uom = "Hora"
-                        else if (item?.quantityUomId?.equals('TF_mon'))
-                            uom = "Mes"
-                        else if (item?.quantityUomId?.equals('WT_kg'))
-                            uom = "Kgs"
                     }
+                    if (quantityHandled < quantity) {
+                        ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
+                        Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
+                        if (priceMap?.price == null)
+                            throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
+                        totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
+                    }
+                    priceItem = totalItem / quantity as BigDecimal
                 }
-                if (quantityHandled < quantity) {
-                    ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
-                    Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
-                    if (priceMap?.price == null)
-                        throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
-                    totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
+                // Fallback when no order/invoice-linked ShipmentItemSource determined a uom above (the
+                // case for a ShipmentItem added via "Nuevo Traslado" -> "Agregar Item", never linked to
+                // any order/invoice): reuse the item's own pesoVolumenUomId (MoquiChile extended
+                // field, set via the dialog's "Unidad" field) as the best available unit for UnmdItem.
+                if (uom == null && detailEntry.pesoVolumenUomId) {
+                    uom = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
                 }
-                priceItem = totalItem / quantity as BigDecimal
                 totalItem = totalItem - (montoDescuento ?: 0) + (montoRecargo ?: 0)
                 totalItemUnrounded = totalItem
                 totalItem = totalItem.setScale(0, java.math.RoundingMode.HALF_UP) as Long
