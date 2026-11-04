@@ -290,13 +290,11 @@ class MoquiDTEUtils {
                     }
                     priceItem = totalItem / quantity as BigDecimal
                 }
-                // Fallback when no order/invoice-linked ShipmentItemSource determined a uom above (the
-                // case for a ShipmentItem added via "Nuevo Traslado" -> "Agregar Item", never linked to
-                // any order/invoice): reuse the item's own pesoVolumenUomId (MoquiChile extended
-                // field, set via the dialog's "Unidad" field) as the best available unit for UnmdItem.
-                if (uom == null && detailEntry.pesoVolumenUomId) {
-                    uom = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
-                }
+                // No order/invoice-linked ShipmentItemSource determined a uom above (the case for a
+                // ShipmentItem added via "Nuevo Traslado" -> "Agregar Item", never linked to any
+                // order/invoice) and ShipmentItem has no count-unit field of its own: UnmdItem is left
+                // unset rather than guessed. pesoVolumen/pesoVolumenUomId feed QtyRef/UnmdRef below,
+                // not UnmdItem — they are a separate reference quantity/unit, not the item's count-unit.
                 totalItem = totalItem - (montoDescuento ?: 0) + (montoRecargo ?: 0)
                 totalItemUnrounded = totalItem
                 totalItem = totalItem.setScale(0, java.math.RoundingMode.HALF_UP) as Long
