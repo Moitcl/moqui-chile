@@ -296,12 +296,15 @@
             <xsl:variable name="itemAdditionalLinesCount" select="count(siidte:Detalle/siidte:DescuentoPct | Detalle/DescuentoPct | siidte:Detalle/siidte:DescuentoMonto | Detalle/DescuentoMonto | siidte:Detalle/siidte:QtyRef | Detalle/QtyRef)"/>
             <!-- Datos del Transporte (Res. Ex. N° 154): one condensed roll line per present field, plus a title line. -->
             <xsl:variable name="transporte" select="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte"/>
+            <xsl:variable name="emisor" select="siidte:Encabezado/siidte:Emisor | Encabezado/Emisor"/>
             <xsl:variable name="transporteLinesContainer">
                 <xsl:if test="$transporte/siidte:Patente | $transporte/Patente"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:RUTTrans | $transporte/RUTTrans"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte and ($emisor/siidte:DirOrigen | $emisor/DirOrigen)"><linea>1</linea></xsl:if>
+                <xsl:if test="$transporte and ($emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen)"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:DirDest | $transporte/DirDest"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:CmnaDest | $transporte/CmnaDest"><linea>1</linea></xsl:if>
                 <xsl:if test="$transporte/siidte:FchSalida | $transporte/FchSalida"><linea>1</linea></xsl:if>
@@ -701,10 +704,15 @@
         <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
             <fo:inline font-weight="bold">Giro</fo:inline>: <xsl:value-of select="siidte:GiroEmis | GiroEmis | siidte:GiroEmisor | GiroEmisor"/>
         </fo:block>
-            <!-- Dirección Casa Matriz -->
-        <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
-            <fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
-        </fo:block>
+            <!-- Dirección Casa Matriz: suppressed when there's a Transporte (Guía de Despacho dispatch
+                 origin), since DirOrigen/CmnaOrigen then represent the shipment's dispatch origin, not
+                 the issuer's Casa Matriz address (SII dual-purpose field; see
+                 .agent-os/patterns/moquichile-dte-dirorigen-dual-purpose-representacion-impresa.md). -->
+        <xsl:if test="not(../siidte:Transporte | ../Transporte)">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+            </fo:block>
+        </xsl:if>
             <!-- Dirección Sucursal -->
         <xsl:if test="siidte:Sucursal | Sucursal">
             <fo:block font-weight="bold" margin-top="1mm" font-size="8pt" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
@@ -931,6 +939,7 @@
     <!-- Datos del Transporte (SII Res. Ex. N° 154); condensed one-field-per-line layout for the roll format. -->
     <xsl:template name="TransporteSection">
         <xsl:variable name="transporte" select="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte"/>
+        <xsl:variable name="emisor" select="siidte:Encabezado/siidte:Emisor | Encabezado/Emisor"/>
         <fo:block font-size="8pt" font-weight="bold" margin-top="3mm" max-width="100%">Datos del Transporte</fo:block>
         <xsl:if test="$transporte/siidte:Patente | $transporte/Patente">
             <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
@@ -961,6 +970,16 @@
                 <fo:inline font-weight="bold">Nombre Chofer</fo:inline>: <xsl:value-of select="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer"/>
             </fo:block>
         </xsl:if>
+        <xsl:if test="$emisor/siidte:DirOrigen | $emisor/DirOrigen">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Dirección Origen</fo:inline>: <xsl:value-of select="$emisor/siidte:DirOrigen | $emisor/DirOrigen"/>
+            </fo:block>
+        </xsl:if>
+        <xsl:if test="$emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen">
+            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                <fo:inline font-weight="bold">Comuna Origen</fo:inline>: <xsl:value-of select="$emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen"/>
+            </fo:block>
+        </xsl:if>
         <xsl:if test="$transporte/siidte:DirDest | $transporte/DirDest">
             <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
                 <fo:inline font-weight="bold">Dirección Destino</fo:inline>: <xsl:value-of select="$transporte/siidte:DirDest | $transporte/DirDest"/>
@@ -973,7 +992,7 @@
         </xsl:if>
         <xsl:if test="$transporte/siidte:FchSalida | $transporte/FchSalida">
             <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
-                <fo:inline font-weight="bold">Hora de Inicio</fo:inline>: <xsl:call-template name="FechaCortaFormat">
+                <fo:inline font-weight="bold">Fecha/Hora de Inicio</fo:inline>: <xsl:call-template name="FechaCortaFormat">
                     <xsl:with-param name="fecha"><xsl:value-of select="$transporte/siidte:FchSalida | $transporte/FchSalida"/></xsl:with-param>
                 </xsl:call-template>
                 <xsl:if test="$transporte/siidte:HraSalida | $transporte/HraSalida">
