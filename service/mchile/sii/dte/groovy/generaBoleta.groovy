@@ -171,6 +171,13 @@ q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
     }
 }
 
+// SII certification SET reference: FolioRef must be the folio of the document carrying the
+// reference (this boleta's own folio), not whatever placeholder the caller used before this
+// boleta's folio was assigned.
+referenciaList.each { referencia ->
+    if (referencia.tipoDocumento == 'SET') referencia.folio = folio
+}
+
 descuentoORecargoGlobalList.each { dor ->
     if (dor.indicadorExento == null)
         descuentoORecargoAfecto = true
