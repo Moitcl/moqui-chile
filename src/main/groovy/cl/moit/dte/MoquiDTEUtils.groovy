@@ -85,6 +85,25 @@ class MoquiDTEUtils {
         return factory
     }
 
+    // Maps a quantityUomId to the abbreviation SII expects in UnmdItem/Subcantidad text (same
+    // mapping already used inline below for the main item uom).
+    private static String resolveSiiUomAbbrev(String quantityUomId) {
+        if (!quantityUomId) return null
+        switch (quantityUomId) {
+            case 'OTH_ea': return "UN"
+            case 'TF_hr': return "Hora"
+            case 'TF_mon': return "Mes"
+            case 'WT_kg': return "Kgs"
+            case 'WT_g': return "grms"
+            case 'LEN_m': return "Mtr"
+            case 'VLIQ_L': return "Ltr"
+            case 'VDRY_m3': return "MCUB"
+            case 'OTH_pair': return "PAR"
+            case 'WT_kn': return "KN"
+            default: return null
+        }
+    }
+
     public static HashMap<String, Object> prepareDetails(ExecutionContext ec, String fiscalTaxDocumentTypeEnumId, List<HashMap> detailList, String detailType, String issuerPartyId, BigDecimal vatTaxRate) throws BaseArtifactException {
         return prepareDetails(ec, fiscalTaxDocumentTypeEnumId, detailList, detailType, null, issuerPartyId, false, false, vatTaxRate)
     }
@@ -223,41 +242,59 @@ class MoquiDTEUtils {
             BigDecimal totalItemClp = 0.0
             if (detailType == "ShipmentItem" && detailEntry.shipmentId) {
                 //ec.logger.info("handling price for productId ${detailEntry.productId}")
-                BigDecimal quantityHandled = 0
-                List<EntityValue> sisList = ec.entity.find("mantle.shipment.ShipmentItemSource").condition([shipmentId: detailEntry.shipmentId, productId: detailEntry.productId]).list()
-                if (sisList) {
-                    sisList.each { sis ->
-                        EntityValue item
-                        if (sis.invoiceId) {
-                            item = ec.entity.find("mantle.account.invoice.InvoiceItem").condition([invoiceId: sis.invoiceId, invoiceItemSeqId: sis.invoiceItemSeqId]).one()
-                            totalItem = totalItem + sis.quantity * item.amount
-                        } else if (sis.orderId) {
-                            item = ec.entity.find("mantle.account.order.OrderItem").condition([orderId: sis.orderId, orderItemSeqId: sis.orderItemSeqId]).one()
-                            totalItem = totalItem + sis.quantity * item.unitAmount
-                        }
-                        if (!item) {
-                            EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition([shipmentId: sis.shipmentId]).one()
-                            ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters(productId:detailEntry.productId, quantity:sis.quantity, priceUomId:'CLP')
-                            item = ec.entity.find("mantle.product.ProductPrice").condition([productId: detailEntry.productId, productStoreId: shipment.productStoreId]).one()
-                            totalItem = totalItem + sis.quantity * item.price
-                        }
-                        quantityHandled = quantityHandled + sis.quantity
-                        if (item.quantityUomId.equals('TF_hr'))
-                            uom = "Hora"
-                        else if (item.quantityUomId.equals('TF_mon'))
-                            uom = "Mes"
-                        else if (item.quantityUomId.equals('WT_kg'))
-                            uom = "Kgs"
-                    }
-                }
-                if (quantityHandled < quantity) {
-                    ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
-                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", shipmentId).one()
+                BigDecimal manualPrecioUnitario = detailEntry.precioUnitario as BigDecimal
+                if (manualPrecioUnitario != null) {
+                    // Manual Precio Unitario entered in the "Agregar Item" dialog (ticket #107535):
+                    // use it directly, skipping the catalog-price lookup and ShipmentItemSource
+                    // traversal entirely for pricing purposes (uom resolution, below, is unaffected).
+                    priceItem = manualPrecioUnitario
+                    totalItem = quantity * manualPrecioUnitario
+                } else {
+                    BigDecimal quantityHandled = 0
+                    EntityValue shipment = ec.entity.find("mantle.shipment.Shipment").condition("shipmentId", detailEntry.shipmentId).one()
                     Timestamp shipmentDate = shipment.estimatedShipDate ?: shipment.shipAfterDate ?: shipment.entryDate ?: ec.user.nowTimestamp
-                    Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
-                    totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
+                    List<EntityValue> sisList = ec.entity.find("mantle.shipment.ShipmentItemSource").condition([shipmentId: detailEntry.shipmentId, productId: detailEntry.productId]).list()
+                    if (sisList) {
+                        sisList.each { sis ->
+                            EntityValue item
+                            if (sis.invoiceId) {
+                                item = ec.entity.find("mantle.account.invoice.InvoiceItem").condition([invoiceId: sis.invoiceId, invoiceItemSeqId: sis.invoiceItemSeqId]).one()
+                                totalItem = totalItem + sis.quantity * item.amount
+                            } else if (sis.orderId) {
+                                item = ec.entity.find("mantle.account.order.OrderItem").condition([orderId: sis.orderId, orderItemSeqId: sis.orderItemSeqId]).one()
+                                totalItem = totalItem + sis.quantity * item.unitAmount
+                            }
+                            if (!item) {
+                                Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice")
+                                        .parameters([productId: detailEntry.productId, quantity: sis.quantity, validDate: shipmentDate]).call()
+                                if (priceMap?.price == null)
+                                    throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
+                                totalItem = totalItem + sis.quantity * priceMap.price
+                                item = priceMap.productPriceId ? ec.entity.find("mantle.product.ProductPrice").condition("productPriceId", priceMap.productPriceId).one() : null
+                            }
+                            quantityHandled = quantityHandled + sis.quantity
+                            if (item?.quantityUomId?.equals('TF_hr'))
+                                uom = "Hora"
+                            else if (item?.quantityUomId?.equals('TF_mon'))
+                                uom = "Mes"
+                            else if (item?.quantityUomId?.equals('WT_kg'))
+                                uom = "Kgs"
+                        }
+                    }
+                    if (quantityHandled < quantity) {
+                        ec.logger.info("pending ${quantity - quantityHandled} out of ${quantity}")
+                        Map<String, Object> priceMap = ec.service.sync().name("mantle.product.PriceServices.get#ProductPrice").parameters([productId: detailEntry.productId, quantity: quantity, validDate: shipmentDate]).call()
+                        if (priceMap?.price == null)
+                            throw new BaseArtifactException("No se encontró precio para el producto ${detailEntry.productId} del envío ${detailEntry.shipmentId}")
+                        totalItem = totalItem + (quantity - quantityHandled) * priceMap.price
+                    }
+                    priceItem = totalItem / quantity as BigDecimal
                 }
-                priceItem = totalItem / quantity as BigDecimal
+                // No order/invoice-linked ShipmentItemSource determined a uom above (the case for a
+                // ShipmentItem added via "Nuevo Traslado" -> "Agregar Item", never linked to any
+                // order/invoice) and ShipmentItem has no count-unit field of its own: UnmdItem is left
+                // unset rather than guessed. pesoVolumen/pesoVolumenUomId feed QtyRef/UnmdRef below,
+                // not UnmdItem — they are a separate reference quantity/unit, not the item's count-unit.
                 totalItem = totalItem - (montoDescuento ?: 0) + (montoRecargo ?: 0)
                 totalItemUnrounded = totalItem
                 totalItem = totalItem.setScale(0, java.math.RoundingMode.HALF_UP) as Long
@@ -383,6 +420,17 @@ class MoquiDTEUtils {
                     detailMap.priceItem = priceItem*-1
                 else
                     detailMap.priceItem = priceItem
+            }
+            // ASSUMPTION (flagged for Jens to verify against the Res. 154 field mapping): DTE_v10.xsd
+            // has no dedicated per-line weight/volume tag. QtyRef/UnmdRef ("Cantidad/Unidad de Medida
+            // de Referencia", already read by generaFactura.groovy from cantidadUnidadReferencia/
+            // unidadMedidaReferencia, no groovy change needed) is the closest schema fit: an
+            // alternate-unit quantity for the same line, which is how Chilean DTEs already express a
+            // per-unit item's weight (e.g. variable-weight products sold by unit).
+            if (detailType == "ShipmentItem" && detailEntry.pesoVolumen != null) {
+                detailMap.cantidadUnidadReferencia = detailEntry.pesoVolumen as BigDecimal
+                String pesoVolumenUomAbbrev = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
+                if (pesoVolumenUomAbbrev) detailMap.unidadMedidaReferencia = pesoVolumenUomAbbrev
             }
 
 

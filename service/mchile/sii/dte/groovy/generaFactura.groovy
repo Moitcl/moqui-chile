@@ -69,15 +69,23 @@ if (invoiceId != null && (fiscalTaxDocumentTypeEnumId in dteConstituyeVentaTypeL
     }
 }
 
-// load#DteConfig siempre retorna codigosActividadEconomica (desde PartyDteParams), pisando el valor
-// entregado por el llamador; se preserva antes del putAll para que el valor del llamador tenga prioridad
+// load#DteConfig siempre retorna codigosActividadEconomica/direccionOrigen/comunaOrigen (desde
+// PartyDteParams), pisando el valor entregado por el llamador; se preservan antes del putAll para
+// que el valor del llamador (p.ej. la dirección de origen ingresada en "Nuevo Traslado") tenga
+// prioridad sobre la dirección por defecto configurada del emisor.
 codigosActividadEconomicaLlamador = codigosActividadEconomica
+direccionOrigenLlamador = direccionOrigen
+comunaOrigenLlamador = comunaOrigen
 
 // Recuperacion de parametros de la organizacion -->
 ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameter("partyId", issuerPartyId).call())
 
 if (codigosActividadEconomicaLlamador)
     codigosActividadEconomica = codigosActividadEconomicaLlamador
+if (direccionOrigenLlamador)
+    direccionOrigen = direccionOrigenLlamador
+if (comunaOrigenLlamador)
+    comunaOrigen = comunaOrigenLlamador
 
 // Get document storage base URL (includes tenant prefix when override is active)
 storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", issuerPartyId).call()
@@ -1008,23 +1016,28 @@ xmlBuilder.Encabezado() {
     if (transporteMap || aduanaMap)
         Transporte{
             if (transporteMap) {
+                // Truncate to the DTE_v10.xsd max lengths (Patente/PatenteCarro 8, NombreChofer 30,
+                // DirDest 70, CmnaDest/CiudadDest 20), same precedent as nombreItem/uom elsewhere in
+                // this file.
                 if (transporteMap.patente)
-                    Patente(transporteMap.patente)
+                    Patente(transporteMap.patente.toString().length() > 8 ? transporteMap.patente.toString().substring(0, 8) : transporteMap.patente)
+                if (transporteMap.patenteCarro)
+                    PatenteCarro(transporteMap.patenteCarro.toString().length() > 8 ? transporteMap.patenteCarro.toString().substring(0, 8) : transporteMap.patenteCarro)
                 if (transporteMap.rutTransportista)
                     RUTTrans(transporteMap.rutTransportista)
-                if (transporteMap.rutChofer || transporteMap.nombreChofer)
+                // RUTChofer and NombreChofer are both required by DTE_v10.xsd when Chofer is present —
+                // never emit a half-populated Chofer.
+                if (transporteMap.rutChofer && transporteMap.nombreChofer)
                     Chofer {
-                        if (transporteMap.rutChofer)
-                            RUTChofer(transporteMap.rutChofer)
-                        if (chofer.nombreChofer)
-                            NombreChofer(transporteMap.nombreChofer)
+                        RUTChofer(transporteMap.rutChofer)
+                        NombreChofer(transporteMap.nombreChofer.toString().length() > 30 ? transporteMap.nombreChofer.toString().substring(0, 30) : transporteMap.nombreChofer)
                     }
                 if (transporteMap.direccionDestino)
-                    DirDest(transporteMap.direccionDestino)
+                    DirDest(transporteMap.direccionDestino.toString().length() > 70 ? transporteMap.direccionDestino.toString().substring(0, 70) : transporteMap.direccionDestino)
                 if (transporteMap.comunaDestino)
-                    CmnaDest(transporteMap.comunaDestino)
+                    CmnaDest(transporteMap.comunaDestino.toString().length() > 20 ? transporteMap.comunaDestino.toString().substring(0, 20) : transporteMap.comunaDestino)
                 if (transporteMap.ciudadDestino)
-                    CiudadDest(transporteMap.ciudadDestino)
+                    CiudadDest(transporteMap.ciudadDestino.toString().length() > 20 ? transporteMap.ciudadDestino.toString().substring(0, 20) : transporteMap.ciudadDestino)
             }
             if (aduanaMap)
                 Aduana {
@@ -1101,6 +1114,16 @@ xmlBuilder.Encabezado() {
                     if (aduanaMap.codigoPaisDestino)
                         CodPaisDestin(aduanaMap.codigoPaisDestino)
                 }
+            // FchSalida/HraSalida/FchLlegada (Res. Ex. N 154) are siblings of Transporte/Aduana per
+            // DTE_v10.xsd, not nested inside Aduana. Caller pre-formats as AAAA-MM-DD / HH:MI:SS.
+            if (transporteMap) {
+                if (transporteMap.fchSalida)
+                    FchSalida(transporteMap.fchSalida)
+                if (transporteMap.hraSalida)
+                    HraSalida(transporteMap.hraSalida)
+                if (transporteMap.fchLlegada)
+                    FchLlegada(transporteMap.fchLlegada)
+            }
         }
     Totales {
         if (tipoMoneda)

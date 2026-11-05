@@ -81,6 +81,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="formatoPdf" default-value="carta">
                 <description>Tipo de formato para generar PDF (valores válidos: 'carta', 'rollo57mm', 'rollo80mm')</description>
             </parameter>
+            <parameter name="direccionOrigen">
+                <description>Se emite como &lt;DirOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la dirección por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
+            <parameter name="comunaOrigen">
+                <description>Se emite como &lt;CmnaOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la comuna por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -177,6 +183,12 @@ along with this software (see the LICENSE.md file). If not, see
             </parameter>
             <parameter name="skipIvaMismatchCalculation" type="Boolean" default="false"/>
             <parameter name="indicadorServicio"/>
+            <parameter name="direccionOrigen">
+                <description>Se emite como &lt;DirOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la dirección por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
+            <parameter name="comunaOrigen">
+                <description>Se emite como &lt;CmnaOrigen&gt; en el DTE (Emisor). Si no se especifica, se usa la comuna por defecto del emisor configurada en PartyDteParams.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -826,6 +838,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="invoiceId"/>
             <parameter name="sendToSii" type="Boolean" default="true"/>
             <parameter name="fechaEmision" type="Date" default="ec.user.nowTimestamp"/>
+            <parameter name="transporteMap" type="Map">
+                <description>Res. Ex. SII N° 154: chofer/transportista/patente/patenteCarro data
+                    (rutChofer, nombreChofer, rutTransportista, patente, patenteCarro), typically
+                    resolved by the caller from get#ShipmentTransporterInfo (moit-erp, which
+                    MoquiChile cannot call directly — see the component dependency direction).
+                    direccionDestino/comunaDestino are resolved here from the shipment's own
+                    ShipmentRouteSegment/PostalAddress data and merged in, regardless of whether the
+                    caller passes transporteMap. fchSalida/hraSalida/fchLlegada are also resolved
+                    here from the shipment's own optional estimatedShipDate/estimatedArrivalDate.
+                    direccionOrigen/comunaOrigen are resolved the same way (from
+                    ShipmentRouteSegment.originPostalContactMechId) and passed to generate#Factura
+                    directly (not via transporteMap), overriding the issuer's default address.</description>
+            </parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="fiscalTaxDocumentId"/>
@@ -889,13 +914,86 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="medioPago" value="PE"/>
             <set field="formaPago" value="2"/>
 
+            <!-- Res. Ex. SII N° 154: resolve direccionDestino/comunaDestino from the shipment's own
+                 ShipmentRouteSegment/PostalAddress (every caller gets this, regardless of whether it
+                 passes transporteMap). The chofer/transportista/patente part of transporteMap comes
+                 from moit.erp.ShipmentReferNote via the caller, since MoquiChile does not depend on
+                 moit-erp and cannot read that entity directly. -->
+            <entity-find entity-name="mantle.shipment.ShipmentRouteSegment" list="shipmentRouteSegmentList">
+                <econdition field-name="shipmentId"/>
+                <order-by field-name="shipmentRouteSegmentSeqId"/>
+            </entity-find>
+            <!-- EntityList.find(Closure<Boolean>) unboxes the closure's return value directly to a
+                 primitive boolean (EntityListImpl.find, Java source): it does NOT apply Groovy-truth
+                 coercion like a plain List.find. A closure returning the field value itself throws
+                 ClassCastException (String cannot be cast to Boolean) when a segment has a
+                 destPostalContactMechId, or NullPointerException (Closure.call(Object) is null) when
+                 none do. The closure must return an actual Boolean. -->
+            <set field="destPostalContactMechId" from="shipmentRouteSegmentList.find { it.destPostalContactMechId != null }?.destPostalContactMechId"/>
+            <if condition="destPostalContactMechId">
+                <entity-find-one entity-name="mantle.party.contact.PostalAddress" value-field="destPostalAddress">
+                    <field-map field-name="contactMechId" from="destPostalContactMechId"/>
+                </entity-find-one>
+            </if>
+            <set field="originPostalContactMechId" from="shipmentRouteSegmentList.find { it.originPostalContactMechId != null }?.originPostalContactMechId"/>
+            <if condition="originPostalContactMechId">
+                <entity-find-one entity-name="mantle.party.contact.PostalAddress" value-field="originPostalAddress">
+                    <field-map field-name="contactMechId" from="originPostalContactMechId"/>
+                </entity-find-one>
+            </if>
+            <script><![CDATA[
+                // Drop null/blank values first: a Map with keys but all-null values is still
+                // non-empty (truthy) for Groovy and would wrongly trigger an empty <Transporte> in
+                // generaFactura.groovy.
+                resolvedTransporteMap = (transporteMap ?: [:]).findAll { it.value }
+
+                // RUTTrans/RUTChofer must match SII's RUTType (digits-hyphen-digit-or-K, no dots) —
+                // normalize here since this is the single choke point all generate#GuiaDespacho
+                // callers funnel through. Legacy ShipmentReferNote rows predate RUT validation, so an
+                // unparseable value is dropped (with a warning) rather than failing the whole guía.
+                ['rutChofer', 'rutTransportista'].each { String key ->
+                    String rawRut = resolvedTransporteMap[key]
+                    if (!rawRut) return
+                    Map verifyOut = ec.service.sync().name('mchile.GeneralServices.verify#Rut')
+                            .parameters([rut: rawRut, ignoreErrors: true, showIgnoredErrors: false]).call()
+                    if (verifyOut.valid) {
+                        resolvedTransporteMap[key] = "${verifyOut.rut}-${verifyOut.dv}"
+                    } else {
+                        ec.logger.warn("generate#GuiaDespacho: dropping unparseable ${key} '${rawRut}' for shipment ${shipmentId}")
+                        resolvedTransporteMap.remove(key)
+                    }
+                }
+
+                if (destPostalAddress?.address1) resolvedTransporteMap.direccionDestino = destPostalAddress.address1
+                if (destPostalAddress?.city) resolvedTransporteMap.comunaDestino = destPostalAddress.city
+
+                // direccionOrigen/comunaOrigen resolved the same way, from the shipment's own
+                // origin ShipmentRouteSegment/PostalAddress.
+                if (originPostalAddress?.address1) direccionOrigen = originPostalAddress.address1
+                if (originPostalAddress?.city) comunaOrigen = originPostalAddress.city
+
+                // Res. Ex. SII N° 154: patenteCarro passes through as-is from the caller (populated
+                // by moit.erp.ShipmentServices.create#ShipmentMemo's transporterInfo.patenteCarro).
+                // FchSalida/HraSalida/FchLlegada are derived here from the shipment's own optional
+                // estimatedShipDate/estimatedArrivalDate fields, formatted to the SII's AAAA-MM-DD /
+                // HH:MI:SS string formats; left unset when the shipment doesn't have them.
+                if (shipment.estimatedShipDate) {
+                    resolvedTransporteMap.fchSalida = ec.l10n.format(shipment.estimatedShipDate, 'yyyy-MM-dd')
+                    resolvedTransporteMap.hraSalida = ec.l10n.format(shipment.estimatedShipDate, 'HH:mm:ss')
+                }
+                if (shipment.estimatedArrivalDate)
+                    resolvedTransporteMap.fchLlegada = ec.l10n.format(shipment.estimatedArrivalDate, 'yyyy-MM-dd')
+
+                if (resolvedTransporteMap) transporteMap = resolvedTransporteMap
+            ]]></script>
+
             <!-- Generacion de guía de despacho -->
             <service-call name="mchile.sii.dte.DteGenerationServices.generate#Factura" in-map="[fiscalTaxDocumentTypeEnumId:'Ftdt-52', rutEmisor:rutEmisor, rutReceptor:rutReceptor,
                                 razonSocialReceptor:razonSocialReceptor, giroReceptor:giroReceptor, contactoReceptor:contactoReceptor,direccionReceptor:direccionReceptor,
                                 comunaReceptor:comunaReceptor, ciudadReceptor:ciudadReceptor, detailList:shipmentItemDetailList, invoiceId:invoiceId, returnId:returnId,
                                 formaPago:formaPago, medioPago:medioPago, referenciaList:referenciaList, issuerPartyId:issuerPartyId, receiverPartyId:receiverPartyId,
                                 indTrasladoEnumId:indTrasladoEnumId, tipoDespachoEnumId:tipoDespachoEnumId, shipmentId:shipmentId, glosaPagos:glosaPagos, settlementTermId:settlementTermId,
-                                fechaEmision:fechaEmision]" out-map="context"/>
+                                fechaEmision:fechaEmision, transporteMap:transporteMap, direccionOrigen:direccionOrigen, comunaOrigen:comunaOrigen]" out-map="context"/>
             <if condition="sendToSii">
                 <service-call name="mchile.sii.dte.DteEnvioServices.genera#Envio" in-map="[organizationPartyId:issuerPartyId, documentIdList:[fiscalTaxDocumentId]]" out-map="context"/>
                 <service-call name="mchile.sii.dte.DteInternalServices.check#ProductionEnvironment" out-map="systemProd"/>

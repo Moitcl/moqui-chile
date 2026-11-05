@@ -186,6 +186,10 @@
                     <xsl:with-param name="rutReceptor"><xsl:value-of select="siidte:Encabezado/siidte:Receptor/siidte:RUTRecep | Encabezado/Receptor/RUTRecep"/></xsl:with-param>
                 </xsl:apply-templates>
 
+                <xsl:if test="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte">
+                    <xsl:call-template name="TransporteSection"/>
+                </xsl:if>
+
                 <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
                           fox:border-radius="4pt" border-width="0.8pt" border-style="solid">
                     <xsl:attribute name="border-color"><xsl:value-of select="$tableBorderColor"/></xsl:attribute>
@@ -452,9 +456,11 @@
                             </xsl:call-template>
                         </fo:block>
 
-                        <fo:block font-size="8.4pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
-                            Casa Matriz: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
-                        </fo:block>
+                        <xsl:if test="not(../siidte:Transporte | ../Transporte)">
+                            <fo:block font-size="8.4pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
+                                Casa Matriz: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+                            </fo:block>
+                        </xsl:if>
 
                         <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
                             <xsl:if test="$fonoContacto">
@@ -748,6 +754,167 @@
         </fo:block-container>
     </xsl:template>
 
+    <!-- Datos del Transporte (SII Res. Ex. N° 154) -->
+    <xsl:template name="TransporteSection">
+        <xsl:variable name="transporte" select="siidte:Encabezado/siidte:Transporte | Encabezado/Transporte"/>
+        <xsl:variable name="emisor" select="siidte:Encabezado/siidte:Emisor | Encabezado/Emisor"/>
+        <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" space-after="2pt" language="es" hyphenate="true" color="black" text-align="left"
+                  fox:border-radius="4pt" border-width="0.8pt" border-style="solid">
+            <xsl:attribute name="border-color"><xsl:value-of select="$tableBorderColor"/></xsl:attribute>
+            <fo:table table-layout="fixed" width="100%" margin="2pt">
+                <fo:table-column column-width="50%"/>
+                <fo:table-column column-width="50%"/>
+                <fo:table-header background-color="#eaeaea"><fo:table-row>
+                    <fo:table-cell number-columns-spanned="2"><fo:block font-weight="bold" text-align="center" margin="2pt">Datos del Transporte</fo:block></fo:table-cell>
+                </fo:table-row></fo:table-header>
+                <fo:table-body>
+                    <fo:table-row>
+                        <!-- Columna 1: identidad del transporte (quién transporta) -->
+                        <fo:table-cell>
+                            <xsl:choose>
+                                <xsl:when test="$transporte/siidte:Patente | $transporte/Patente
+                                                 | $transporte/siidte:PatenteCarro | $transporte/PatenteCarro
+                                                 | $transporte/siidte:RUTTrans | $transporte/RUTTrans
+                                                 | $transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer
+                                                 | $transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer">
+                                    <fo:table table-layout="fixed" width="100%">
+                                        <fo:table-column column-width="40%"/>
+                                        <fo:table-column column-width="60%"/>
+                                        <fo:table-body>
+                                            <xsl:if test="$transporte/siidte:Patente | $transporte/Patente">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Patente</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$transporte/siidte:Patente | $transporte/Patente"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Patente Carro/Remolque</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$transporte/siidte:PatenteCarro | $transporte/PatenteCarro"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:RUTTrans | $transporte/RUTTrans">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">RUT Transportista</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:call-template name="RutFormat">
+                                                        <xsl:with-param name="rut"><xsl:value-of select="$transporte/siidte:RUTTrans | $transporte/RUTTrans"/></xsl:with-param>
+                                                    </xsl:call-template></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">RUT Chofer</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:call-template name="RutFormat">
+                                                        <xsl:with-param name="rut"><xsl:value-of select="$transporte/siidte:Chofer/siidte:RUTChofer | $transporte/Chofer/RUTChofer"/></xsl:with-param>
+                                                    </xsl:call-template></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Nombre Chofer</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$transporte/siidte:Chofer/siidte:NombreChofer | $transporte/Chofer/NombreChofer"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                        </fo:table-body>
+                                    </fo:table>
+                                </xsl:when>
+                                <xsl:otherwise><fo:block/></xsl:otherwise>
+                            </xsl:choose>
+                        </fo:table-cell>
+                        <!-- Columna 2: ruta (dónde/cuándo) -->
+                        <fo:table-cell>
+                            <xsl:choose>
+                                <xsl:when test="$transporte/siidte:DirDest | $transporte/DirDest
+                                                 | $transporte/siidte:CmnaDest | $transporte/CmnaDest
+                                                 | $emisor/siidte:DirOrigen | $emisor/DirOrigen
+                                                 | $emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen">
+                                    <fo:table table-layout="fixed" width="100%">
+                                        <fo:table-column column-width="40%"/>
+                                        <fo:table-column column-width="60%"/>
+                                        <fo:table-body>
+                                            <xsl:if test="$emisor/siidte:DirOrigen | $emisor/DirOrigen">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Dirección Origen</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$emisor/siidte:DirOrigen | $emisor/DirOrigen"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Comuna Origen</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$emisor/siidte:CmnaOrigen | $emisor/CmnaOrigen"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:DirDest | $transporte/DirDest">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Dirección Destino</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$transporte/siidte:DirDest | $transporte/DirDest"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                            <xsl:if test="$transporte/siidte:CmnaDest | $transporte/CmnaDest">
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt">Comuna Destino</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:value-of select="$transporte/siidte:CmnaDest | $transporte/CmnaDest"/></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </xsl:if>
+                                        </fo:table-body>
+                                    </fo:table>
+                                </xsl:when>
+                                <xsl:otherwise><fo:block/></xsl:otherwise>
+                            </xsl:choose>
+                        </fo:table-cell>
+                    </fo:table-row>
+                    <xsl:if test="$transporte/siidte:FchSalida | $transporte/FchSalida | $transporte/siidte:FchLlegada | $transporte/FchLlegada">
+                        <fo:table-row>
+                            <fo:table-cell>
+                                <xsl:choose>
+                                    <xsl:when test="$transporte/siidte:FchSalida | $transporte/FchSalida">
+                                        <fo:table table-layout="fixed" width="100%">
+                                            <fo:table-column column-width="55%"/>
+                                            <fo:table-column column-width="45%"/>
+                                            <fo:table-body>
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt" wrap-option="no-wrap">Fecha/Hora de Inicio</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt">
+                                                        <xsl:call-template name="FechaCortaFormat">
+                                                            <xsl:with-param name="fecha"><xsl:value-of select="$transporte/siidte:FchSalida | $transporte/FchSalida"/></xsl:with-param>
+                                                        </xsl:call-template>
+                                                        <xsl:if test="$transporte/siidte:HraSalida | $transporte/HraSalida">
+                                                            <xsl:text>&#160;</xsl:text><xsl:value-of select="$transporte/siidte:HraSalida | $transporte/HraSalida"/>
+                                                        </xsl:if>
+                                                    </fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </fo:table-body>
+                                        </fo:table>
+                                    </xsl:when>
+                                    <xsl:otherwise><fo:block/></xsl:otherwise>
+                                </xsl:choose>
+                            </fo:table-cell>
+                            <fo:table-cell>
+                                <xsl:choose>
+                                    <xsl:when test="$transporte/siidte:FchLlegada | $transporte/FchLlegada">
+                                        <fo:table table-layout="fixed" width="100%">
+                                            <fo:table-column column-width="55%"/>
+                                            <fo:table-column column-width="45%"/>
+                                            <fo:table-body>
+                                                <fo:table-row>
+                                                    <fo:table-cell><fo:block font-weight="bold" margin="2pt" wrap-option="no-wrap">Fecha Estimada de Llegada</fo:block></fo:table-cell>
+                                                    <fo:table-cell><fo:block margin="2pt"><xsl:call-template name="FechaCortaFormat">
+                                                        <xsl:with-param name="fecha"><xsl:value-of select="$transporte/siidte:FchLlegada | $transporte/FchLlegada"/></xsl:with-param>
+                                                    </xsl:call-template></fo:block></fo:table-cell>
+                                                </fo:table-row>
+                                            </fo:table-body>
+                                        </fo:table>
+                                    </xsl:when>
+                                    <xsl:otherwise><fo:block/></xsl:otherwise>
+                                </xsl:choose>
+                            </fo:table-cell>
+                        </fo:table-row>
+                    </xsl:if>
+                </fo:table-body>
+            </fo:table>
+        </fo:block>
+    </xsl:template>
+
     <!-- Detalle -->
 
     <xsl:template name="ItemColumnsAndHeader">
@@ -809,6 +976,9 @@
                     <xsl:if test="siidte:VlrCodigo | VlrCodigo"><xsl:value-of select="siidte:VlrCodigo | VlrCodigo"/> -- </xsl:if>
                     <xsl:value-of select="siidte:NmbItem | NmbItem"/></fo:block>
                 <xsl:if test="siidte:DscItem | DscItem"><fo:block margin="2pt"><xsl:value-of select="siidte:DscItem | DscItem"/></fo:block></xsl:if>
+                <xsl:if test="siidte:QtyRef | QtyRef">
+                    <fo:block margin="2pt" font-style="italic">Peso/Volumen: <xsl:value-of select="format-number(siidte:QtyRef | QtyRef, '###.##0,###', 'european')"/>&#160;<xsl:value-of select="siidte:UnmdRef | UnmdRef"/></fo:block>
+                </xsl:if>
             </fo:table-cell>
             <fo:table-cell text-align="right">
                 <xsl:choose>

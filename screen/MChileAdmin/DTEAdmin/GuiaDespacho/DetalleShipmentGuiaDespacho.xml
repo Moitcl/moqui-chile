@@ -10,6 +10,35 @@
         <parameter name="indTrasladoEnumId" from="indTrasladoEnumId"/>
         <parameter name="tipoDespachoEnumId" from="tipoDespachoEnumId"/>
         <actions>
+            <!-- Save per-row pesoVolumen/pesoVolumenUomId, then generate -->
+            <script><![CDATA[
+                // accept "," or "." as decimal separator (es_CL coercion treats "." as thousands)
+                def parseDec = { s ->
+                    if (s == null) return null
+                    s = s.toString().trim()
+                    if (!s) return null
+                    if (s.contains(',') && s.contains('.')) {
+                        s = (s.lastIndexOf(',') > s.lastIndexOf('.')) ? s.replace('.', '').replace(',', '.') : s.replace(',', '')
+                    } else if (s.contains(',')) {
+                        s = s.replace(',', '.')
+                    } else if (s.length() - s.replace('.', '').length() > 1) {
+                        s = s.replace('.', '')
+                    }
+                    return new BigDecimal(s)
+                }
+                for (int i = 0; ; i++) {
+                    String productIdKey = "productId_" + i
+                    if (!ec.web.parameters.containsKey(productIdKey)) break
+                    def rowProductId = ec.web.parameters.get(productIdKey)
+                    if (!rowProductId) continue
+                    ec.service.sync().name("update#mantle.shipment.ShipmentItem").parameters([
+                            shipmentId: shipmentId, productId: rowProductId,
+                            pesoVolumen: parseDec(ec.web.parameters.get("pesoVolumen_" + i)),
+                            pesoVolumenUomId: ec.web.parameters.get("pesoVolumenUomId_" + i)]).call()
+                    if (ec.message.hasError()) return
+                }
+            ]]></script>
+            <check-errors/>
             <service-call name="mchile.sii.dte.DteGenerationServices.generate#GuiaDespacho" in-map="[shipmentId:shipmentId, activeOrgId:activeOrgId, indTrasladoEnumId:indTrasladoEnumId,
                         tipoDespachoEnumId:tipoDespachoEnumId]"/>
         </actions>
@@ -101,7 +130,15 @@
                         <field name="description"><default-field><display/></default-field></field>
                         <field name="quantity"><default-field><display/></default-field></field>
                         <field name="price"><default-field><display/></default-field></field>
-
+                        <field name="pesoVolumen"><default-field title="Weight or Volume"><text-line size="10"/></default-field></field>
+                        <field name="pesoVolumenUomId"><default-field title="Unit">
+                            <drop-down allow-empty="true"><entity-options key="${uomId}" text="${description}">
+                                <entity-find entity-name="moqui.basic.Uom">
+                                    <econdition field-name="uomTypeEnumId" operator="in" value="UT_WEIGHT_MEASURE,UT_VOLUME_LIQ_MEAS,UT_VOLUME_DRY_MEAS"/>
+                                    <order-by field-name="description"/>
+                                </entity-find>
+                            </entity-options></drop-down>
+                        </default-field></field>
 
                         <field name="submitButton"><default-field title="Generar Guía de Despacho"><submit/></default-field></field>
                     </form-list>

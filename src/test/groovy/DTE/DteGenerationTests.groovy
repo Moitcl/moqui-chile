@@ -816,6 +816,74 @@ class DteGenerationTests extends Specification {
         logger.info("✓ Basic Factura generation test passed - Document ID: ${result.fiscalTaxDocumentId}")
     }
 
+    def "001b - generate Factura with explicit direccionOrigen/comunaOrigen overrides issuer default"() {
+        // Ticket #107535 QA round 2: generate#Factura/generate#FacturaInternal must emit the
+        // caller-provided direccionOrigen/comunaOrigen in <Emisor>, not fall back to the issuer's
+        // configured default ("Av. Test 123"/"Santiago" per PartyDteParams in initializeTestData()).
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: testIssuerPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: 'Giro de Prueba Receptor',
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                direccionOrigen: "Camino Entrada 999",
+                comunaOrigen: "Puente Alto",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 100000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:19000 ]]
+            ]).call()
+        if (result.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+
+        Map xmlResult = validateXmlContent(result.fiscalTaxDocumentId, [
+            [xpath: "//Emisor/DirOrigen", expected: "Camino Entrada 999", name: "DirOrigen"],
+            [xpath: "//Emisor/CmnaOrigen", expected: "Puente Alto", name: "CmnaOrigen"]
+        ])
+
+        then:
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        xmlResult.valid
+
+        cleanup:
+        totalFieldsChecked += 2
+    }
+
+    def "001c - prepareDetails ShipmentItem: manual precioUnitario skips catalog lookup, weight goes to QtyRef/UnmdRef not UnmdItem"() {
+        // Ticket #107535 QA round 3/4: a ShipmentItem added via Nuevo Traslado -> Agregar Item is never
+        // linked to any order/invoice (no ShipmentItemSource row), so (1) UnmdItem never appeared
+        // because uom was only ever set from the ShipmentItemSource-linked path, and (4) PrcItem always
+        // fell back to an automatic catalog-price lookup that can legitimately be $0. The item's own
+        // count-unit (UnmdItem) must stay unset when nothing determines it -- NOT the weight/volume
+        // unit (pesoVolumenUomId), which belongs only in QtyRef/UnmdRef (Res. 154 reference quantity).
+        // Exercises cl.moit.dte.MoquiDTEUtils.prepareDetails directly (unit-level, no shipment/CAF
+        // fixtures needed: a manual precioUnitario makes the method skip the
+        // ShipmentItemSource/get#ProductPrice lookups entirely, so shipmentId only needs to be truthy,
+        // not a real row).
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-52",
+            [[ description: "Item sin orden ni factura", quantity: 2, shipmentId: "DUMMY-SHIPMENT-FOR-TEST",
+               productId: testProductId, precioUnitario: 1500, pesoVolumen: 10, pesoVolumenUomId: "WT_kg",
+               afecto: true ]],
+            "ShipmentItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        result.detalleList.size() == 1
+        detalle.priceItem == 1500
+        detalle.montoItem == 3000
+        detalle.uom == null
+        detalle.cantidadUnidadReferencia == 10
+        detalle.unidadMedidaReferencia == "Kgs"
+
+        cleanup:
+        totalFieldsChecked += 3
+    }
+
     def "002 - generate Factura with complete parameter set"() {
         when:
         Timestamp emissionDate = ec.user.nowTimestamp
