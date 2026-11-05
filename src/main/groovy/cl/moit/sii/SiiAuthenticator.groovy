@@ -28,6 +28,7 @@ class SiiAuthenticator {
     protected String proxyHost = null
     protected int proxyPort = 0
     protected boolean portalMipyme = false
+    protected String targetUrl = "https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi"
     protected boolean trustAll = false
     protected boolean excludeTls13 = false  // Set to true for servers that don't support TLS 1.3 properly (e.g., SII Chile)
     protected boolean irrecoverableFailure = false
@@ -84,6 +85,12 @@ class SiiAuthenticator {
     public SiiAuthenticator setProxyPort(int proxyPort) { this.proxyPort = proxyPort; return this }
 
     public SiiAuthenticator setPortalMipyme(boolean portalMipyme) { this.portalMipyme = portalMipyme; return this }
+
+    /** Landing/referer/login target URL used throughout the warm-up and authentication steps.
+     *  Defaults to the Portal Mipyme landing page so every existing caller keeps working
+     *  unchanged. Pass a different target (e.g. the certBolElectDteInternet portal) to reuse
+     *  the SAME SII login flow (cert or password) against another SII-authenticated site. */
+    public SiiAuthenticator setTargetUrl(String targetUrl) { this.targetUrl = targetUrl; return this }
 
     public SiiAuthenticator setTrustAll(boolean trustAll) { this.trustAll = trustAll; return this }
 
@@ -185,7 +192,9 @@ class SiiAuthenticator {
         RestClient restClient = new RestClient()
         RestClient.RestResponse response
         String responseText = null
-        String portalMipymeUrl = "https://www1.sii.cl/cgi-bin/Portal001/mipeSelEmpresa.cgi"
+        // Configurable login/landing target (see setTargetUrl); defaults to Portal Mipyme so
+        // every other caller of this class keeps working unchanged.
+        String portalMipymeUrl = targetUrl
 
         // Set up requestFactory first (needed for all paths)
         if (certData != null && certData.size() > 0 && certPass != null && certPass.size() > 0) {
