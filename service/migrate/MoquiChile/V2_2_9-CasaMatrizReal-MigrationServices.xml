@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="migrate" noun="DirOrigenToCasaMatrizBatch" authenticate="anonymous-all">
+        <description>Background migration batch: scans every PartyDteParams row (keyset cursor on
+            partyId, so no row is skipped or revisited across batches regardless of how many rows a
+            batch updates) and fills each of direccionCasaMatriz/comunaCasaMatriz/ciudadCasaMatriz from
+            the matching old direccionOrigen/comunaOrigen/ciudadOrigen field whenever that new field is
+            empty (checked per-field, not per-row, so a row with only some new fields already set still
+            gets the rest filled). Old fields are left untouched. Table is small (one row per issuer), so a
+            full scan is cheap even though background mode was required by the ticket.</description>
+        <implements service="moqui.migrate.BackgroundMigrationServices.execute#BackgroundMigrationBatch"/>
+        <actions>
+            <set field="lastPartyId" from="checkpoint?.lastPartyId"/>
+
+            <entity-find entity-name="mchile.dte.PartyDteParams" list="candidateList" disable-authz="true"
+                         offset="0" limit="batchSize">
+                <econdition field-name="partyId" operator="greater" from="lastPartyId" ignore-if-empty="true"/>
+                <order-by field-name="partyId"/>
+            </entity-find>
+
+            <script><![CDATA[
+                int processed = 0
+                int failed = 0
+                String newLastPartyId = lastPartyId
+                for (dteParams in candidateList) {
+                    try {
+                        boolean changed = false
+                        if (!dteParams.direccionCasaMatriz && dteParams.direccionOrigen) { dteParams.direccionCasaMatriz = dteParams.direccionOrigen; changed = true }
+                        if (!dteParams.comunaCasaMatriz && dteParams.comunaOrigen) { dteParams.comunaCasaMatriz = dteParams.comunaOrigen; changed = true }
+                        if (!dteParams.ciudadCasaMatriz && dteParams.ciudadOrigen) { dteParams.ciudadCasaMatriz = dteParams.ciudadOrigen; changed = true }
+                        if (changed) dteParams.update()
+                        newLastPartyId = dteParams.partyId
+                        processed++
+                    } catch (Exception e) {
+                        // Break rather than continue: an uncaught exception here can poison the shared
+                        // batch transaction (e.g. Postgres 25P02), so later iterations would fail too.
+                        ec.logger.error("Error migrating PartyDteParams ${dteParams.partyId} to Casa Matriz fields", e)
+                        failed++
+                        break
+                    }
+                }
+                processedCount = processed
+                failedCount = failed
+                checkpoint = [lastPartyId: newLastPartyId]
+                finished = (candidateList.size() < (batchSize as int)) && failed == 0
+            ]]></script>
+
+            <entity-find entity-name="mchile.dte.PartyDteParams" list="stillPendingList" disable-authz="true">
+                <econdition field-name="partyId" operator="greater" from="checkpoint?.lastPartyId" ignore-if-empty="true"/>
+                <select-field field-name="partyId"/>
+            </entity-find>
+            <set field="remainingCount" from="stillPendingList.size() as BigDecimal"/>
+        </actions>
+    </service>
+
+</services>

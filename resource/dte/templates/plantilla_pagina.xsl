@@ -32,6 +32,9 @@
     <xsl:param name="unnamedCustomer" select="'N'"/>
     <xsl:param name="tedSvgDataUri" select="''"/>
     <xsl:param name="sitioConsultaBoleta" select="''"/>
+    <xsl:param name="hasPartyDteParams" select="'N'"/>
+    <xsl:param name="direccionCasaMatriz" select="''"/>
+    <xsl:param name="comunaCasaMatriz" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -456,11 +459,25 @@
                             </xsl:call-template>
                         </fo:block>
 
-                        <xsl:if test="not(../siidte:Transporte | ../Transporte)">
-                            <fo:block font-size="8.4pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
-                                Casa Matriz: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
-                            </fo:block>
-                        </xsl:if>
+                        <xsl:choose>
+                            <xsl:when test="$hasPartyDteParams = 'Y' and normalize-space($direccionCasaMatriz) != ''">
+                                <fo:block font-size="8.4pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
+                                    Casa Matriz: <xsl:value-of select="$direccionCasaMatriz"/>, <xsl:value-of select="$comunaCasaMatriz"/>
+                                </fo:block>
+                                <xsl:if test="not(../siidte:Transporte | ../Transporte) and (siidte:DirOrigen | DirOrigen)
+                                              and not(normalize-space(siidte:DirOrigen | DirOrigen) = normalize-space($direccionCasaMatriz)
+                                                      and normalize-space(siidte:CmnaOrigen | CmnaOrigen) = normalize-space($comunaCasaMatriz))">
+                                    <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
+                                        Sucursal: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+                                    </fo:block>
+                                </xsl:if>
+                            </xsl:when>
+                            <xsl:when test="not(../siidte:Transporte | ../Transporte)">
+                                <fo:block font-size="8.4pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
+                                    Casa Matriz: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+                                </fo:block>
+                            </xsl:when>
+                        </xsl:choose>
 
                         <fo:block font-size="8.4pt" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left">
                             <xsl:if test="$fonoContacto">
