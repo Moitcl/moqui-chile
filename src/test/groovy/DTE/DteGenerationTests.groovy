@@ -884,6 +884,77 @@ class DteGenerationTests extends Specification {
         totalFieldsChecked += 3
     }
 
+    def "001d - prepareDetails InvoiceItem: pesoVolumen/unidadMedidaReferencia feed QtyRef/UnmdRef via REST-style plain Map detail"() {
+        // Ticket #107731: the REST API path (detailType InvoiceItem, plain Maps, no ShipmentItem
+        // fixtures) needs the same QtyRef/UnmdRef mapping as ShipmentItem. unidadMedidaReferencia is
+        // a caller-supplied, already-resolved SII abbreviation (the REST layer resolves uomId itself).
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-33",
+            [[ quantity: 2, amount: 1000, description: "X", unidad: "UN",
+               pesoVolumen: 3.5, unidadMedidaReferencia: "Kgs", afecto: true ]],
+            "InvoiceItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        detalle.cantidadUnidadReferencia == 3.5
+        detalle.unidadMedidaReferencia == "Kgs"
+        detalle.uom == "UN"
+
+        cleanup:
+        totalFieldsChecked += 3
+    }
+
+    def "001e - prepareDetails InvoiceItem: unidadMedidaReferencia longer than 4 chars is truncated"() {
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-33",
+            [[ quantity: 1, amount: 1000, description: "X",
+               pesoVolumen: 1, unidadMedidaReferencia: "MCUBICO", afecto: true, quantityUomId: "OTH_ea" ]],
+            "InvoiceItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        detalle.unidadMedidaReferencia == "MCUB"
+
+        cleanup:
+        totalFieldsChecked += 1
+    }
+
+    def "001f - prepareDetails InvoiceItem: pesoVolumenUomId takes precedence over caller-supplied unidadMedidaReferencia"() {
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-33",
+            [[ quantity: 1, amount: 1000, description: "X",
+               pesoVolumen: 2, pesoVolumenUomId: "WT_kg", unidadMedidaReferencia: "Ltr",
+               afecto: true, quantityUomId: "OTH_ea" ]],
+            "InvoiceItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        detalle.unidadMedidaReferencia == "Kgs"
+
+        cleanup:
+        totalFieldsChecked += 1
+    }
+
+    def "001g - prepareDetails InvoiceItem: pesoVolumen without any unit leaves unidadMedidaReferencia unset"() {
+        when:
+        Map result = cl.moit.dte.MoquiDTEUtils.prepareDetails(ec, "Ftdt-33",
+            [[ quantity: 1, amount: 1000, description: "X",
+               pesoVolumen: 5, afecto: true, quantityUomId: "OTH_ea" ]],
+            "InvoiceItem", null, testIssuerPartyId, false, false, new BigDecimal("0.19"))
+        Map detalle = result.detalleList[0]
+
+        then:
+        !ec.message.hasError()
+        detalle.cantidadUnidadReferencia == 5
+        !detalle.containsKey("unidadMedidaReferencia")
+
+        cleanup:
+        totalFieldsChecked += 2
+    }
+
     def "002 - generate Factura with complete parameter set"() {
         when:
         Timestamp emissionDate = ec.user.nowTimestamp
