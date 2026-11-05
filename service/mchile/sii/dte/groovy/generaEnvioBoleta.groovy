@@ -69,8 +69,6 @@ String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:
 
 StringWriter xmlWriter = new StringWriter()
 MarkupBuilder xmlBuilder = new MarkupBuilder(xmlWriter)
-fechaResolucionSii = "2014-10-20"
-numeroResolucionSii = "80"
 
 String schemaLocation = 'http://www.sii.cl/SiiDte EnvioBOLETA_v11.xsd'
 xmlBuilder.EnvioBOLETA(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance', version: '1.0', 'xsi:schemaLocation': schemaLocation) {
