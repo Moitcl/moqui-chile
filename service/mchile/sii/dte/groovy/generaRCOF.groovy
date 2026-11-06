@@ -25,6 +25,20 @@ mapBoletaExenta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#Res
 mapNotaCredito = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-61', organizationPartyId:organizationPartyId, excludeFiscalTaxDocumentIds:excludeFiscalTaxDocumentIds]).call()
 
 
+// SecEnvio/Correlativo must increase by 1 on every re-send of the same period (ConsumoFolio_v10.xsd);
+// count RCOF envíos already SENT (trackId assigned) for this issuer and this exact FchInicio/FchFinal.
+periodoInicio = java.sql.Date.valueOf(fechaInicio.toString().take(10))
+periodoFin = java.sql.Date.valueOf(fechaFin.toString().take(10))
+rcofPeriodoList = ec.entity.find("mchile.dte.RCof")
+        .condition("fechaInicio", periodoInicio).condition("fechaFin", periodoFin).list()
+sentRcofCount = rcofPeriodoList.count { rcofRow ->
+    envioRow = ec.entity.find("mchile.dte.DteEnvio").condition("envioId", rcofRow.envioId)
+            .condition("envioTypeEnumId", "Ftdt-Rcof").condition("issuerPartyId", organizationPartyId).one()
+    envioRow != null && envioRow.trackId != null
+}
+secEnvio = sentRcofCount + 1
+ec.logger.info("generaRCOF: período ${periodoInicio}..${periodoFin} ya tiene ${sentRcofCount} envío(s) RCOF enviados (trackId asignado); se usa SecEnvio/Correlativo=${secEnvio}")
+
 tmst = ec.l10n.format(ec.user.nowTimestamp, "yyyyMMddHHmmssSSS")
 idDocumento = "Rcof-" + tmst
 String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:ss")
@@ -44,8 +58,8 @@ xmlBuilder.ConsumoFolios(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http:/
             NroResol(numeroResolucionSii)
             FchInicio(fechaInicio)
             FchFinal(fechaFin)
-            Correlativo(1)
-            SecEnvio(1)
+            Correlativo(secEnvio)
+            SecEnvio(secEnvio)
             TmstFirmaEnv(tmstFirmaResp)
         }
         // ConsumoFolio_v10.xsd:88 Resumen 1..3; 39 always, 41/61 only with folio activity.
