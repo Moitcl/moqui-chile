@@ -26,6 +26,17 @@ read by `generaFactura.groovy` from `detalle.cantidadUnidadReferencia`/`detalle.
 (no code change needed there to consume it — only the caller needs to populate those detalle-map
 keys).
 
+**Where the detalle-map keys come from (since ticket #107731).** `MoquiDTEUtils.prepareDetails` fills
+`cantidadUnidadReferencia`/`unidadMedidaReferencia` for **any** `detailType` whenever the incoming detail
+entry has `pesoVolumen != null` — not only for `ShipmentItem`. The unit is resolved in this order:
+`resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId)` (the «Nuevo Traslado» / ShipmentItem path), else the
+caller-supplied `detailEntry.unidadMedidaReferencia` (an SII code such as `Kgs`, `MCUB`), truncated to the
+XSD's 4 characters; with neither, `UnmdRef` is simply omitted. This is what lets the Emisión REST API
+(`emitir/dte` v1.1.3/v1.1.4, `detailList[].pesoVolumen` + `unidadPesoVolumen` → moit-erp maps the code into
+`unidadMedidaReferencia`) emit the same `QtyRef`/`UnmdRef` pair as a guía created from a shipment.
+`resolveSiiUomAbbrev` is public for that reason: it is the single uomId → SII-code table, reused by callers
+that accept a Moqui uomId (`WT_kg`) as a convenience.
+
 ## Related: PesoBruto/PesoNeto are NOT the general mechanism
 
 `PesoBruto`/`PesoNeto` (campos 90/92, under `Encabezado/Transporte/Aduana`) are **document-level
