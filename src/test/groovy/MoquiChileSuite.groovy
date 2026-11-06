@@ -48,6 +48,7 @@ import org.moqui.Moqui
     DTE.DteModificationCascadeTests.class,               // DTE modification cascade (NC/ND monto modificado propagation) + ticket 107022 (anula/corrige-texto ordering + folio-collision root cause)
     DTE.DtePdfGenericTemplateSpec.class,                 // Received-DTE PDF generation via neutral generic templates (regression guard)
     DTE.DtePdfMultiPageSpec.class,                       // carta multi-page pagination + continuo sizing regression (ticket 103372)
+    DTE.DteRcofResumenTests.class,                       // Ticket 107743: get#ResumenRcof computes Resumen amounts at the AGGREGATE (SII RVD "MntIva = MntNeto x TasaIVA"), not as a sum of per-document rounded amounts; SII Set de Pruebas 5-boleta sample + all-exento + cancelled-folio-in-range cases
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
