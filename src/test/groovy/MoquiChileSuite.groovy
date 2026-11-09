@@ -54,6 +54,7 @@ import org.moqui.Moqui
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
     EmailProcessing.DteProcessingSpec.class,             // Integration tests for DTE processing with MIME decoding
     General.MimeDecodingSpec.class,                    // Unit tests for MIME filename decoder service
+    General.PartyNameNotFoundTests.class,              // Ticket 107548: get#PartyName returns "" (not NPE) when the Party entity-find-one returns null
     General.SiiDateNormalizationSpec.class,             // Unit tests for normalize#SiiDate (ISO/dd-MM-yyyy/dd-MM-yyyy normalization, ticket 103301)
     contracts.DteSentRecStatusContractTests.class,      // Data contract: dte-sent-rec-status (statuscode uniqueness, tieneReclamos predicate, writer-transition validity)
     contracts.DteEnvioStatusContractTests.class,        // Data contract: dte-envio-status (every writer/reader statusId literal is a defined DteEnvio StatusItem)
@@ -99,6 +100,7 @@ import org.moqui.Moqui
     contracts.DteContentStorageBaseUrlContractTests.class, // Data contract: dte-content-storage-base-url (BASE get#DocumentStorageBaseUrl env-or-default resolver; moit.dte.DocumentStorageBaseUrl PartySettingType seeded; per-party/PrtOrgRollup resolution is the moit-utils override - finding)
     contracts.DteImportOwnerSelectionContractTests.class, // Data contract: dte-import-owner-selection-setting (DteLoadUse*AsOwner Y/N seed; get#PartyIdProcessingDetailForEnvio mutual-exclusivity error + PrtOrgRollup top-ancestor owner; issuer-flag gap is a finding)
     contracts.PartyIdByRutHierarchyResolutionTests.class, // get#PartyIdByRut disambiguates same-RUT candidates across a PrtOrgRollup hierarchy to the top ancestor before failing on duplicate; genuine (no-common-ancestor) ambiguity still fails
+    contracts.AnularFoliosPreflightTests.class, // anular#Folios pre-flight unit tests: motivo/range/rutEmp validation gates; local-status abort with zero side effects; idempotent all-Cancelled short-circuit writes zero SiiAccessLog rows (NOT a data contract -- live SII round-trip is out of scope, same limitation as request#NewCaf/reobtain#Caf)
 
     contracts.DteEnvioTypeContractTests.class, // Data contract: dte-envio-type-enum (DteEnvioType writer/reader literals defined; inbound enumCode -> process#<enumCode> service resolves, send/generate-only excluded; get#ValidEnvioTypeList)
     contracts.ReferenciaDteTypeContractTests.class, // Data contract: referencia-dte-type-discriminator (referenciaTypeEnumId under ReferenciaDteType, not Factura; add#*Reference set discriminator matching populated FK; get#ReferencesForDocument)
@@ -108,6 +110,7 @@ import org.moqui.Moqui
     contracts.DtePaymentTermsResolutionContractTests.class, // Data contract: dte-payment-terms-resolution (resolve#DtePaymentTerms precedence per axis; 0-day/contado SettlementTerm on unpaid invoice guarded to Ftdfp-Credito; medioPago override>instrument>PartyDteParams default>PE; export types bypass FmaPago; formaPago==enumCode parity)
     contracts.InvoiceItemDteRoundingReconciliationContractTests.class, // Data contract: invoice-item-dte-rounding-reconciliation (ItemDteRoundingAdjust seeded; enforce#RoundedTotalInvoiceItem reconciles CLP item lines to the rounded total via the adjust child line)
     contracts.ExchangerateContractTests.class, // Data contract: chile-currency-exchange-rate (factor not-null; get#ExchangerateValues rejects non-CLP; set#ExchangerateValue stores MchXrtDefault; local set->get round-trip)
+    contracts.CurrentExchangeRateRefreshTests.class, // Ticket 107154: ensure#CurrentExchangeRates carries the most recent factor forward to today without calling any external API; no-op when already current; no-op when no prior rate exists
     contracts.BcentralDataSeriesMappingContractTests.class, // Data contract: bcentral-dataseries-mapping (get#ExchangerateDataSeriesDetail maps CLF/CLM/USD->F073.* under CHLBCENTRAL; DataSeriesValue keyed by series+date)
     contracts.CurrencyPeriodContractTests.class, // Data contract: chile-special-currency-period-semantics (CLM monthly window; get#ExchangeratePeriodDates CLF day-10 anchor; CLA=CLM*12; finder==writer window for CLM)
     contracts.ChileComunaRegionGeoResolutionContractTests.class, // Data contract: chile-comuna-region-geo-resolution (find#Comuna/find#Region resolve name->Geo.geoId via GeoAssocAndToDetail triplet; alt-name normalization; comuna geoId round-trip)

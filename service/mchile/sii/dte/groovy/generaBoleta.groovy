@@ -38,6 +38,10 @@ if (razonSocialOrganizacion == null || razonSocialOrganizacion.size() < 3) {
     ec.message.addError("Razón Social de emisor no puede tener menos de 3 caracteres")
 }
 
+// Stop here so the service call below never runs against ec.message in error state (Moqui skips
+// the call and returns null, which would NPE on the result dereference).
+if (ec.message.hasError()) return
+
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate
 
 // Giro Emisor

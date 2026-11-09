@@ -18,11 +18,11 @@ storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#D
 storageBaseUrl = storageUrlOut.baseUrl
 
 // Buscar lista de DTE 39 que se hayan emitido/anulado
-mapBoleta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-39', organizationPartyId:organizationPartyId]).call()
+mapBoleta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-39', organizationPartyId:organizationPartyId, excludeFiscalTaxDocumentIds:excludeFiscalTaxDocumentIds]).call()
 // Buscar lista de DTE 41
-mapBoletaExenta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-41', organizationPartyId:organizationPartyId]).call()
+mapBoletaExenta = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-41', organizationPartyId:organizationPartyId, excludeFiscalTaxDocumentIds:excludeFiscalTaxDocumentIds]).call()
 // Buscar lista de DTE 61 que anulen boletas
-mapNotaCredito = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-61', organizationPartyId:organizationPartyId]).call()
+mapNotaCredito = ec.service.sync().name("mchile.sii.dte.DteRcofServices.get#ResumenRcof").parameters([fechaInicio:fechaInicio, fechaFin:fechaFin, fiscalTaxDocumentTypeEnumId:'Ftdt-61', organizationPartyId:organizationPartyId, excludeFiscalTaxDocumentIds:excludeFiscalTaxDocumentIds]).call()
 
 
 tmst = ec.l10n.format(ec.user.nowTimestamp, "yyyyMMddHHmmssSSS")
@@ -58,10 +58,18 @@ xmlBuilder.ConsumoFolios(xmlns: 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http:/
             FoliosEmitidos(mapBoleta.cantDocEmitidos)
             FoliosAnulados(mapBoleta.cantFoliosAnulados)
             FoliosUtilizados(mapBoleta.cantDocUtilizados)
-            RangoUtilizados {
-                mapBoleta.rangosFoliosUtilizados.each { rangoField ->
-                    setInicial(rangoField[0])
-                    setFinal(rangoField[1])
+            mapBoleta.rangosFoliosUtilizados.each { rangoField ->
+                RangoUtilizados {
+                    Inicial(rangoField[0])
+                    Final(rangoField[1])
+                }
+            }
+            // ConsumoFolio_v10.xsd:173-191 — RangoAnulados, same shape as RangoUtilizados (one
+            // element per range), declared right after it in the schema sequence.
+            mapBoleta.rangosFoliosAnulados.each { rangoField ->
+                RangoAnulados {
+                    Inicial(rangoField[0])
+                    Final(rangoField[1])
                 }
             }
         }

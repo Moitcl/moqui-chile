@@ -511,4 +511,57 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="ensure" noun="CurrentExchangeRates">
+        <description>
+            Dev/QA convenience (ticket #107154): ensures an mchile.currency.Exchangerate row valid
+            for `date` (default today) exists for each requested currency, by carrying forward the
+            most recently known factor via the canonical writer set#ExchangerateValue.
+
+            Does NOT call any external API (Banco Central WS or the moqui.moit.cl REST feed) and
+            NEVER overwrites a rate that already covers the requested date, so it is safe to run
+            repeatedly before a QA session. It is a MANUAL refresh step, not a ServiceJob: running
+            it automatically in production would persist a fabricated/carried-forward rate that
+            could leak into real DTE tax documents.
+        </description>
+        <in-parameters>
+            <parameter name="currencyUomIds" type="List" default="['CLF', 'USD']">
+                <description>fromCurrencyUomId values to ensure a CLP rate for.</description>
+            </parameter>
+            <parameter name="date" type="Date"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="ensuredList" type="List"/>
+        </out-parameters>
+        <actions>
+            <set field="checkDate" from="date ?: ec.user.nowTimestamp"/>
+            <set field="checkTimestamp" from="new java.sql.Timestamp(checkDate.time)"/>
+            <set field="ensuredList" from="[]"/>
+            <iterate list="currencyUomIds" entry="fromCurrencyUomId">
+                <entity-find entity-name="mchile.currency.Exchangerate" list="currentForDate">
+                    <econdition field-name="fromCurrencyUomId"/>
+                    <econdition field-name="toCurrencyUomId" value="CLP"/>
+                    <date-filter valid-date="checkTimestamp"/>
+                    <order-by field-name="-fromDate"/>
+                </entity-find>
+                <if condition="currentForDate"><then>
+                    <script>ensuredList.add([currencyUomId: fromCurrencyUomId, status: 'already-current', factor: currentForDate.first.factor])</script>
+                </then><else>
+                    <entity-find entity-name="mchile.currency.Exchangerate" list="mostRecent">
+                        <econdition field-name="fromCurrencyUomId"/>
+                        <econdition field-name="toCurrencyUomId" value="CLP"/>
+                        <order-by field-name="-fromDate"/>
+                    </entity-find>
+                    <if condition="mostRecent"><then>
+                        <service-call name="mchile.CurrencyServices.set#ExchangerateValue"
+                                      in-map="[fromCurrencyUomId: fromCurrencyUomId, toCurrencyUomId: 'CLP',
+                                               date: checkDate, value: mostRecent.first.factor]"/>
+                        <script>ensuredList.add([currencyUomId: fromCurrencyUomId, status: 'carried-forward', factor: mostRecent.first.factor])</script>
+                    </then><else>
+                        <script>ensuredList.add([currencyUomId: fromCurrencyUomId, status: 'no-prior-rate', factor: null])</script>
+                    </else></if>
+                </else></if>
+            </iterate>
+        </actions>
+    </service>
+
 </services>

@@ -110,6 +110,11 @@ if (razonSocialOrganizacion == null || razonSocialOrganizacion.size() < 3) {
     ec.message.addError("Razón Social de emisor no puede tener menos de 3 caracteres")
 }
 
+// codigosActividadEconomica/razonSocialOrganizacion checks above accumulate so multiple problems
+// are reported together; stop here so a service call below never runs against ec.message in error
+// state (Moqui skips the call and returns null, which would NPE on the result dereference).
+if (ec.message.hasError()) return
+
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate
 
 // Giro Emisor
@@ -119,6 +124,9 @@ if (giroOutMap.giroId == null)
 if (giroOutMap.description == null || giroOutMap.description == '')
     ec.message.addError("No se encuentra descripción de giro primario para emisor ${issuerPartyId}")
 giroEmisor = giroOutMap.description
+
+// stop before service calls once validation has failed
+if (ec.message.hasError()) return
 
 // Recuperación del código SII de DTE -->
 tipoDteMap = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]).call()
@@ -263,6 +271,8 @@ if (tipoDte in ['33', '46', '43']) {
     referenciaList = refMap.referenciaList
     totalDescuentos = detMap.totalDescuentos
     tasaIva = null
+    // stop before service call once validation (totalNeto check above) has failed
+    if (ec.message.hasError()) return
     ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInfoServices.get#CurrencyUomMap").call())
     if (detMap.originCurrencyUomId) {
         currencyUomId = detMap.originCurrencyUomId
@@ -469,6 +479,8 @@ if (tipoDte in ['33', '46', '43']) {
     // Guía de Despacho Electrónica
     ec.service.sync().name("mchile.sii.dte.DteInternalServices.validate#GuiaDespachoTraslado")
         .parameters([indTrasladoEnumId: indTrasladoEnumId, invoiceId: invoiceId]).call()
+    // stop before service call once validate#GuiaDespachoTraslado has registered an error
+    if (ec.message.hasError()) return
     indicadorTraslado = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: indTrasladoEnumId, enumTypeId: 'IndTraslado']).call().siiCode
     // TipoDespacho es opcional para traslado interno (IndTraslado-5): no hay despacho a un cliente,
     // y el SII rechaza la combinación con indicadores que no corresponden.
@@ -476,6 +488,10 @@ if (tipoDte in ['33', '46', '43']) {
         ec.message.addError("No tipoDespachoEnumId for tipoDte 52 (Guía de Despacho)")
     if (tipoDespachoEnumId != null)
         tipoDespacho = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId: tipoDespachoEnumId, enumTypeId: 'TipoDespacho']).call().siiCode
+
+    // stop here once the missing-tipoDespachoEnumId check above has failed, so folio/CAF
+    // reservation further down never runs against ec.message in error state
+    if (ec.message.hasError()) return
 
     // TODO: Si la referencia es tipo fe de erratas, Monto Item puede ser 0
     originalReferenciaList = referenciaList

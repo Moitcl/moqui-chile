@@ -110,4 +110,35 @@ class PartyIdByRutHierarchyResolutionTests extends Specification {
         ec.message.hasError()
         ec.message.errorsString.contains("Más de un sujeto con mismo rut")
     }
+
+    // Regression guard for ticket #107160: MOIT's real RUT and a test fixture's RUT must resolve
+    // unambiguously to their own, distinct parties, even when both exist in the same database.
+    // Self-contained (doesn't depend on which -Ptypes are loaded), like the fixture above.
+    static final String REAL_ORG_RUT = "76514104-4"
+    // Not TEST-DTE-ORG's own seeded RUT (99999999-9): moquichile-test data loads alongside this
+    // self-contained fixture, so reusing that value here would collide with the real seed row
+    // instead of testing an independent one. Also not any of the repdigit RUTs (11111111-1 ..
+    // 99999999-9): several other MoquiChile Spock specs (e.g. DteGenerationRoundingTests) use
+    // them as a rutReceptor and commit their transaction in cleanup() instead of rolling back, so
+    // a repdigit value can collide across test runs depending on class execution order.
+    // 90123456-6 is mod-11 verified and grepped clean across MoquiChile's data/ and src/test/.
+    static final String FAKE_TEST_RUT = "90123456-6"
+
+    def "realOrgRutIsNotConfusedWithAnUnrelatedTestPartysRut"() {
+        given: "a real-org-like party carrying MOIT's own RUT, and an unrelated test-fixture-like party carrying a distinct fake test RUT"
+        org("PIRHT_REAL_ORG", "_NA_")
+        org("PIRHT_TEST_FIXTURE", "_NA_")
+        rut("PIRHT_REAL_ORG", REAL_ORG_RUT)
+        rut("PIRHT_TEST_FIXTURE", FAKE_TEST_RUT)
+
+        when: "each RUT is resolved independently"
+        Map realOrgResult = resolve(REAL_ORG_RUT)
+        Map testFixtureResult = resolve(FAKE_TEST_RUT)
+
+        then: "each resolves cleanly to its own party, with no error and no cross-confusion"
+        !ec.message.hasError()
+        realOrgResult.partyId == "PIRHT_REAL_ORG"
+        testFixtureResult.partyId == "PIRHT_TEST_FIXTURE"
+        realOrgResult.partyId != testFixtureResult.partyId
+    }
 }
