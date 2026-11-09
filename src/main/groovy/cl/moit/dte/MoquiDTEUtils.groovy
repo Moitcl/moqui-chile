@@ -87,7 +87,7 @@ class MoquiDTEUtils {
 
     // Maps a quantityUomId to the abbreviation SII expects in UnmdItem/Subcantidad text (same
     // mapping already used inline below for the main item uom).
-    private static String resolveSiiUomAbbrev(String quantityUomId) {
+    public static String resolveSiiUomAbbrev(String quantityUomId) {
         if (!quantityUomId) return null
         switch (quantityUomId) {
             case 'OTH_ea': return "UN"
@@ -421,16 +421,18 @@ class MoquiDTEUtils {
                 else
                     detailMap.priceItem = priceItem
             }
-            // ASSUMPTION (flagged for Jens to verify against the Res. 154 field mapping): DTE_v10.xsd
-            // has no dedicated per-line weight/volume tag. QtyRef/UnmdRef ("Cantidad/Unidad de Medida
-            // de Referencia", already read by generaFactura.groovy from cantidadUnidadReferencia/
-            // unidadMedidaReferencia, no groovy change needed) is the closest schema fit: an
-            // alternate-unit quantity for the same line, which is how Chilean DTEs already express a
-            // per-unit item's weight (e.g. variable-weight products sold by unit).
-            if (detailType == "ShipmentItem" && detailEntry.pesoVolumen != null) {
+            // QtyRef/UnmdRef carry the line's reference weight/volume, distinct from UnmdItem.
+            // Source is ShipmentItem.pesoVolumen/pesoVolumenUomId, or a caller-supplied
+            // pesoVolumen + unidadMedidaReferencia (already-resolved SII abbreviation).
+            if (detailEntry.pesoVolumen != null) {
                 detailMap.cantidadUnidadReferencia = detailEntry.pesoVolumen as BigDecimal
                 String pesoVolumenUomAbbrev = resolveSiiUomAbbrev(detailEntry.pesoVolumenUomId as String)
-                if (pesoVolumenUomAbbrev) detailMap.unidadMedidaReferencia = pesoVolumenUomAbbrev
+                String referenciaUom = pesoVolumenUomAbbrev ?: detailEntry.unidadMedidaReferencia as String
+                if (referenciaUom) {
+                    if (referenciaUom.length() > 4)
+                        referenciaUom = referenciaUom.substring(0, 4)
+                    detailMap.unidadMedidaReferencia = referenciaUom
+                }
             }
 
 
