@@ -36,6 +36,9 @@
     <xsl:param name="paperWidthMm" select="80"/>
     <xsl:param name="tedSvgDataUri" select="''"/>
     <xsl:param name="sitioConsultaBoleta" select="''"/>
+    <xsl:param name="hasPartyDteParams" select="'N'"/>
+    <xsl:param name="direccionCasaMatriz" select="''"/>
+    <xsl:param name="comunaCasaMatriz" select="''"/>
 
     <xsl:output method="xml" version="1.0" omit-xml-declaration="no" indent="yes" encoding="UTF-8"/>
 
@@ -328,6 +331,20 @@
                     <xsl:otherwise>0</xsl:otherwise>
                 </xsl:choose>
             </xsl:variable>
+            <!-- Extra roll height for the real Casa Matriz line (PartyDteParams-backed): the
+                 additionalLinesCountContainer above already reserves one DirOrigen-sized line for the
+                 Emisor block's Casa Matriz/Sucursal line; when hasPartyDteParams='Y' that line now
+                 prints direccionCasaMatriz (which can be a different length) and, when there's no
+                 Transporte and DirOrigen is present, an extra Sucursal line prints DirOrigen itself —
+                 so the direccionCasaMatriz text needs its own allocation on top of that. -->
+            <xsl:variable name="casaMatrizExtraHeight">
+                <xsl:choose>
+                    <xsl:when test="$hasPartyDteParams = 'Y'">
+                        <xsl:value-of select="ceiling(string-length($direccionCasaMatriz) div $charsPerLine) * 4"/>
+                    </xsl:when>
+                    <xsl:otherwise>0</xsl:otherwise>
+                </xsl:choose>
+            </xsl:variable>
             <!-- Estimated roll height (heuristic; keep a small safety margin — under-sizing CLIPS the roll,
                  over-sizing only leaves a blank tail). Per-item / per-line terms are calibrated so a long
                  DTE still fits; the fixed base is what dominates (and over-sized) short receipts.
@@ -345,7 +362,7 @@
                  - Cuenta bancaria text: calculated separately
                  - Datos del Transporte: 7mm title + 4mm per present field, 0 when Transporte is absent
             -->
-            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight + $sitioConsultaBoletaHeight + $transporteHeight"/>
+            <xsl:variable name="estimatedHeightMm" select="100 + $logoHeight + $cedibleSpace + $baseDocumentosReferencia + ($itemCount * 10) + ($itemNameAdditionalLines * 4) + ($itemAdditionalLinesCount * 4) + ($additionalOptionalLinesCount * 4) + ($additionalLinesCount * 4) + ($commentAfterDetalleLineCount * 4 + 3) + ($datosReceptorLineCount * 4) + (($referencesCount * 2) * 4) + $textoCuentaBancariaHeight + $nfBoxHeight + $pagoTotalsHeight + $sitioConsultaBoletaHeight + $casaMatrizExtraHeight + $transporteHeight"/>
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="simple" margin-top="5mm" margin-bottom="5mm">
                     <xsl:attribute name="page-height"><xsl:value-of select="$estimatedHeightMm"/>mm</xsl:attribute>
@@ -704,15 +721,32 @@
         <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
             <fo:inline font-weight="bold">Giro</fo:inline>: <xsl:value-of select="siidte:GiroEmis | GiroEmis | siidte:GiroEmisor | GiroEmisor"/>
         </fo:block>
-            <!-- Dirección Casa Matriz: suppressed when there's a Transporte (Guía de Despacho dispatch
-                 origin), since DirOrigen/CmnaOrigen then represent the shipment's dispatch origin, not
-                 the issuer's Casa Matriz address (SII dual-purpose field; see
+            <!-- Dirección Casa Matriz: when the emisor has PartyDteParams (internal issuer), the real
+                 registered Casa Matriz always prints and DirOrigen/CmnaOrigen (if present and there's
+                 no Transporte) print as a separate Sucursal line instead. Otherwise (external/XML-only
+                 issuer) DirOrigen/CmnaOrigen is suppressed when there's a Transporte, since it then
+                 represents the shipment's dispatch origin, not the issuer's Casa Matriz address (SII
+                 dual-purpose field; see
                  .agent-os/patterns/moquichile-dte-dirorigen-dual-purpose-representacion-impresa.md). -->
-        <xsl:if test="not(../siidte:Transporte | ../Transporte)">
-            <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
-                <fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
-            </fo:block>
-        </xsl:if>
+        <xsl:choose>
+            <xsl:when test="$hasPartyDteParams = 'Y' and normalize-space($direccionCasaMatriz) != ''">
+                <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                    <fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="$direccionCasaMatriz"/>, <xsl:value-of select="$comunaCasaMatriz"/>
+                </fo:block>
+                <xsl:if test="not(../siidte:Transporte | ../Transporte) and (siidte:DirOrigen | DirOrigen)
+                              and not(normalize-space(siidte:DirOrigen | DirOrigen) = normalize-space($direccionCasaMatriz)
+                                      and normalize-space(siidte:CmnaOrigen | CmnaOrigen) = normalize-space($comunaCasaMatriz))">
+                    <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                        <fo:inline font-weight="bold">Sucursal</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+                    </fo:block>
+                </xsl:if>
+            </xsl:when>
+            <xsl:when test="not(../siidte:Transporte | ../Transporte)">
+                <fo:block font-size="8pt" margin-top="1mm" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
+                    <fo:inline font-weight="bold">Casa Matriz</fo:inline>: <xsl:value-of select="siidte:DirOrigen | DirOrigen"/>, <xsl:value-of select="siidte:CmnaOrigen | CmnaOrigen"/>
+                </fo:block>
+            </xsl:when>
+        </xsl:choose>
             <!-- Dirección Sucursal -->
         <xsl:if test="siidte:Sucursal | Sucursal">
             <fo:block font-weight="bold" margin-top="1mm" font-size="8pt" font-family="Helvetica, Arial, sans-serif" language="es" hyphenate="true" color="black" text-align="left" max-width="100%">
