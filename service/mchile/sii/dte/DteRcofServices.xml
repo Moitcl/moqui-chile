@@ -75,6 +75,22 @@ along with this software (see the LICENSE.md file). If not, see
                 fechaFin = new Timestamp(cal.timeInMillis)
             </script>
 
+            <!-- Para NC (61): sólo deben contarse en este RCOF de boletas las que anulan/corrigen
+                 una boleta (39) o boleta exenta (41); una NC que referencia una Factura (33) pertenece
+                 al Libro de Ventas, no a este resumen. Se calcula aquí el set de fiscalTaxDocumentId de
+                 NC que referencian boleta/boleta exenta, reutilizable por quien filtre rangosFoliosUtilizados
+                 /rangosFoliosAnulados (esos dos entity-find más abajo aún NO aplican este filtro). -->
+            <set field="ncBoletaReferenceFiscalTaxDocumentIds" type="List"/>
+            <if condition="fiscalTaxDocumentTypeEnumId == 'Ftdt-61'">
+                <entity-find entity-name="mchile.dte.FiscalTaxDocumentAndReferencia" list="ncBoletaReferenceList" distinct="true">
+                    <econdition field-name="fiscalTaxDocumentTypeEnumId" value="Ftdt-61"/>
+                    <econdition field-name="issuerPartyId" from="organizationPartyId"/>
+                    <econdition field-name="referenceFiscalTaxDocumentTypeEnumId" operator="in" value="Ftdt-39,Ftdt-41"/>
+                    <select-field field-name="fiscalTaxDocumentId"/>
+                </entity-find>
+                <script>ncBoletaReferenceFiscalTaxDocumentIds = ncBoletaReferenceList*.fiscalTaxDocumentId</script>
+            </if>
+
             <entity-find entity-name="mchile.dte.FiscalTaxDocumentAndAttributes" list="dteList">
                 <econdition field-name="fiscalTaxDocumentTypeEnumId" from="fiscalTaxDocumentTypeEnumId"/>
                 <econdition field-name="statusId" operator="in" value="Ftd-Issued,Ftd-Cancelled"/>
@@ -86,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="date" operator="greater-equals" from="fechaInicio"/>
                 <econdition field-name="date" operator="less" from="fechaFin"/>
                 <econdition field-name="fiscalTaxDocumentId" operator="not-in" from="excludeFiscalTaxDocumentIds" ignore="!excludeFiscalTaxDocumentIds"/>
+                <econdition field-name="fiscalTaxDocumentId" operator="in" from="ncBoletaReferenceFiscalTaxDocumentIds" ignore="fiscalTaxDocumentTypeEnumId != 'Ftdt-61'"/>
                 <order-by field-name="fiscalTaxDocumentId"/>
             </entity-find>
 
@@ -133,6 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="date" operator="greater-equals" from="fechaInicio"/>
                 <econdition field-name="date" operator="less-equals" from="fechaFin"/>
                 <econdition field-name="fiscalTaxDocumentId" operator="not-in" from="excludeFiscalTaxDocumentIds" ignore="!excludeFiscalTaxDocumentIds"/>
+                <econdition field-name="fiscalTaxDocumentId" operator="in" from="ncBoletaReferenceFiscalTaxDocumentIds" ignore="fiscalTaxDocumentTypeEnumId != 'Ftdt-61'"/>
                 <order-by field-name="fiscalTaxDocumentId"/>
             </entity-find>
             <script>
