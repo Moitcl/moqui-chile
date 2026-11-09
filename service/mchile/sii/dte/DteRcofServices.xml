@@ -106,29 +106,23 @@ along with this software (see the LICENSE.md file). If not, see
                 <order-by field-name="fiscalTaxDocumentId"/>
             </entity-find>
 
-
+            <!-- Amounts are computed at the aggregate (totalAfecto), not summed per-document rounded
+                 montoNeto/montoIVARecuperable: SII's RVD rule (ConsumoFolio_v10.xsd / Formato RVD v2.0 §2.2)
+                 requires MntIva == MntNeto * TasaIVA at the resumen level, which per-document rounding can
+                 violate even though each individual document is internally consistent. -->
+            <set field="totalAfecto" from="BigDecimal.ZERO"/>
             <iterate list="dteList" entry="dteEv">
-                <!--log level="warn" message="Atributos encontrados: $dteEv.fiscalTaxDocumentId, Monto Neto: $dteEv.montoNeto, monto IVA: $dteEv.montoIVARecuperable, tipo: $dteEv.statusId"/-->
                 <if condition="!dteEv.statusId.equals('Ftd-Cancelled')">
                     <then>
                         <script>
-                            if (dteEv.montoNeto != null) {
-                                long montoNeto = (long) dteEv.montoNeto
-                                totalMontoNeto = totalMontoNeto + montoNeto
-                            }
-                            if (dteEv.montoIVARecuperable != null) {
-                                long montoIva = (long) dteEv.montoIVARecuperable
-                                totalMontoIva = totalMontoIva + montoIva
-                            }
-                            if (dteEv.montoExento != null) {
-                                long montoExento = (long) dteEv.montoExento
-                                totalMontoExento = totalMontoExento + montoExento
-                            }
+                            BigDecimal docAmount = (dteEv.amount != null) ? dteEv.amount : BigDecimal.ZERO
+                            BigDecimal docMontoExento = (dteEv.montoExento != null) ? dteEv.montoExento : BigDecimal.ZERO
+                            totalAfecto = totalAfecto + (docAmount - docMontoExento)
+                            totalMontoExento = totalMontoExento + docMontoExento
                             cantDocEmitidos = cantDocEmitidos + 1
                         </script>
                     </then>
                     <else><!-- Documento cancelado -->
-                        <!--log message="DTE Cancelada" level="warn"/-->
                         <script>
                             cantFoliosAnulados = cantFoliosAnulados + 1
                         </script>
@@ -136,7 +130,15 @@ along with this software (see the LICENSE.md file). If not, see
                 </if>
             </iterate>
             <set field="cantDocUtilizados" from="cantFoliosAnulados + cantDocEmitidos"/>
-            <set field="totalMontoTotal" from="totalMontoNeto + totalMontoExento + totalMontoIva"/>
+            <script>
+                import java.math.RoundingMode
+                BigDecimal tasa = new BigDecimal(tasaIva.toString())
+                BigDecimal divisor = BigDecimal.ONE.add(tasa.divide(new BigDecimal(100)))
+                totalMontoNeto = totalAfecto.divide(divisor, 0, RoundingMode.HALF_UP)
+                totalMontoIva = totalAfecto.setScale(0, RoundingMode.HALF_UP).subtract(totalMontoNeto)
+                totalMontoExento = new BigDecimal(totalMontoExento.toString()).setScale(0, RoundingMode.HALF_UP)
+                totalMontoTotal = totalMontoNeto.add(totalMontoIva).add(totalMontoExento)
+            </script>
 
             <!-- TODO: Consulta para ver todos los folios usados -->
             <entity-find entity-name="mchile.dte.FiscalTaxDocumentAndAttributes" list="dteList">

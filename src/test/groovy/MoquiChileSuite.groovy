@@ -49,6 +49,7 @@ import org.moqui.Moqui
     DTE.DtePdfGenericTemplateSpec.class,                 // Received-DTE PDF generation via neutral generic templates (regression guard)
     DTE.DtePdfMultiPageSpec.class,                       // carta multi-page pagination + continuo sizing regression (ticket 103372)
     DTE.CasaMatrizRealTests.class,                       // Ticket 107730: load#DteConfig Casa Matriz fallback/precedence/inheritance, check#IssuerDteReadiness regression, DirOrigenToCasaMatrizBatch migration (incl. multi-batch keyset-cursor pagination), update#PartyDteParameters persistence
+    DTE.DteRcofResumenTests.class,                       // Ticket 107743: get#ResumenRcof computes Resumen amounts at the AGGREGATE (SII RVD "MntIva = MntNeto x TasaIVA"), not as a sum of per-document rounded amounts; SII Set de Pruebas 5-boleta sample + all-exento + cancelled-folio-in-range cases
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
