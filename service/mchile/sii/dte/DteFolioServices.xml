@@ -1204,9 +1204,13 @@ along with this software (see the LICENSE.md file). If not, see
             CVC flow: submits the full requested range first, and on SII's generic "al menos un folio...ha
             sido recepcionado" rejection, falls back to resubmitting one folio at a time so the ambiguity
             is resolved locally. A folio SII confirms voided moves Ftd-NotIssued -&gt; Ftd-Cancelled
-            locally; a folio SII reports as already used/recepcionado moves to Ftd-LocallyUnknown (only
+            locally; a folio with no local record at all (its CAF was never loaded locally, e.g. during DTE
+            certification) is just as safe to void as Ftd-NotIssued, and once SII confirms the void a local
+            placeholder row is created directly in Ftd-Cancelled so a future CAF reload does not treat it as
+            issuable. A folio SII reports as already used/recepcionado moves to Ftd-LocallyUnknown (only
             when that StatusFlowTransition edge is defined — see the warning logged otherwise, and the
-            handback note about the missing seed row).</description>
+            handback note about the missing seed row); with no local record, there is nothing to transition
+            and the folio is simply reported YaUtilizado.</description>
         <in-parameters>
             <parameter name="partyId" required="true"/>
             <parameter name="cafRangeFields" type="Map" required="true">
@@ -1262,9 +1266,11 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="issuerPartyIdValue" from="salidaRut.rutSinFormato"/>
 
             <!-- Pre-flight: read local status for every folio in range BEFORE touching SII. Anulación is
-                 irreversible at SII, so a folio that is not locally Ftd-NotIssued/Ftd-Cancelled must block
-                 the whole call rather than risk voiding something SII could still send/validate
-                 (e.g. Ftd-Issued-but-not-yet-sent, or Ftd-Blocked). -->
+                 irreversible at SII, so a folio that IS locally registered but in a status other than
+                 Ftd-NotIssued/Ftd-Cancelled must block the whole call rather than risk voiding something
+                 SII could still send/validate (e.g. Ftd-Issued-but-not-yet-sent, or Ftd-Blocked). A folio
+                 with NO local record at all was never issued/used locally (its CAF was never loaded, e.g.
+                 during DTE certification) and is treated the same as Ftd-NotIssued — it does not block. -->
             <entity-find entity-name="mchile.dte.FiscalTaxDocument" list="localFtdList">
                 <econdition field-name="issuerPartyIdValue"/>
                 <econdition field-name="fiscalTaxDocumentTypeEnumId"/>
@@ -1290,10 +1296,9 @@ along with this software (see the LICENSE.md file). If not, see
                     if (st == null) missingFolioList.add(f)
                     else if (st != 'Ftd-NotIssued' && st != 'Ftd-Cancelled') invalidStatusFolioList.add("${f} (${st})".toString())
                 }
+                if (missingFolioList) ec.logger.info("anular#Folios: folio(s) with no local FiscalTaxDocument row, " +
+                        "treated as Ftd-NotIssued (never issued/used locally): ${missingFolioList}")
             ]]></script>
-            <if condition="missingFolioList">
-                <return error="true" message="Folio(s) sin registro local, no se puede verificar su estado: ${missingFolioList}"/>
-            </if>
             <if condition="invalidStatusFolioList">
                 <return error="true" message="Folio(s) en un estado distinto a Ftd-NotIssued/Ftd-Cancelled, no se pueden anular: ${invalidStatusFolioList}"/>
             </if>
@@ -1327,6 +1332,28 @@ along with this software (see the LICENSE.md file). If not, see
 
                 String motivoNormalized = motivo.trim().toUpperCase()
                 String motivoEncoded = URLEncoder.encode(motivoNormalized, "ISO-8859-1")
+
+                // Applies statusId to a folio once SII has confirmed the void: updates the existing local
+                // row when one exists, or creates a placeholder row (same field set/id convention as
+                // load#CafInternal's placeholder-row creation) when the folio has no local record at all —
+                // e.g. its CAF was never loaded locally, as happens during DTE certification. Creating the
+                // row directly in the target status means a later CAF reload will not treat the folio as
+                // issuable again.
+                Closure applyFolioStatus = { int f, String statusId ->
+                    if (localFtdIdByFolio[f]) {
+                        ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                .parameters([fiscalTaxDocumentId: localFtdIdByFolio[f], statusId: statusId])
+                                .requireNewTransaction(true).call()
+                    } else {
+                        String newFtdId = "${codDocto}-${salidaRut.rutSinDv}-${f}".toString()
+                        ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
+                                .parameters([fiscalTaxDocumentId: newFtdId, fiscalTaxDocumentTypeEnumId: fiscalTaxDocumentTypeEnumId,
+                                             fiscalTaxDocumentNumber: f, issuerPartyId: partyId, issuerPartyIdTypeEnumId: 'PtidNationalTaxId',
+                                             issuerPartyIdValue: issuerPartyIdValue, statusId: statusId,
+                                             sentAuthStatusId: 'Ftd-NotSentAuth', sentRecStatusId: 'Ftd-NotSentRec'])
+                                .requireNewTransaction(true).call()
+                    }
+                }
 
                 // Posts cafRangeFields (the af_anular2 row identifying the CAF) to af_anular3, then the
                 // editable FOLIO_INI_A/FOLIO_FIN_A/MOTIVO plus the hidden identity fields echoed back by
@@ -1384,9 +1411,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                     if (classification == 'success' || classification == 'already-cancelled') {
                         pendingFolioList.each { f ->
-                            ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
-                                    .parameters([fiscalTaxDocumentId: localFtdIdByFolio[f], statusId: 'Ftd-Cancelled'])
-                                    .requireNewTransaction(true).call()
+                            applyFolioStatus(f, 'Ftd-Cancelled')
                             folioResultList.add([folio: f, resultado: 'Anulado'])
                         }
                     } else if (classification == 'ambiguous' || classification == 'rejected') {
@@ -1412,9 +1437,7 @@ along with this software (see the LICENSE.md file). If not, see
                             }
                             String singleClassification = classifyResponse(singleResponse)
                             if (singleClassification == 'success' || singleClassification == 'already-cancelled') {
-                                ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
-                                        .parameters([fiscalTaxDocumentId: localFtdIdByFolio[folio], statusId: 'Ftd-Cancelled'])
-                                        .requireNewTransaction(true).call()
+                                applyFolioStatus(folio, 'Ftd-Cancelled')
                                 folioResultList.add([folio: folio, resultado: 'Anulado'])
                             } else if (singleClassification == 'rejected') {
                                 // Ftd-NotIssued -> Ftd-LocallyUnknown is NOT yet a defined StatusFlowTransition
@@ -1423,20 +1446,25 @@ along with this software (see the LICENSE.md file). If not, see
                                 // StatusFlowTransition graph (EntityAutoServiceRunner.checkStatus) and would throw
                                 // if called for an undefined edge, so guard with a runtime lookup rather than
                                 // letting the whole fallback loop fail. See handback note re: seeding that edge.
-                                def edge = ec.entity.find("moqui.basic.StatusFlowTransition")
-                                        .condition("statusFlowId", "Default")
-                                        .condition("statusId", "Ftd-NotIssued")
-                                        .condition("toStatusId", "Ftd-LocallyUnknown").disableAuthz().one()
-                                if (edge != null) {
-                                    ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
-                                            .parameters([fiscalTaxDocumentId: localFtdIdByFolio[folio], statusId: 'Ftd-LocallyUnknown'])
-                                            .requireNewTransaction(true).call()
-                                } else {
-                                    ec.logger.warn("anular#Folios: folio ${folio} rejected by SII as ya recepcionado, but the " +
-                                            "Ftd-NotIssued -> Ftd-LocallyUnknown StatusFlowTransition edge is not defined — " +
-                                            "local statusId left at Ftd-NotIssued. Add " +
-                                            "<moqui.basic.StatusFlowTransition statusFlowId=\"Default\" statusId=\"Ftd-NotIssued\" " +
-                                            "toStatusId=\"Ftd-LocallyUnknown\"/> to entity/DteEntities.xml.")
+                                // A folio with no local row at all has nothing to transition — there is no
+                                // established convention for creating a row directly in Ftd-LocallyUnknown, so
+                                // it is simply reported YaUtilizado without touching the entity.
+                                if (localFtdIdByFolio[folio]) {
+                                    def edge = ec.entity.find("moqui.basic.StatusFlowTransition")
+                                            .condition("statusFlowId", "Default")
+                                            .condition("statusId", "Ftd-NotIssued")
+                                            .condition("toStatusId", "Ftd-LocallyUnknown").disableAuthz().one()
+                                    if (edge != null) {
+                                        ec.service.sync().name("update#mchile.dte.FiscalTaxDocument")
+                                                .parameters([fiscalTaxDocumentId: localFtdIdByFolio[folio], statusId: 'Ftd-LocallyUnknown'])
+                                                .requireNewTransaction(true).call()
+                                    } else {
+                                        ec.logger.warn("anular#Folios: folio ${folio} rejected by SII as ya recepcionado, but the " +
+                                                "Ftd-NotIssued -> Ftd-LocallyUnknown StatusFlowTransition edge is not defined — " +
+                                                "local statusId left at Ftd-NotIssued. Add " +
+                                                "<moqui.basic.StatusFlowTransition statusFlowId=\"Default\" statusId=\"Ftd-NotIssued\" " +
+                                                "toStatusId=\"Ftd-LocallyUnknown\"/> to entity/DteEntities.xml.")
+                                    }
                                 }
                                 folioResultList.add([folio: folio, resultado: 'YaUtilizado'])
                             } else {

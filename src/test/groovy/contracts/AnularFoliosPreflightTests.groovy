@@ -43,6 +43,10 @@ import spock.lang.Specification
  *                                    siiAccessLogMap is even set and before SiiAuthenticator is touched),
  *                                    so zero SiiAccessLog rows are written for the call — a real,
  *                                    structurally-guaranteed assertion, not a brittle one.
+ *  6. missingFolioDoesNotBlock    — a folio with no local FiscalTaxDocument row at all does not abort
+ *                                    the call (treated the same as Ftd-NotIssued); a folio that IS
+ *                                    locally registered but in an invalid status still aborts the whole
+ *                                    call, in the same range.
  *
  * FIXTURE NOTE
  * ------------
@@ -62,7 +66,8 @@ class AnularFoliosPreflightTests extends Specification {
     @Shared String RUTMM_PARTY = "TEST_ANF_RUTMM"   // rutEmpMismatch
     @Shared String ABORT_PARTY = "TEST_ANF_ABORT"   // localStatusAbortsWithZeroSideEffects
     @Shared String IDEMP_PARTY = "TEST_ANF_IDEMP"   // idempotentShortCircuitNoSiiContact
-    @Shared List<String> ALL_TEST_PARTY_IDS = [RUTMM_PARTY, ABORT_PARTY, IDEMP_PARTY]
+    @Shared String MISSING_PARTY = "TEST_ANF_MISSING"   // missingFolioNoLongerBlocks
+    @Shared List<String> ALL_TEST_PARTY_IDS = [RUTMM_PARTY, ABORT_PARTY, IDEMP_PARTY, MISSING_PARTY]
 
     def setupSpec() {
         ec = Moqui.getExecutionContext()
@@ -407,5 +412,53 @@ class AnularFoliosPreflightTests extends Specification {
                     .condition("issuerPartyId", IDEMP_PARTY).condition("fiscalTaxDocumentNumber", folioNum).one()
             assert ftd.statusId == 'Ftd-Cancelled'
         }
+    }
+
+    // ========================================
+    // 6 — missingFolioDoesNotBlock
+    // ========================================
+
+    def "009 - a folio with no local record does not block the call; an invalid-status folio still does"() {
+        given: "3 fixture folios: one Ftd-NotIssued, one genuinely invalid (Ftd-Issued), one with no local row at all"
+        def issuer = createIssuer(MISSING_PARTY, '83456789')
+        storeFtd(MISSING_PARTY, issuer.fullRut as String, 301, 'Ftd-NotIssued')
+        storeFtd(MISSING_PARTY, issuer.fullRut as String, 302, 'Ftd-Issued')   // must still block the whole call
+        // folio 303 deliberately has no FiscalTaxDocument row at all -- "no local record"
+        def caf = cafRangeFields(issuer, 301, 303)
+        // Commit the fixture and start a fresh transaction: anular#Folios' expected abort marks the
+        // ambient transaction rollback-only (standard Moqui service-error behavior), which would make the
+        // "and:" verification reads below fail with "Cannot get connection, transaction not in operable
+        // status" if they shared that transaction. Mirrors test 007.
+        ec.transaction.commit()
+        ec.transaction.begin(null)
+
+        when: "anular#Folios is called for the full 301-303 range with a valid motivo"
+        ec.service.sync().name("mchile.sii.dte.DteFolioServices.anular#Folios")
+                .parameters([partyId: MISSING_PARTY, cafRangeFields: caf,
+                             folioInicial: 301, folioFinal: 303, motivo: 'Error de digitación']).call()
+        // The expected abort just marked THIS transaction rollback-only too; start a fresh one for the
+        // verification reads below (ec.message state is session-scoped and survives this).
+        ec.transaction.rollback("expected anular#Folios abort", null)
+        ec.transaction.begin(null)
+
+        then: "the call aborts with the invalid-status message, naming the genuinely invalid folio only"
+        ec.message.hasError()
+        ec.message.getErrorsString().contains('en un estado distinto a Ftd-NotIssued/Ftd-Cancelled')
+        ec.message.getErrorsString().contains('302')
+        !ec.message.getErrorsString().contains('303')
+
+        and: "a folio with no local record does not trigger a 'sin registro local' rejection"
+        !ec.message.getErrorsString().contains('sin registro local')
+
+        and: "NONE of the fixture rows' statusId changed, and no placeholder row was created for the missing folio"
+        def after301 = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                .condition("issuerPartyId", MISSING_PARTY).condition("fiscalTaxDocumentNumber", 301).one()
+        def after302 = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                .condition("issuerPartyId", MISSING_PARTY).condition("fiscalTaxDocumentNumber", 302).one()
+        def after303 = ec.entity.find("mchile.dte.FiscalTaxDocument")
+                .condition("issuerPartyId", MISSING_PARTY).condition("fiscalTaxDocumentNumber", 303).one()
+        after301.statusId == 'Ftd-NotIssued'
+        after302.statusId == 'Ftd-Issued'
+        after303 == null
     }
 }
