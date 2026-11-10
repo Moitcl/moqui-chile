@@ -167,7 +167,8 @@ class FiscalTaxDocumentIssuedStatusContractTests extends Specification {
         ec.artifactExecution.disableEntityEca()
         String ftdId = 'TEST-FTD-ANULADO1'
         String issuerPartyId = 'TEST-ISSUER-ANULADO1'
-        String issuerPartyIdValue = '99999999-9'
+        // distinct from TEST-DTE-ORG's seeded RUT; its Ftdt-33 folios 1..100 are seed-reserved
+        String issuerPartyIdValue = '90123456-6'
         String fiscalTaxDocumentTypeEnumId = 'Ftdt-33'
         ec.service.sync().name("create#mchile.dte.FiscalTaxDocument")
                 .parameters([fiscalTaxDocumentId: ftdId, fiscalTaxDocumentTypeEnumId: fiscalTaxDocumentTypeEnumId,

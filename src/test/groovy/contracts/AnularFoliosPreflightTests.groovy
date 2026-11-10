@@ -381,7 +381,11 @@ class AnularFoliosPreflightTests extends Specification {
 
     def "008 - a range already fully Ftd-Cancelled short-circuits with zero SII contact"() {
         given: "3 fixture folios, ALL already Ftd-Cancelled (e.g. from an earlier, completed anular#Folios run)"
-        def issuer = createIssuer(IDEMP_PARTY, '99999999')
+        // Not '99999999': that matches TEST-DTE-ORG's own seeded RUT (99999999-9, TestDteData.xml),
+        // so createIssuer's PartyIdentification create collides with the check#Rut EECA's duplicate-RUT
+        // guard and leaves the transaction rollback-only -- same root cause as the sibling fix in
+        // FiscalTaxDocumentIssuedStatusContractTests (107763).
+        def issuer = createIssuer(IDEMP_PARTY, '84567890')
         storeFtd(IDEMP_PARTY, issuer.fullRut as String, 201, 'Ftd-Cancelled')
         storeFtd(IDEMP_PARTY, issuer.fullRut as String, 202, 'Ftd-Cancelled')
         storeFtd(IDEMP_PARTY, issuer.fullRut as String, 203, 'Ftd-Cancelled')
