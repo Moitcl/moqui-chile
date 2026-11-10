@@ -68,7 +68,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <date-filter valid-date="timestamp"/>
                 <order-by field-name="-fromDate"/>
             </entity-find>
-            <if condition="!foundRate">
+            <!-- Test-only kill switch (ticket #107773): a Spock spec that needs to exercise the
+                 "rate genuinely unresolvable" path deterministically sets
+                 ec.context.getSharedMap().mchileSkipUpstreamFetch = true around its call (the shared
+                 map, NOT a plain context var: InlineServiceRunner isolates every nested service call's
+                 context with pushContext(), so a plain context var set by the caller is invisible here
+                 - the shared map is the one thing that survives that isolation). Production callers
+                 never set this, so the live-upstream fallback below is unchanged there. -->
+            <if condition="!foundRate &amp;&amp; !(ec.context.getSharedMap().mchileSkipUpstreamFetch == true)">
                 <log message="No exchangeRate found, trying upstream"/>
                 <script>
                     Calendar cal = Calendar.instance
@@ -118,8 +125,10 @@ along with this software (see the LICENSE.md file). If not, see
                         priorCal.add(Calendar.MILLISECOND, -1)
                         priorThruDate = new Timestamp(priorCal.time.time)
                     </script>
-                    <service-call name="mchile.CurrencyServices.fetch#ExchangerateValues" in-map="[fromCurrencyUomId:fromCurrencyUomId, exchangerateTypeEnumId:exchangerateTypeEnumId,
-                                    fromDate:priorFromDate, thruDate:priorThruDate]" ignore-error="true"/>
+                    <if condition="!(ec.context.getSharedMap().mchileSkipUpstreamFetch == true)">
+                        <service-call name="mchile.CurrencyServices.fetch#ExchangerateValues" in-map="[fromCurrencyUomId:fromCurrencyUomId, exchangerateTypeEnumId:exchangerateTypeEnumId,
+                                        fromDate:priorFromDate, thruDate:priorThruDate]" ignore-error="true"/>
+                    </if>
                     <entity-find entity-name="mchile.currency.Exchangerate" list="foundRate">
                         <econdition field-name="fromCurrencyUomId"/>
                         <econdition field-name="toCurrencyUomId"/>
