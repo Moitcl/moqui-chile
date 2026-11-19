@@ -1147,10 +1147,29 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="!dteParams.codigosActividadEconomica"><script>errorMessages.add("Faltan códigos de Actividad Económica")</script></if>
             </else></if>
 
-            <!-- Giro (required for Boletas and Facturas) -->
-            <service-call name="mchile.sii.dte.DteInternalServices.get#GiroPrimario"
-                          in-map="[partyId:partyId, failIfNotFound:false]" out-map="giroOut"/>
-            <if condition="!giroOut?.giroId"><script>errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")</script></if>
+            <!-- Giro (required for Boletas and Facturas). Inheritance-aware: a sub-unit without its own
+                 mchile.dte.PartyGiro row inherits the parent org's giro via PrtOrgRollup — mirrors the
+                 PostalTax walk-up below. get#GiroPrimario itself is NOT inheritance-aware (many unrelated
+                 callers depend on its exact current behavior); the walk-up lives only here. -->
+            <script><![CDATA[
+                def giroPid = partyId
+                boolean hasGiro = false
+                int giroDepth = 0
+                while (giroPid != null && giroDepth < 5) {
+                    def giroOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#GiroPrimario")
+                                .parameters([partyId: giroPid, failIfNotFound: false])
+                                .disableAuthz().call()
+                    if (giroOut?.giroId) { hasGiro = true; break }
+                    def giroRel = ec.entity.find("mantle.party.PartyRelationship")
+                                .condition("fromPartyId", giroPid)
+                                .condition("relationshipTypeEnumId", "PrtOrgRollup")
+                                .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
+                                .disableAuthz().orderBy("-fromDate").list().getFirst()
+                    giroPid = giroRel?.toPartyId
+                    giroDepth++
+                }
+                if (!hasGiro) errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")
+            ]]></script>
 
             <!-- PostalTax: required for Factura/NC/ND, NOT for Boletas (Ftdt-39/41). Inheritance-aware:
                  the issuer's PostalTax is not consumed by generation (the emisor address comes from

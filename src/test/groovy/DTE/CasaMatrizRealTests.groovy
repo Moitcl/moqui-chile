@@ -14,6 +14,9 @@ import spock.lang.Specification
  *    fields, including through the PrtOrgRollup child-overrides-parent merge
  *    (resolve#EffectivePartyDteParams).
  *  - check#IssuerDteReadiness: the Dirección/Comuna/Ciudad de Origen checks accept either field set.
+ *  - check#IssuerDteReadiness: the Giro check (ticket 107933) walks up PrtOrgRollup to the parent
+ *    org when the issuing unit has no own mchile.dte.PartyGiro row, mirroring the existing
+ *    PostalTax inheritance walk in the same service.
  *  - migrate#DirOrigenToCasaMatrizBatch: the background-migration batch service that backfills the
  *    new fields from the old ones, including its keyset-cursor pagination across multiple batches.
  *  - update#PartyDteParameters: the EditDteParty save service persists the new fields on create.
@@ -78,6 +81,12 @@ class CasaMatrizRealTests extends Specification {
     private EntityValue createPartyDteParams(Map fields) {
         ec.entity.makeValue("mchile.dte.PartyDteParams").setAll(fields).create()
         return ec.entity.find("mchile.dte.PartyDteParams").condition("partyId", fields.partyId).one()
+    }
+
+    private void createGiro(String partyId, String description) {
+        ec.service.sync().name("create#mchile.dte.PartyGiro")
+                .parameters([partyId: partyId, isPrimary: 'Primario', description: description]).call()
+        assert !ec.message.hasError(), ec.message.errorsString
     }
 
     // --- load#DteConfig fallback semantics (AC1/AC2) --------------------------------------------
@@ -185,6 +194,64 @@ class CasaMatrizRealTests extends Specification {
         !result.errorMessages.any { it.contains('Dirección de Origen') }
         !result.errorMessages.any { it.contains('Comuna de Origen') }
         !result.errorMessages.any { it.contains('Ciudad de Origen') }
+    }
+
+    // --- check#IssuerDteReadiness Giro inheritance via PrtOrgRollup (ticket 107933) --------------
+
+    def "check#IssuerDteReadiness does not flag missing Giro when only a PrtOrgRollup ancestor has one"() {
+        given: "a parent with its own PartyGiro and a child rolling up to it with NO PartyGiro of its own"
+        String parentId = "TEST_CMR_GIROPARENT_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_GIROCHILD_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+        createGiro(parentId, 'Giro del Padre')
+
+        when: "readiness is checked for the CHILD, for a document type that requires Giro"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness")
+                .parameters([partyId: childId, fiscalTaxDocumentTypeEnumId: 'Ftdt-33']).call()
+
+        then: "no Giro error is reported -- the child inherits the parent's giro"
+        !ec.message.hasError()
+        result.errorMessages != null
+        !result.errorMessages.any { it.contains('giro registrado') }
+    }
+
+    def "check#IssuerDteReadiness uses the unit's OWN Giro when it has one, even with a giro-less ancestor"() {
+        given: "a parent with NO PartyGiro and a child WITH its own PartyGiro, rolling up to that parent"
+        String parentId = "TEST_CMR_GIROPARENT2_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_GIROCHILD2_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+        createGiro(childId, 'Giro Propio del Hijo')
+
+        when: "readiness is checked for the CHILD"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness")
+                .parameters([partyId: childId, fiscalTaxDocumentTypeEnumId: 'Ftdt-33']).call()
+
+        then: "no Giro error is reported -- the child's own giro satisfies the check without needing the ancestor"
+        !ec.message.hasError()
+        result.errorMessages != null
+        !result.errorMessages.any { it.contains('giro registrado') }
+    }
+
+    def "check#IssuerDteReadiness still flags missing Giro when no giro exists anywhere in the PrtOrgRollup chain"() {
+        given: "a parent and child, NEITHER with a PartyGiro"
+        String parentId = "TEST_CMR_GIROPARENT3_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_GIROCHILD3_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+
+        when: "readiness is checked for the CHILD"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.check#IssuerDteReadiness")
+                .parameters([partyId: childId, fiscalTaxDocumentTypeEnumId: 'Ftdt-33']).call()
+
+        then: "the same fail-closed Giro error is reported as before the fix"
+        !ec.message.hasError()
+        result.errorMessages != null
+        result.errorMessages.any { it == 'No hay giro registrado (requerido para Boletas y Facturas)' }
     }
 
     // --- migrate#DirOrigenToCasaMatrizBatch -------------------------------------------------------
