@@ -117,8 +117,8 @@ if (ec.message.hasError()) return
 
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate
 
-// Giro Emisor
-giroOutMap = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#GiroPrimario").parameter("partyId", issuerPartyId).call()
+// Giro Emisor - resolve#IssuerGiro inherits via PrtOrgRollup when issuerPartyId has no own giro
+giroOutMap = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro").parameter("partyId", issuerPartyId).call()
 if (giroOutMap.giroId == null)
     ec.message.addError("No se encuentra giro primario para emisor ${issuerPartyId}")
 if (giroOutMap.description == null || giroOutMap.description == '')

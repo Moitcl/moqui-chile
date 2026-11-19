@@ -547,6 +547,48 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- Giro resolution WITH PrtOrgRollup inheritance (unlike get#GiroPrimario, which is intentionally
+         NOT inheritance-aware — many unrelated callers depend on its exact current behavior). A sub-unit
+         without its own mchile.dte.PartyGiro row inherits the closest ancestor's giro, same depth-limited
+         walk-up (max 5) as check#IssuerDteReadiness's readiness check and the PostalTax block below it.
+         Shared by that readiness check and by the real DTE generation path (generaFactura/generaBoleta),
+         so a unit that is reported "ready" by the dropdown also actually succeeds at generation time. -->
+    <service verb="resolve" noun="IssuerGiro">
+        <in-parameters>
+            <parameter name="partyId" required="true"/>
+            <parameter name="failIfNotFound" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="giroId"/>
+            <parameter name="description"/>
+        </out-parameters>
+        <actions>
+            <script><![CDATA[
+                def giroPid = partyId
+                def giroOut = null
+                int giroDepth = 0
+                while (giroPid != null && giroDepth < 5) {
+                    giroOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#GiroPrimario")
+                                .parameters([partyId: giroPid, failIfNotFound: false])
+                                .disableAuthz().call()
+                    if (giroOut?.giroId) break
+                    def giroRel = ec.entity.find("mantle.party.PartyRelationship")
+                                .condition("fromPartyId", giroPid)
+                                .condition("relationshipTypeEnumId", "PrtOrgRollup")
+                                .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
+                                .disableAuthz().orderBy("-fromDate").list().getFirst()
+                    giroPid = giroRel?.toPartyId
+                    giroDepth++
+                }
+                giroId = giroOut?.giroId
+                description = giroOut?.description
+            ]]></script>
+            <if condition="!giroId &amp;&amp; failIfNotFound">
+                <return error="true" message="Sujeto ${partyId} no tiene giro primario o giro registrado"/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="normalize" noun="SiiDate">
         <description>Normaliza una fecha SII a ISO AAAA-MM-DD. Acepta ya-ISO o dd-MM-yyyy / dd/MM/yyyy; marca valid=false si no reconoce el formato.</description>
         <in-parameters><parameter name="value"/></in-parameters>
@@ -1147,29 +1189,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <if condition="!dteParams.codigosActividadEconomica"><script>errorMessages.add("Faltan códigos de Actividad Económica")</script></if>
             </else></if>
 
-            <!-- Giro (required for Boletas and Facturas). Inheritance-aware: a sub-unit without its own
-                 mchile.dte.PartyGiro row inherits the parent org's giro via PrtOrgRollup — mirrors the
-                 PostalTax walk-up below. get#GiroPrimario itself is NOT inheritance-aware (many unrelated
-                 callers depend on its exact current behavior); the walk-up lives only here. -->
-            <script><![CDATA[
-                def giroPid = partyId
-                boolean hasGiro = false
-                int giroDepth = 0
-                while (giroPid != null && giroDepth < 5) {
-                    def giroOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#GiroPrimario")
-                                .parameters([partyId: giroPid, failIfNotFound: false])
-                                .disableAuthz().call()
-                    if (giroOut?.giroId) { hasGiro = true; break }
-                    def giroRel = ec.entity.find("mantle.party.PartyRelationship")
-                                .condition("fromPartyId", giroPid)
-                                .condition("relationshipTypeEnumId", "PrtOrgRollup")
-                                .conditionDate("fromDate", "thruDate", ec.user.nowTimestamp)
-                                .disableAuthz().orderBy("-fromDate").list().getFirst()
-                    giroPid = giroRel?.toPartyId
-                    giroDepth++
-                }
-                if (!hasGiro) errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")
-            ]]></script>
+            <!-- Giro (required for Boletas and Facturas). Inheritance-aware via resolve#IssuerGiro: a
+                 sub-unit without its own mchile.dte.PartyGiro row inherits the parent org's giro via
+                 PrtOrgRollup — same walk-up also used by the real DTE generation path (generaFactura/
+                 generaBoleta), so this readiness check and actual generation agree. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.resolve#IssuerGiro"
+                          in-map="[partyId:partyId, failIfNotFound:false]" out-map="giroOut" disable-authz="true"/>
+            <if condition="!giroOut?.giroId"><script>errorMessages.add("No hay giro registrado (requerido para Boletas y Facturas)")</script></if>
 
             <!-- PostalTax: required for Factura/NC/ND, NOT for Boletas (Ftdt-39/41). Inheritance-aware:
                  the issuer's PostalTax is not consumed by generation (the emisor address comes from
