@@ -254,6 +254,81 @@ class CasaMatrizRealTests extends Specification {
         result.errorMessages.any { it == 'No hay giro registrado (requerido para Boletas y Facturas)' }
     }
 
+    // --- resolve#IssuerGiro (ticket 107939) -- shared by check#IssuerDteReadiness AND the real
+    // DTE generation path (generaFactura/generaBoleta) --------------------------------------------
+
+    def "resolve#IssuerGiro inherits the giro from a PrtOrgRollup ancestor when the party has no own giro"() {
+        given: "a parent with its own PartyGiro and a child rolling up to it with NO PartyGiro of its own"
+        String parentId = "TEST_CMR_RESGIROPARENT_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_RESGIROCHILD_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+        createGiro(parentId, 'Giro del Padre')
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro")
+                .parameters([partyId: childId]).call()
+
+        then: "the ancestor's giro is returned, with no error"
+        !ec.message.hasError()
+        result.description == 'Giro del Padre'
+    }
+
+    def "resolve#IssuerGiro uses the party's OWN giro when it has one, even with a giro-less ancestor"() {
+        given: "a parent with NO PartyGiro and a child WITH its own PartyGiro, rolling up to that parent"
+        String parentId = "TEST_CMR_RESGIROPARENT2_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_RESGIROCHILD2_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+        createGiro(childId, 'Giro Propio del Hijo')
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro")
+                .parameters([partyId: childId]).call()
+
+        then: "the child's own giro is returned, not the ancestor's"
+        !ec.message.hasError()
+        result.description == 'Giro Propio del Hijo'
+    }
+
+    def "resolve#IssuerGiro fails with the ORIGINAL partyId in the message when no giro exists anywhere in the chain"() {
+        given: "a parent and child, NEITHER with a PartyGiro"
+        String parentId = "TEST_CMR_RESGIROPARENT3_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_RESGIROCHILD3_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+
+        when: "resolve#IssuerGiro is called for the CHILD with the default failIfNotFound=true"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro")
+                .parameters([partyId: childId]).call()
+
+        then: "the same message get#GiroPrimario raises today is reported, naming the CHILD, not the parent ancestor it walked to"
+        ec.message.hasError()
+        ec.message.errorsString.contains("Sujeto ${childId} no tiene giro primario o giro registrado".toString())
+        !result.giroId
+    }
+
+    def "resolve#IssuerGiro with failIfNotFound=false leaves giroId null without an error when no giro exists anywhere in the chain"() {
+        given: "a parent and child, NEITHER with a PartyGiro"
+        String parentId = "TEST_CMR_RESGIROPARENT4_${System.currentTimeMillis()}".toString()
+        String childId = "TEST_CMR_RESGIROCHILD4_${System.currentTimeMillis()}".toString()
+        createOrgParty(parentId)
+        createOrgParty(childId)
+        rollUpTo(childId, parentId)
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro")
+                .parameters([partyId: childId, failIfNotFound: false]).call()
+
+        then: "no error, giroId/description stay null"
+        !ec.message.hasError()
+        !result.giroId
+        !result.description
+    }
+
     // --- migrate#DirOrigenToCasaMatrizBatch -------------------------------------------------------
 
     def "migration batch fills empty Casa Matriz fields from the old Origen fields, leaving the old fields untouched"() {

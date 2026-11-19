@@ -556,6 +556,71 @@ class DteGenerationTests extends Specification {
         logger.info("Cleaned up party dependencies for: ${partyId}")
     }
 
+    // --- PrtOrgRollup giro-inheritance fixture helpers (ticket 107939) -------------------------
+    // Child org units that roll up to testIssuerPartyId, so they inherit its PartyDteParams/cert,
+    // RUT and CAF (already proven to walk PrtOrgRollup) without needing their own -- the ONLY
+    // thing under test is whether Giro resolution also inherits. Created/torn down per-test
+    // rather than via cleanupSpec() since this suite commits each test's transaction.
+
+    private void createChildOrgUnderIssuer(String childPartyId) {
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: childPartyId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole")
+                .parameters([partyId: childPartyId, roleTypeId: "OrgInternal"]).call()
+        ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: childPartyId, organizationName: "Test DTE Child Org ${childPartyId}".toString()]).call()
+        ec.entity.makeValue("mantle.party.PartyRelationship")
+                .setAll([relationshipTypeEnumId: "PrtOrgRollup",
+                         fromPartyId: childPartyId, fromRoleTypeId: "OrgInternal",
+                         toPartyId: testIssuerPartyId, toRoleTypeId: "OrgInternal",
+                         fromDate: new Timestamp(ec.user.nowTimestamp.time - 86400000L)])
+                .setSequencedIdPrimary()
+                .create()
+        if (ec.message.hasError()) {
+            logger.error("Service errors creating child org ${childPartyId}: ${ec.message.getErrorsString()}")
+        }
+    }
+
+    private void deleteChildOrgUnderIssuer(String childPartyId) {
+        ec.entity.find("mchile.dte.PartyGiro").condition("partyId", childPartyId).deleteAll()
+        ec.entity.find("mantle.party.PartyRelationship").condition("fromPartyId", childPartyId).deleteAll()
+        ec.entity.find("mantle.party.PartyRelationship").condition("toPartyId", childPartyId).deleteAll()
+        ec.entity.find("mantle.party.PartyRole").condition("partyId", childPartyId).deleteAll()
+        ec.entity.find("mantle.party.Organization").condition("partyId", childPartyId).deleteAll()
+        ec.entity.find("mantle.party.Party").condition("partyId", childPartyId).deleteAll()
+    }
+
+    // Standalone org (NOT rolled up to testIssuerPartyId) with its own minimal PartyDteParams/RUT
+    // but no Giro anywhere -- for the "no giro anywhere in the chain" generation-failure case.
+    private void createStandaloneOrgWithNoGiro(String partyId) {
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: partyId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole")
+                .parameters([partyId: partyId, roleTypeId: "OrgInternal"]).call()
+        ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: partyId, organizationName: "Test DTE Standalone Org ${partyId}".toString()]).call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification")
+                .parameters([partyId: partyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "11111111-1"]).call()
+        ec.service.sync().name("create#mchile.dte.PartyDteParams")
+                .parameters([
+                    partyId: partyId,
+                    razonSocialOrganizacion: "Test Standalone Org",
+                    direccionOrigen: "Av. Standalone 1",
+                    comunaOrigen: "Santiago",
+                    ciudadOrigen: "Santiago",
+                    numeroResolucionSii: "999",
+                    fechaResolucionSii: "2024-01-01",
+                    codigosActividadEconomica: "999999"
+                ]).call()
+        if (ec.message.hasError()) {
+            logger.error("Service errors creating standalone org ${partyId}: ${ec.message.getErrorsString()}")
+        }
+    }
+
+    // No explicit delete helper for the standalone org: its two uses (007d/007f) always end in a
+    // service error that marks the test's transaction rollback-only, so the spec's cleanup()
+    // lifecycle hook rolls it back (undoing the fixture) instead of committing.
+
     /**
      * Generic helper method to validate XML content in generated DTE documents
      * @param fiscalTaxDocumentId The fiscal tax document ID
@@ -1294,6 +1359,186 @@ class DteGenerationTests extends Specification {
         ec.message.clearAll()
         totalFieldsChecked += 1
         logger.info("✓ Invalid issuer party error handling test passed")
+    }
+
+    // --- Ticket 107939: Giro resolution via PrtOrgRollup in the REAL generation path (generaFactura/
+    // generaBoleta), not just the check#IssuerDteReadiness dropdown gate (ticket 107933). -----------
+
+    def "007b - generate Factura succeeds using Giro inherited from a PrtOrgRollup ancestor"() {
+        given: "a child org of testIssuerPartyId with NO own PartyGiro"
+        String childPartyId = "TEST_DTE_GIROCHILD_${System.currentTimeMillis()}".toString()
+        createChildOrgUnderIssuer(childPartyId)
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: childPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: 'Giro de Prueba Receptor',
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 100000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:19000 ]]
+            ]).call()
+        if (result.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+
+        Map xmlResult = validateXmlContent(result.fiscalTaxDocumentId, [
+            [xpath: "//Emisor/GiroEmis", expected: "Giro de Organización Prueba", name: "GiroEmis"]
+        ])
+
+        then: "generation succeeds -- no more 'Sujeto ... no tiene giro primario' failure"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        xmlResult.valid
+
+        cleanup:
+        deleteChildOrgUnderIssuer(childPartyId)
+        totalFieldsChecked += 2
+        logger.info("✓ Factura with inherited Giro test passed")
+    }
+
+    def "007c - generate Factura uses the issuing unit's OWN Giro over the inherited ancestor Giro"() {
+        given: "a child org of testIssuerPartyId with its OWN PartyGiro"
+        String childPartyId = "TEST_DTE_GIROCHILDOWN_${System.currentTimeMillis()}".toString()
+        createChildOrgUnderIssuer(childPartyId)
+        ec.service.sync().name("create#mchile.dte.PartyGiro")
+                .parameters([partyId: childPartyId, isPrimary: 'Primario', description: 'Giro Propio del Hijo']).call()
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: childPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: 'Giro de Prueba Receptor',
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 100000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:19000 ]]
+            ]).call()
+        if (result.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+
+        Map xmlResult = validateXmlContent(result.fiscalTaxDocumentId, [
+            [xpath: "//Emisor/GiroEmis", expected: "Giro Propio del Hijo", name: "GiroEmis"]
+        ])
+
+        then: "generation succeeds using the unit's OWN giro, not the parent's"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        xmlResult.valid
+
+        cleanup:
+        deleteChildOrgUnderIssuer(childPartyId)
+        totalFieldsChecked += 2
+        logger.info("✓ Factura with own Giro (regression) test passed")
+    }
+
+    def "007d - generate Factura fails with the exact legacy message when no Giro exists anywhere in the chain"() {
+        given: "a standalone org (no PrtOrgRollup ancestor) with no PartyGiro at all"
+        String standalonePartyId = "TEST_DTE_GIRONONE_FACT_${System.currentTimeMillis()}".toString()
+        createStandaloneOrgWithNoGiro(standalonePartyId)
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Factura")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: standalonePartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: 'Giro de Prueba Receptor',
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 100000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:19000 ]]
+            ]).call()
+
+        then: "the exact same failure message as before this fix is reported, naming the issuer"
+        ec.message.hasError()
+        ec.message.errorsString.contains("Sujeto ${standalonePartyId} no tiene giro primario o giro registrado")
+        !result?.fiscalTaxDocumentId
+
+        cleanup:
+        // The service error above marks this test's transaction rollback-only (same as the
+        // existing 006/007/008 error-path tests): the spec's cleanup() hook below rolls it back
+        // instead of committing, which already undoes the standalone org fixture -- no explicit
+        // delete here, which would itself fail against a rollback-only transaction.
+        ec.message.clearAll()
+        totalFieldsChecked += 2
+        logger.info("✓ Factura with no Giro anywhere (exact message) test passed")
+    }
+
+    def "007e - generate Boleta succeeds using Giro inherited from a PrtOrgRollup ancestor"() {
+        given: "a child org of testIssuerPartyId with NO own PartyGiro"
+        String childPartyId = "TEST_DTE_GIROCHILD_BOL_${System.currentTimeMillis()}".toString()
+        createChildOrgUnderIssuer(childPartyId)
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: childPartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 5000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:950 ]]
+            ]).call()
+        if (result.fiscalTaxDocumentId) createdFiscalTaxDocumentIds.add(result.fiscalTaxDocumentId)
+
+        Map xmlResult = validateXmlContent(result.fiscalTaxDocumentId, [
+            [xpath: "//Emisor/GiroEmisor", expected: "Giro de Organización Prueba", name: "GiroEmisor"]
+        ])
+
+        then: "generation succeeds -- no more 'Sujeto ... no tiene giro primario' failure"
+        !ec.message.hasError()
+        result.fiscalTaxDocumentId
+        xmlResult.valid
+
+        cleanup:
+        deleteChildOrgUnderIssuer(childPartyId)
+        totalFieldsChecked += 2
+        logger.info("✓ Boleta with inherited Giro test passed")
+    }
+
+    def "007f - generate Boleta fails with the exact legacy message when no Giro exists anywhere in the chain"() {
+        given: "a standalone org (no PrtOrgRollup ancestor) with no PartyGiro at all"
+        String standalonePartyId = "TEST_DTE_GIRONONE_BOL_${System.currentTimeMillis()}".toString()
+        createStandaloneOrgWithNoGiro(standalonePartyId)
+
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#Boleta")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-39",
+                issuerPartyId: standalonePartyId,
+                rutReceptor: "87654321-4",
+                receiverPartyId: testReceiverPartyId,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                contactoReceptor: "Test Contact",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso",
+                detailList: [[ description: "Test Product", quantity: 1, amount: 5000 ], [ itemTypeEnumId:'ItemVatTax', quantity:1, amount:950 ]]
+            ]).call()
+
+        then: "the exact same failure message as before this fix is reported, naming the issuer"
+        ec.message.hasError()
+        ec.message.errorsString.contains("Sujeto ${standalonePartyId} no tiene giro primario o giro registrado")
+        !result?.fiscalTaxDocumentId
+
+        cleanup:
+        // Same as 007d: the service error marks this transaction rollback-only, so the spec's
+        // cleanup() hook rolls it back (undoing the standalone org fixture) instead of committing
+        // -- no explicit delete here against a rollback-only transaction.
+        ec.message.clearAll()
+        totalFieldsChecked += 2
+        logger.info("✓ Boleta with no Giro anywhere (exact message) test passed")
     }
 
     def "008 - generate Factura with zero amount detail"() {

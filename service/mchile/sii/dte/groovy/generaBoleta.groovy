@@ -44,13 +44,17 @@ if (ec.message.hasError()) return
 
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate
 
-// Giro Emisor
-giroOutMap = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#GiroPrimario").parameter("partyId", issuerPartyId).call()
+// Giro Emisor - resolve#IssuerGiro inherits via PrtOrgRollup when issuerPartyId has no own giro
+giroOutMap = ec.service.sync().name("mchile.sii.dte.DteInternalServices.resolve#IssuerGiro").parameter("partyId", issuerPartyId).call()
 if (giroOutMap.giroId == null)
     ec.message.addError("No se encuentra giro primario para emisor ${issuerPartyId}")
 if (giroOutMap.description == null || giroOutMap.description == '')
     ec.message.addError("No se encuentra descripción de giro primario para emisor ${issuerPartyId}")
 giroEmisor = giroOutMap.description
+
+// stop before service calls once validation has failed (resolve#IssuerGiro itself may already
+// have raised an error, leaving ec.message in error state without an exception)
+if (ec.message.hasError()) return
 
 // Recuperación del código SII de DTE -->
 codeOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#SiiCode").parameters([fiscalTaxDocumentTypeEnumId:fiscalTaxDocumentTypeEnumId]).call()
