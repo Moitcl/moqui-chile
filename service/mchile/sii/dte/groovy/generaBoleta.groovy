@@ -176,6 +176,7 @@ q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
     folio = folioResult.folio
     if (folio == null) {
         ec.message.addError("No se encuentra folio para generar boleta")
+        return
     }
 }
 
