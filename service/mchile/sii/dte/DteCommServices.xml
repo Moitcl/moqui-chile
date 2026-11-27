@@ -649,17 +649,24 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="triggerEnvioToReceiver" type="Boolean" default="true"/>
         </in-parameters>
         <actions>
-            <entity-find entity-name="mchile.dte.DteEnvio" list="envioList">
-                <econdition field-name="rutReceptor" value="60803000-K"/>
-                <econditions combine="or">
-                    <econditions>
-                        <econdition field-name="envioId"/>
-                        <econdition field-name="statusId" operator="in" value="Ftde-Sent,Ftde-FailedAtReceiver"/>
-                    </econditions>
-                    <econdition field-name="statusId" operator="in" value="Ftde-Sent"/>
-                </econditions>
-                <econdition field-name="lastAttempt" operator="less" from="ec.user.nowTimestamp.time - (minSecondsBetweenAttempts*1000)" or-null="true"/>
-            </entity-find>
+            <!-- Two distinct selection modes, kept as separate finds (not one OR-combined find):
+                 an explicit envioId (manual "Consultar Estado de Envío en SII") always targets
+                 exactly that envío regardless of status/backoff; the scheduled run (no envioId)
+                 must keep reconsidering Ftde-FailedAtReceiver envíos too (with the backoff), or
+                 an envío that escalates there after maxAttempts becomes permanently invisible to
+                 every future scheduled run — see ticket 108151. -->
+            <if condition="envioId"><then>
+                <entity-find entity-name="mchile.dte.DteEnvio" list="envioList">
+                    <econdition field-name="rutReceptor" value="60803000-K"/>
+                    <econdition field-name="envioId"/>
+                </entity-find>
+            </then><else>
+                <entity-find entity-name="mchile.dte.DteEnvio" list="envioList">
+                    <econdition field-name="rutReceptor" value="60803000-K"/>
+                    <econdition field-name="statusId" operator="in" value="Ftde-Sent,Ftde-FailedAtReceiver"/>
+                    <econdition field-name="lastAttempt" operator="less" from="ec.user.nowTimestamp.time - (minSecondsBetweenAttempts*1000)" or-null="true"/>
+                </entity-find>
+            </else></if>
             <if condition="envioList.size() == 0">
                 <log message="No envios found."/>
                 <return/>
@@ -998,7 +1005,15 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="No coincide Rut indicado en servicio (${issuerPartyId}) con el obtenido por el rut (${dbIssuerPartyId})"/>
             </if>
             <if condition="issuerPartyId == null"><return error="true" message="No se encuentra partyId para el rut ${envio.rutEmisor}"/></if>
-            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:issuerPartyId]" out-map="context"/>
+            <!-- ignore-error="true" so a failed load (e.g. organization has no DTE config) does not
+                 silently abort this service with the stale hasError=false default set at the top
+                 (see ticket 108151) — checked via the "found" out-parameter instead of ec.message,
+                 since ignore-error clears ec.message right after this call. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:issuerPartyId]" out-map="context" ignore-error="true"/>
+            <if condition="!context.found">
+                <set field="hasError" from="true"/>
+                <return error="true" message="Organización ${issuerPartyId} no tiene datos para DTE"/>
+            </if>
             <service-call name="mchile.sii.dte.DteCommServices.get#Token" in-map="[dteIsProduction:dteIsProduction, partyId:issuerPartyId]" out-map="tokenMap"/>
             <set field="Token" from="tokenMap.token"/>
             <set field="TrackId" from="envio.trackId"/>
