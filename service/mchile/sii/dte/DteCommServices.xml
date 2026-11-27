@@ -1815,10 +1815,18 @@ TrackId Token']" type="Map"/>
     </service>
 
     <service verb="reenable" noun="EnvioFailedToSend">
+        <description>
+            Reabre un envío fallido para un nuevo ciclo de envío/verificación. Resetea attemptCount
+            a 0 para que el nuevo ciclo empiece limpio (antes solo cambiaba statusId, dejando
+            attemptCount crecer sin tope entre reintentos sucesivos — ticket 108160).
+        </description>
         <in-parameters>
             <parameter name="envioId" required="true"/>
             <parameter name="toStatusId" default-value="Ftde-Created"/>
         </in-parameters>
+        <out-parameters>
+            <parameter name="previousAttemptCount" type="Integer"/>
+        </out-parameters>
         <actions>
             <entity-find entity-name="mchile.dte.DteEnvio" list="envioList" for-update="true">
                 <econdition field-name="envioId"/>
@@ -1828,7 +1836,10 @@ TrackId Token']" type="Map"/>
                 <return message="No se encuentra envío con fallas de procesamiento ${envioId}"/>
             </if>
             <set field="envio" from="envioList.first"/>
+            <set field="previousAttemptCount" from="envio.attemptCount ?: 0"/>
+            <log level="info" message="reenable#EnvioFailedToSend: envio ${envioId} reintentado manualmente desde ${envio.statusId} hacia ${toStatusId}; attemptCount acumulado hasta ahora=${previousAttemptCount} (se resetea a 0 para el nuevo ciclo). Si este número ya es alto, el envío ha pasado por múltiples ciclos de reintento sin resolverse — considerar investigación manual antes de seguir reintentando."/>
             <set field="envio.statusId" from="toStatusId"/>
+            <set field="envio.attemptCount" value="0" type="Integer"/>
             <entity-update value-field="envio"/>
         </actions>
     </service>
