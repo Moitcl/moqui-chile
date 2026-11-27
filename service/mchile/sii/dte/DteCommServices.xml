@@ -1008,8 +1008,12 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- ignore-error="true" so a failed load (e.g. organization has no DTE config) does not
                  silently abort this service with the stale hasError=false default set at the top
                  (see ticket 108151) — checked via the "found" out-parameter instead of ec.message,
-                 since ignore-error clears ec.message right after this call. -->
-            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:issuerPartyId]" out-map="context" ignore-error="true"/>
+                 since ignore-error clears ec.message right after this call. transaction="force-new"
+                 so a failure here (which marks its own transaction rollback-only) does not poison the
+                 caller's transaction — otherwise the <return error> two lines below, which needs a DB
+                 lookup to localize its message, fails on "transaction not in operable status" instead
+                 of reporting the intended "Organización ... no tiene datos para DTE" error. -->
+            <service-call name="mchile.sii.dte.DteInternalServices.load#DteConfig" in-map="[partyId:issuerPartyId]" out-map="context" transaction="force-new" ignore-error="true"/>
             <if condition="!context.found">
                 <set field="hasError" from="true"/>
                 <return error="true" message="Organización ${issuerPartyId} no tiene datos para DTE"/>
