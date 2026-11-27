@@ -53,6 +53,7 @@ import org.moqui.Moqui
     DTE.GeneraBoletaFolioExhaustedTests.class,           // Ticket 107969: generaBoleta.groovy propagates get#Folio's "no folios disponibles" error cleanly instead of NPE-ing on folioResult.cafFragment
     DTE.PendingEnvioDteForReceiversGroupingTests.class,  // Ticket 108172: create#PendingEnvioDteForReceivers keyed its per-receiver map lookup by receiverPartyId while storing by receiverPartyIdValue, dropping all but the last pending DTE per (issuer, receiver RUT) per run
     DTE.PendingEnvioDteForReceiversDteConfigScopingTests.class, // Issuer with PartyDteParams config but no OrgInternal PartyRole is picked up by create#PendingEnvioDteForReceivers (ticket 108173)
+    DTE.PendingEnvioDteForReceiversBatchSizeTests.class, // Ticket 108174: create#PendingEnvioDteForReceivers caps its FiscalTaxDocument query with batchSize, oldest-first, mirroring create#PendingEnvioDteForSii
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
