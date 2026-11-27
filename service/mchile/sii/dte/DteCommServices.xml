@@ -995,16 +995,18 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="mchile.GeneralServices.verify#Rut" in-map="[rut:envio.rutEmisor]" out-map="rutMap"/>
             <set field="RutCompania" from="rutMap.rut"/>
             <set field="DvCompania" from="rutMap.dv"/>
-            <entity-find entity-name="mantle.party.PartyIdentification" list="idList">
-                <econdition field-name="idValue" from="envio.rutEmisor"/>
-                <econdition field-name="partyIdTypeEnumId" value="PtidNationalTaxId"/>
-            </entity-find>
-            <set field="dbIssuerPartyId" from="idList.first?.partyId"/>
-            <if condition="issuerPartyId == null || issuerPartyId == ''"><set field="issuerPartyId" from="dbIssuerPartyId"/></if>
-            <if condition="issuerPartyId != null &amp;&amp; issuerPartyId != '' &amp;&amp; issuerPartyId != dbIssuerPartyId">
-                <return error="true" message="No coincide Rut indicado en servicio (${issuerPartyId}) con el obtenido por el rut (${dbIssuerPartyId})"/>
+            <!-- DteEnvio.issuerPartyId is set authoritatively at envío-creation time from the packaged
+                 FiscalTaxDocument's own issuerPartyId (generaEnvioDte/generaEnvioBoleta/generaRCOF all
+                 reject mixing issuers within one envío), exactly like verifica#EnvioBoletaEnSii already
+                 reads it. Previously this re-derived the issuer by matching envio.rutEmisor against
+                 PartyIdentification, which can land on an unrelated tenant's duplicate Party sharing the
+                 same RUT (ticket 108152 — envío 512519 resolved to Party 173283, owned by ElBosque, not
+                 the real USACH-owned Party) if more than one Party is registered under that RUT. -->
+            <if condition="issuerPartyId == null || issuerPartyId == ''"><set field="issuerPartyId" from="envio.issuerPartyId"/></if>
+            <if condition="issuerPartyId == null || issuerPartyId == ''">
+                <set field="hasError" from="true"/>
+                <return error="true" message="DteEnvio ${envioId} no tiene issuerPartyId, no se puede verificar"/>
             </if>
-            <if condition="issuerPartyId == null"><return error="true" message="No se encuentra partyId para el rut ${envio.rutEmisor}"/></if>
             <!-- ignore-error="true" so a failed load (e.g. organization has no DTE config) does not
                  silently abort this service with the stale hasError=false default set at the top
                  (see ticket 108151) — checked via the "found" out-parameter instead of ec.message,
