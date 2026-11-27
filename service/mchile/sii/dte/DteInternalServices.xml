@@ -53,6 +53,47 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="resolve" noun="IssuerPartyIdForRut">
+        <description>
+            Resolve the Party that should be treated as the issuer for a given RUT. More than one Party
+            can share a RUT when a tenant outside the real owner's org-rollup hierarchy creates a
+            duplicate "unknown organization" Party instead of finding the existing one (the
+            get#PartyIdByRut owner-scope-is-ancestors-only gap). When that happens, prefer the candidate
+            that actually holds mchile.dte.PartyDteParams (DTE config) over blindly taking the first
+            PartyIdentification match, so verification/generation doesn't resolve to an unconfigured
+            duplicate while a correctly configured Party for the same RUT exists.
+        </description>
+        <in-parameters>
+            <parameter name="rutEmisor" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="issuerPartyId"/>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="mantle.party.PartyIdentification" list="idList">
+                <econdition field-name="idValue" from="rutEmisor"/>
+                <econdition field-name="partyIdTypeEnumId" value="PtidNationalTaxId"/>
+            </entity-find>
+            <script><![CDATA[
+                if (idList.size() > 1) {
+                    def configured = idList.findAll { ec.entity.find("mchile.dte.PartyDteParams")
+                            .condition("partyId", it.partyId).disableAuthz().useCache(false).count() > 0 }
+                    if (configured.size() == 1) {
+                        issuerPartyId = configured[0].partyId
+                    } else if (configured.size() > 1) {
+                        issuerPartyId = configured[0].partyId
+                        ec.logger.warn("resolve#IssuerPartyIdForRut: RUT ${rutEmisor} matches ${idList.size()} Party records, ${configured.size()} with DTE config (${configured*.partyId}); using ${issuerPartyId}. Multiple configured candidates for the same RUT is a genuine data issue to review.")
+                    } else {
+                        issuerPartyId = idList.first()?.partyId
+                        ec.logger.warn("resolve#IssuerPartyIdForRut: RUT ${rutEmisor} matches ${idList.size()} Party records (${idList*.partyId}), none with DTE config; using first match ${issuerPartyId} as before. Likely a duplicate Party owned by another tenant.")
+                    }
+                } else {
+                    issuerPartyId = idList.first()?.partyId
+                }
+            ]]></script>
+        </actions>
+    </service>
+
     <service verb="load" noun="DteConfig">
         <description>Carga parametros desde BD</description>
         <in-parameters>
