@@ -122,7 +122,8 @@ import org.moqui.Moqui
     contracts.FiscalTaxDocumentTermContractTests.class, // Data contract: fiscal-tax-document-term-extension (FiscalTaxDocumentTerm resolves both parents; TermType leaf under FiscalTaxDocumentTermTypeGroup; enumCode == SII map key)
     contracts.PostalTaxContactPurposeContractTests.class, // Data contract: postal-tax-contact-purpose (requireTaxAddress true except Ftdt-39/41/56/61; get#ReceiverInfo reads PostalTax only; create#UnknownOrganization writes PostalTax)
     contracts.SiiSentinelRutContractTests.class, // Data contract: sii-sentinel-rut (60803000-K==CL_SII via get#SiiSentinel; case-insensitive; reserved-receiver RUT predicate; routing/issuer/import via predicate)
-    contracts.DteSiiEventEligibilityContractTests.class // Data contract: dte-sii-event-eligibility (get#DteSiiEventEligibility first-failing-rule verdict WrongType/ContadoOGratuito/PlazoVencido/YaAccionada; enviar#ReclamoAcuse routes through the read; single source for moit on-demand + moit-dte batch)
+    contracts.DteSiiEventEligibilityContractTests.class, // Data contract: dte-sii-event-eligibility (get#DteSiiEventEligibility first-failing-rule verdict WrongType/ContadoOGratuito/PlazoVencido/YaAccionada; enviar#ReclamoAcuse routes through the read; single source for moit on-demand + moit-dte batch)
+    sii.ReenableEnvioFailedToSendSpec.class // Ticket 108160: reenable#EnvioFailedToSend resets attemptCount to 0 on retry (was leaving it to climb unbounded across retry cycles)
 ])
 class MoquiChileSuite {
     @AfterAll
