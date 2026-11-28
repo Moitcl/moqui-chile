@@ -120,6 +120,19 @@ along with this software (see the LICENSE.md file). If not, see
         <actions>
             <entity-find-one entity-name="mantle.account.invoice.Invoice" value-field="invoice"/>
             <if condition="invoice.invoiceTypeEnumId in ['InvoiceCreditMemoExport', 'InvoiceDebitMemoExport']"><return/></if>
+            <!-- Find existing tax items to clean up OrderItemBilling references -->
+            <entity-find entity-name="mantle.account.invoice.InvoiceItem" list="existingTaxItems">
+                <econdition field-name="invoiceId"/>
+                <econdition field-name="itemTypeEnumId" operator="in" value="ItemSalesTax,ItemVatTax"/>
+            </entity-find>
+            <!-- Delete OrderItemBilling references before deleting the InvoiceItems -->
+            <iterate list="existingTaxItems" entry="taxItem">
+                <entity-delete-by-condition entity-name="mantle.order.OrderItemBilling">
+                    <econdition field-name="invoiceId"/>
+                    <econdition field-name="invoiceItemSeqId" from="taxItem.invoiceItemSeqId"/>
+                </entity-delete-by-condition>
+            </iterate>
+            <!-- Now safe to delete the tax InvoiceItems -->
             <entity-delete-by-condition entity-name="mantle.account.invoice.InvoiceItem">
                 <econdition field-name="invoiceId"/>
                 <econdition field-name="itemTypeEnumId" operator="in" value="ItemSalesTax,ItemVatTax"/>

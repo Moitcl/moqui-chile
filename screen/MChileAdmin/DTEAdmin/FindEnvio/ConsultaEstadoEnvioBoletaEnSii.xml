@@ -5,41 +5,72 @@
 
     <actions>
         <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="envio"/>
-        <service-call name="mchile.sii.dte.DteCommServices.verifica#EnvioBoletaEnSii" in-map="[applyResults:false, envioId:envioId]" out-map="envioBoletaResult"/>
+        <service-call name="mchile.sii.dte.DteCommServices.determine#EnvioVerificationChannel"
+                       in-map="[envioId:envioId, envioTypeEnumId:envio?.envioTypeEnumId]" out-map="channelMap"/>
+        <set field="isCertBoletaEnvio" from="channelMap.isCertBoletaEnvio"/>
+        <if condition="isCertBoletaEnvio"><then>
+            <!-- This envío went out via the SII certification wizard's legacy maullin/DTEUpload
+                 channel (send#BoletaCertificationEnvio, ticket 107744), not the REST
+                 boleta.electronica.envio channel verifica#EnvioBoletaEnSii targets; checking it
+                 there 404s ("No existe recurso"). Check it the same way the generic
+                 ConsultaEstadoEnvioEnSii dialog does instead. Unlike the REST call below (always
+                 applyResults:false, read-only), verifica#EnvioEnSii has no read-only mode and
+                 applies/persists its verdict as a side effect of this "Consultar" click. -->
+            <service-call name="mchile.sii.dte.DteCommServices.verifica#EnvioEnSii" in-map="[envioId:envioId]" out-map="envioResult"/>
+        </then><else>
+            <service-call name="mchile.sii.dte.DteCommServices.verifica#EnvioBoletaEnSii" in-map="[applyResults:false, envioId:envioId]" out-map="envioBoletaResult"/>
+        </else></if>
     </actions>
 
     <widgets>
         <label type="h1" text="Envío ${envio?.envioId}"/>
         <label type="h3" text="Track ID: ${envio?.trackId}"/>
-        <form-list name="EstadisticasForm" list="envioBoletaResult.estadisticaSii">
-            <field name="fiscalTaxDocumentTypeEnumId" from="'Ftdt-'+tipo"><default-field><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
-            <field name="informados"><default-field><display/></default-field></field>
-            <field name="aceptados"><default-field><display/></default-field></field>
-            <field name="rechazados"><default-field><display/></default-field></field>
-            <field name="reparos"><default-field><display/></default-field></field>
-        </form-list>
 
-        <section-iterate name="DetalleReparoRechazo" list="envioBoletaResult.detalleReparoRechazoSii" entry="boleta">
-            <actions>
-                <entity-find-one entity-name="moqui.basic.Enumeration" value-field="tipoBoleta" auto-field-map="[enumId:'Ftdt-'+boleta.tipo]"/>
-            </actions>
+        <section name="CertBoletaChannelResult" condition="isCertBoletaEnvio">
             <widgets>
-                <container-box id="DetalleReparoRechazoBoleta">
-                    <box-header title="${tipoBoleta.description} ${ec.l10n.format(boleta.folio, '#,###')}"/>
-                    <box-body>
-                        <label text="Estado: ${boleta.estado} (${boleta.descripcion})"/>
-                        <form-list name="DetalleBoletaErrores" list="boleta.error">
-                            <field name="seccion"><default-field title="Sección"><display/></default-field></field>
-                            <field name="linea"><default-field title="Línea"><display/></default-field></field>
-                            <field name="nivel"><default-field><display/></default-field></field>
-                            <field name="codigo"><default-field title="Código"><display/></default-field></field>
-                            <field name="descripcion"><default-field title="Descripción"><display/></default-field></field>
-                            <field name="detalle"><default-field><display/></default-field></field>
-                        </form-list>
-                    </box-body>
-                </container-box>
+                <label text="No se pudo consultar el estado (verificación reciente en curso o sin Track ID)." condition="envioResult?.hasError &amp;&amp; !envioResult?.estado"/>
+                <label text="Estado: ${envioResult?.estado} (${envioResult?.glosaEstado})" condition="envioResult?.estado"/>
+                <label text="Número de Atención: ${envioResult?.numeroAtencion}" condition="envioResult?.numeroAtencion"/>
+                <label text="Tipo de DTE: ${envioResult?.tipoDte}" condition="envioResult?.tipoDte"/>
+                <label text="Documentos Informados: ${envioResult?.documentosInformados}" condition="envioResult?.estado"/>
+                <label text="Documentos Aceptados: ${envioResult?.documentosAceptados}" condition="envioResult?.estado"/>
+                <label text="Documentos Rechazados: ${envioResult?.documentosRechazados}" condition="envioResult?.estado"/>
+                <label text="Código de Error: ${envioResult?.errorCode} (${envioResult?.errorCodeGlosa ?: ''})" condition="envioResult?.errorCode"/>
+                <label text="Código SQL: ${envioResult?.sqlCode} (${envioResult?.sqlCodeGlosa ?: ''})" condition="envioResult?.sqlCode"/>
+                <label text="Código de Servidor: ${envioResult?.serverCode} (${envioResult?.serverCodeGlosa ?: ''})" condition="envioResult?.serverCode"/>
             </widgets>
-        </section-iterate>
+            <fail-widgets>
+                <form-list name="EstadisticasForm" list="envioBoletaResult.estadisticaSii">
+                    <field name="fiscalTaxDocumentTypeEnumId" from="'Ftdt-'+tipo"><default-field><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
+                    <field name="informados"><default-field><display/></default-field></field>
+                    <field name="aceptados"><default-field><display/></default-field></field>
+                    <field name="rechazados"><default-field><display/></default-field></field>
+                    <field name="reparos"><default-field><display/></default-field></field>
+                </form-list>
+
+                <section-iterate name="DetalleReparoRechazo" list="envioBoletaResult.detalleReparoRechazoSii" entry="boleta">
+                    <actions>
+                        <entity-find-one entity-name="moqui.basic.Enumeration" value-field="tipoBoleta" auto-field-map="[enumId:'Ftdt-'+boleta.tipo]"/>
+                    </actions>
+                    <widgets>
+                        <container-box id="DetalleReparoRechazoBoleta">
+                            <box-header title="${tipoBoleta.description} ${ec.l10n.format(boleta.folio, '#,###')}"/>
+                            <box-body>
+                                <label text="Estado: ${boleta.estado} (${boleta.descripcion})"/>
+                                <form-list name="DetalleBoletaErrores" list="boleta.error">
+                                    <field name="seccion"><default-field title="Sección"><display/></default-field></field>
+                                    <field name="linea"><default-field title="Línea"><display/></default-field></field>
+                                    <field name="nivel"><default-field><display/></default-field></field>
+                                    <field name="codigo"><default-field title="Código"><display/></default-field></field>
+                                    <field name="descripcion"><default-field title="Descripción"><display/></default-field></field>
+                                    <field name="detalle"><default-field><display/></default-field></field>
+                                </form-list>
+                            </box-body>
+                        </container-box>
+                    </widgets>
+                </section-iterate>
+            </fail-widgets>
+        </section>
     </widgets>
 
 </screen>
