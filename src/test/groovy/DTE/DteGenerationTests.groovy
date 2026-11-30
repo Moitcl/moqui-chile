@@ -649,6 +649,40 @@ class DteGenerationTests extends Specification {
         }
     }
 
+    // Standalone org with ONLY direccionCasaMatriz/comunaCasaMatriz configured (direccionOrigen/
+    // comunaOrigen left null) -- reproduces the live production case (RUT 60506011-0 / JENABIEN,
+    // ticket 108251) where an admin filled "Dirección Casa Matriz" in EditDteParty and never
+    // touched the legacy "Dirección Origen" field below it. Proves the load#DteConfig symmetric
+    // fallback resolves generation successfully from Casa Matriz alone.
+    private void createStandaloneOrgWithOnlyCasaMatriz(String partyId) {
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: partyId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole")
+                .parameters([partyId: partyId, roleTypeId: "OrgInternal"]).call()
+        ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: partyId, organizationName: "Test Only-CasaMatriz Org"]).call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification")
+                .parameters([partyId: partyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "33333333-3"]).call()
+        ec.service.sync().name("create#mchile.dte.PartyDteParams")
+                .parameters([
+                    partyId: partyId,
+                    razonSocialOrganizacion: "Test Only-CasaMatriz Org",
+                    numeroResolucionSii: "999",
+                    fechaResolucionSii: "2024-01-01",
+                    codigosActividadEconomica: "999999",
+                    direccionCasaMatriz: "Avda. Casa Matriz 1449",
+                    comunaCasaMatriz: "Santiago Centro",
+                    certData: createTestPkcs12Certificate(),
+                    passCert: "test123"
+                ]).call()
+        ec.service.sync().name("create#mchile.dte.PartyGiro")
+                .parameters([giroId: partyId + "-GIRO", partyId: partyId, isPrimary: "Y", description: "Giro de Prueba"]).call()
+        if (ec.message.hasError()) {
+            logger.error("Service errors creating only-casa-matriz standalone org ${partyId}: ${ec.message.getErrorsString()}")
+        }
+        TestCafHelper.ensureTestCaf(ec, partyId, "Ftdt-33", 1000)
+    }
+
     /**
      * Generic helper method to validate XML content in generated DTE documents
      * @param fiscalTaxDocumentId The fiscal tax document ID
@@ -3713,6 +3747,42 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         result.fiscalTaxDocumentId
         dteXmlContains(result.fiscalTaxDocumentId, "<DirOrigen>")
         dteXmlContains(result.fiscalTaxDocumentId, "<CmnaOrigen>")
+
+        cleanup:
+        if (ec.message.hasError()) ec.message.clearErrors()
+    }
+
+    def "ORIGEN-3 - an issuer with ONLY Casa Matriz configured still generates, DirOrigen/CmnaOrigen sourced from it"() {
+        // Reproduces the live production case (RUT 60506011-0 / JENABIEN, ticket 108251): an admin
+        // filled only "Dirección Casa Matriz" in EditDteParty, never the legacy "Dirección Origen"
+        // field. load#DteConfig's symmetric fallback must resolve direccionOrigen/comunaOrigen from
+        // direccionCasaMatriz/comunaCasaMatriz so generation succeeds instead of hard-failing.
+        given: "a standalone issuer with Giro/RUT/resolución and ONLY direccionCasaMatriz/comunaCasaMatriz"
+        String onlyCasaMatrizPartyId = "TestOnlyCasaMatriz${System.currentTimeMillis()}"
+        createStandaloneOrgWithOnlyCasaMatriz(onlyCasaMatrizPartyId)
+        assert !ec.message.hasError() : "fixture setup failed: ${ec.message.errorsString}"
+
+        when: "a factura is generated for that issuer"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#FacturaInternal")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: onlyCasaMatrizPartyId,
+                detailList: [
+                    [description: "Casa Matriz fallback test product", quantity: 1, amount: 100000, itemTypeEnumId: "ItemProduct"],
+                    [itemTypeEnumId: "ItemVatTax", quantity: 1, amount: 19000]
+                ],
+                rutReceptor: "87654321-4",
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: "Test Business Activity",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso"
+            ]).call()
+
+        then: "generation succeeds, and DirOrigen/CmnaOrigen carry the Casa Matriz values"
+        assert !ec.message.hasError() : "factura generation failed: ${ec.message.errorsString}"
+        result.fiscalTaxDocumentId
+        dteXmlContains(result.fiscalTaxDocumentId, "<DirOrigen>Avda. Casa Matriz 1449</DirOrigen>")
+        dteXmlContains(result.fiscalTaxDocumentId, "<CmnaOrigen>Santiago Centro</CmnaOrigen>")
 
         cleanup:
         if (ec.message.hasError()) ec.message.clearErrors()
