@@ -110,9 +110,20 @@ if (razonSocialOrganizacion == null || razonSocialOrganizacion.size() < 3) {
     ec.message.addError("Razón Social de emisor no puede tener menos de 3 caracteres")
 }
 
-// codigosActividadEconomica/razonSocialOrganizacion checks above accumulate so multiple problems
-// are reported together; stop here so a service call below never runs against ec.message in error
-// state (Moqui skips the call and returns null, which would NPE on the result dereference).
+// DirOrigen/CmnaOrigen are minOccurs="0" in DTE_v10.xsd, so a missing value passes XSD validation
+// but SII rejects the envío after submission (HED-3-850/HED-3-851). Fail here instead of emitting
+// a schema-valid DTE the SII is guaranteed to reject.
+if (!direccionOrigen) {
+    ec.message.addError("Emisor no define Dirección de Origen")
+}
+if (!comunaOrigen) {
+    ec.message.addError("Emisor no define Comuna de Origen")
+}
+
+// codigosActividadEconomica/razonSocialOrganizacion/direccionOrigen/comunaOrigen checks above
+// accumulate so multiple problems are reported together; stop here so a service call below never
+// runs against ec.message in error state (Moqui skips the call and returns null, which would NPE
+// on the result dereference).
 if (ec.message.hasError()) return
 
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate
