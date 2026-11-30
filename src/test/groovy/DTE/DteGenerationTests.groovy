@@ -621,6 +621,34 @@ class DteGenerationTests extends Specification {
     // service error that marks the test's transaction rollback-only, so the spec's cleanup()
     // lifecycle hook rolls it back (undoing the fixture) instead of committing.
 
+    // Standalone org (NOT rolled up to testIssuerPartyId) with its own Giro/RUT/resolución but NO
+    // direccionOrigen/comunaOrigen anywhere in PartyDteParams -- for ticket 108251's "Dirección/
+    // Comuna de Origen missing" generation-failure case (DirOrigen/CmnaOrigen are minOccurs="0" in
+    // DTE_v10.xsd, so nothing upstream of generaFactura.groovy itself can catch this).
+    private void createStandaloneOrgWithNoOrigen(String partyId) {
+        ec.service.sync().name("create#mantle.party.Party")
+                .parameters([partyId: partyId, partyTypeEnumId: "PtyOrganization", disabled: "N"]).call()
+        ec.service.sync().name("create#mantle.party.PartyRole")
+                .parameters([partyId: partyId, roleTypeId: "OrgInternal"]).call()
+        ec.service.sync().name("create#mantle.party.Organization")
+                .parameters([partyId: partyId, organizationName: "Test DTE No-Origen Org ${partyId}".toString()]).call()
+        ec.service.sync().name("create#mantle.party.PartyIdentification")
+                .parameters([partyId: partyId, partyIdTypeEnumId: "PtidNationalTaxId", idValue: "22222222-2"]).call()
+        ec.service.sync().name("create#mchile.dte.PartyDteParams")
+                .parameters([
+                    partyId: partyId,
+                    razonSocialOrganizacion: "Test No-Origen Org",
+                    numeroResolucionSii: "999",
+                    fechaResolucionSii: "2024-01-01",
+                    codigosActividadEconomica: "999999"
+                ]).call()
+        ec.service.sync().name("create#mchile.dte.PartyGiro")
+                .parameters([giroId: partyId + "-GIRO", partyId: partyId, isPrimary: "Y", description: "Giro de Prueba"]).call()
+        if (ec.message.hasError()) {
+            logger.error("Service errors creating no-origen standalone org ${partyId}: ${ec.message.getErrorsString()}")
+        }
+    }
+
     /**
      * Generic helper method to validate XML content in generated DTE documents
      * @param fiscalTaxDocumentId The fiscal tax document ID
@@ -3637,6 +3665,57 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
 
         where:
         invalidCodes << ["62A100", "1234567", "0", "620100,-1"]
+    }
+
+    // ========== Dirección/Comuna de Origen hard-fail (ticket 108251) ==========
+    // DirOrigen/CmnaOrigen are minOccurs="0" in DTE_v10.xsd, so a DTE missing them is schema-valid
+    // but SII rejects it after submission (HED-3-850/HED-3-851). generaFactura.groovy must fail the
+    // generation itself rather than silently omitting the elements.
+
+    def "ORIGEN-1 - generation fails when the issuer has no Dirección/Comuna de Origen configured anywhere"() {
+        given: "a standalone issuer with Giro/RUT/resolución but no direccionOrigen/comunaOrigen"
+        String noOrigenPartyId = "TestNoOrigen${System.currentTimeMillis()}"
+        createStandaloneOrgWithNoOrigen(noOrigenPartyId)
+        assert !ec.message.hasError() : "fixture setup failed: ${ec.message.errorsString}"
+
+        when: "a factura is generated for that issuer"
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#FacturaInternal")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: noOrigenPartyId,
+                detailList: [
+                    [description: "Origen test product", quantity: 1, amount: 100000, itemTypeEnumId: "ItemProduct"],
+                    [itemTypeEnumId: "ItemVatTax", quantity: 1, amount: 19000]
+                ],
+                rutReceptor: "87654321-4",
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: "Test Business Activity",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso"
+            ]).call()
+
+        then: "generation fails with both missing-origin messages and no document is created"
+        ec.message.hasError()
+        ec.message.getErrorsString().contains("Emisor no define Dirección de Origen")
+        ec.message.getErrorsString().contains("Emisor no define Comuna de Origen")
+        !result?.fiscalTaxDocumentId
+
+        cleanup:
+        ec.message.clearErrors()
+    }
+
+    def "ORIGEN-2 - an issuer with Dirección/Comuna de Origen configured still emits them (regression)"() {
+        when: "a factura is generated for the normal test issuer (direccionOrigen/comunaOrigen configured)"
+        Map result = callFacturaInternalWithActeco(null)
+
+        then: "generation succeeds and DirOrigen/CmnaOrigen are present in the XML"
+        assert !ec.message.hasError() : "factura generation failed: ${ec.message.errorsString}"
+        result.fiscalTaxDocumentId
+        dteXmlContains(result.fiscalTaxDocumentId, "<DirOrigen>")
+        dteXmlContains(result.fiscalTaxDocumentId, "<CmnaOrigen>")
+
+        cleanup:
+        if (ec.message.hasError()) ec.message.clearErrors()
     }
 
     def "OVR-001 - generate#DteFromInvoice fechaEmisionOverride sets DTE date and syncs invoice date"() {
