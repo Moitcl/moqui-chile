@@ -38,6 +38,17 @@ if (razonSocialOrganizacion == null || razonSocialOrganizacion.size() < 3) {
     ec.message.addError("Razón Social de emisor no puede tener menos de 3 caracteres")
 }
 
+// SII RUTType (SiiTypes_v10.xsd): maxLength=10, pattern [0-9]+-([0-9]|K). The SAME type is used both
+// inside the DTE body (RUTEmisor/RUTRecep) AND the EnvioDTE/EnvioBOLETA envelope (RutEmisor/RutEnvia/
+// RutReceptor) -- but nothing validates it at generation time, so a RUT whose numeric part has more
+// than 8 digits (ticket 108265) can have a mathematically valid dígito verificador and sail through
+// generation, only to fail later when the EnvioDte/EnvioBOLETA envelope is built for SII submission.
+// Fail here instead. If SII changes RUTType's length/pattern in the future, update this check too.
+if (rutOrganizacion && !(rutOrganizacion.length() <= 10 && rutOrganizacion.toUpperCase() ==~ /[0-9]+-([0-9]|K)/))
+    ec.message.addError("RUT de Emisor '${rutOrganizacion}' excede el formato SII (máximo 10 caracteres, ej. 12345678-9)")
+if (rutReceptor && !(rutReceptor.length() <= 10 && rutReceptor.toUpperCase() ==~ /[0-9]+-([0-9]|K)/))
+    ec.message.addError("RUT de Receptor '${rutReceptor}' excede el formato SII (máximo 10 caracteres, ej. 12345678-9)")
+
 // Stop here so the service call below never runs against ec.message in error state (Moqui skips
 // the call and returns null, which would NPE on the result dereference).
 if (ec.message.hasError()) return
