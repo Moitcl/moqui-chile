@@ -638,6 +638,47 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="determine" noun="EnvioVerificationChannel">
+        <description>
+            Single source of truth for which SII channel a Ftde-EnvioBoleta DteEnvio went out
+            through: the modern REST channel (enviaSII#EnvioBoleta / boleta.electronica.envio,
+            checked via verifica#EnvioBoletaEnSii) or the legacy maullin SOAP channel used by the
+            SII certification wizard (moit-erp send#BoletaCertificationEnvio / enviaSII#EnvioDte,
+            checked via verifica#EnvioEnSii). Every caller that may need to verify a
+            Ftde-EnvioBoleta envío's SII status — the background poller and the manual
+            FindEnvio/ConsultaEstadoEnvioBoletaEnSii dialog — calls this instead of
+            re-implementing the WorkEffortContent marker check.
+
+            Limitation: envíos sent before send#BoletaCertificationEnvio switched from
+            enviaSII#EnvioBoleta (REST) to enviaSII#EnvioDte (maullin, ticket 107744) carry the
+            same WetDteCertBoletaTrackId marker but actually went out via REST. This service
+            cannot distinguish them from the marker alone and will misroute them to
+            verifica#EnvioEnSii — only a problem if one of those older rows is still non-terminal
+            (Ftde-Sent / Ftde-FailedAtReceiver).
+        </description>
+        <in-parameters>
+            <parameter name="envioId" required="true"/>
+            <parameter name="envioTypeEnumId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="isCertBoletaEnvio" type="Boolean"/>
+        </out-parameters>
+        <actions>
+            <if condition="!envioTypeEnumId">
+                <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="envioForChannel" auto-field-map="[envioId:envioId]"/>
+                <set field="envioTypeEnumId" from="envioForChannel?.envioTypeEnumId"/>
+            </if>
+            <set field="isCertBoletaEnvio" from="false"/>
+            <if condition="envioTypeEnumId == 'Ftde-EnvioBoleta'">
+                <entity-find-count entity-name="mantle.work.effort.WorkEffortContent" count-field="certBoletaTrackIdCount">
+                    <econdition field-name="contentTypeEnumId" value="WetDteCertBoletaTrackId"/>
+                    <econdition field-name="contentLocation" operator="like" value="%EnvioBoleta-${envioId}.txt"/>
+                </entity-find-count>
+                <set field="isCertBoletaEnvio" from="certBoletaTrackIdCount &gt; 0"/>
+            </if>
+        </actions>
+    </service>
+
     <service verb="check" noun="EnviosEnviadosSii" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="initialDelaySeconds" type="Integer" default="5"/>
@@ -682,7 +723,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <script>Thread.sleep(initialDelaySeconds*1000L)</script>
                 <log message="Starting attempt ${attempt}"/>
                 <iterate list="envioList" entry="envio">
-                    <if condition="envio.envioTypeEnumId == 'Ftde-EnvioBoleta'"><then>
+                    <!-- A Ftde-EnvioBoleta row can come from either of two SII channels: normal
+                         production (enviaSII#EnvioBoleta, boleta.electronica.envio REST) or the SII
+                         certification wizard's envelope send (moit-erp send#BoletaCertificationEnvio,
+                         ticket 107744), which uploads via the legacy cgi_dte/DTEUpload channel
+                         (maullin.sii.cl) instead — its trackId 404s ("No existe recurso") against the
+                         REST checker. determine#EnvioVerificationChannel is the shared check (also
+                         used by the manual ConsultaEstadoEnvioBoletaEnSii dialog) for which channel
+                         applies; see its description for the known pre-107744-marker edge case. -->
+                    <service-call name="mchile.sii.dte.DteCommServices.determine#EnvioVerificationChannel"
+                                   in-map="[envioId:envio.envioId, envioTypeEnumId:envio.envioTypeEnumId]" out-map="channelMap"/>
+                    <set field="isCertBoletaEnvio" from="channelMap.isCertBoletaEnvio"/>
+                    <if condition="envio.envioTypeEnumId == 'Ftde-EnvioBoleta' &amp;&amp; !isCertBoletaEnvio"><then>
                         <service-call name="mchile.sii.dte.DteCommServices.verifica#EnvioBoletaEnSii" in-map="[envioId:envio.envioId]" transaction="force-new" out-map="checkMap" out-map-add-to-existing="false" ignore-error="true"/>
                     </then><else>
                         <service-call name="mchile.sii.dte.DteCommServices.verifica#EnvioEnSii" in-map="[envioId:envio.envioId]" transaction="force-new" out-map="checkMap" out-map-add-to-existing="false" ignore-error="true"/>
@@ -1107,10 +1159,19 @@ along with this software (see the LICENSE.md file). If not, see
                         if (dteList.size() != documentosInformados)
                             ec.logger.warn("Conteo informados SII (${documentosInformados}) distinto de DTE en BD por trackId ${envio.trackId} (${dteList.size()}); se reconcilia caso a caso")
                         // Verificación por DTE en transacción propia (force-new) para que cada estado se persista
-                        // independientemente y no se pierda si otro DTE del envío falla.
+                        // independientemente y no se pierda si otro DTE del envío falla. Se captura el status
+                        // (FAU/DOK/etc, ver out-parameters de verifica#DocumentoEnSii) y accepted de cada
+                        // llamada, agrupado por tipo de documento, para la atribución por eliminación de
+                        // rechazos a nivel de envío más abajo.
+                        enumIdToTipoSii = statsPorTipoSii ? ec.entity.find("moqui.basic.Enumeration")
+                            .condition("enumTypeId", "FiscalTaxDocumentType")
+                            .condition("enumCode", EntityCondition.ComparisonOperator.IN, statsPorTipoSii.keySet() as List)
+                            .list().collectEntries { [it.enumId, it.enumCode] } : [:]
+                        docOutcomesPorTipo = [:].withDefault { [fauIds: [], aceptadoIds: []] }
                         dteList.each { dte ->
+                            callResult = null
                             try {
-                                ec.service.sync().name("mchile.sii.dte.DteCommServices.verifica#DocumentoEnSii")
+                                callResult = ec.service.sync().name("mchile.sii.dte.DteCommServices.verifica#DocumentoEnSii")
                                     .parameter("fiscalTaxDocumentId", dte.fiscalTaxDocumentId)
                                     .requireNewTransaction(true).call()
                             } catch (Throwable t) {
@@ -1119,6 +1180,14 @@ along with this software (see the LICENSE.md file). If not, see
                             if (ec.message.hasError()) {
                                 ec.logger.warn("Errores al verificar DTE ${dte.fiscalTaxDocumentId}: ${ec.message.errorsString}")
                                 ec.message.clearErrors()
+                            }
+                            tipoSiiDte = enumIdToTipoSii[dte.fiscalTaxDocumentTypeEnumId]
+                            if (callResult != null && tipoSiiDte != null) {
+                                if (callResult.status == 'FAU') {
+                                    docOutcomesPorTipo[tipoSiiDte].fauIds << dte.fiscalTaxDocumentId
+                                } else if (callResult.accepted == true) {
+                                    docOutcomesPorTipo[tipoSiiDte].aceptadoIds << dte.fiscalTaxDocumentId
+                                }
                             }
                         }
                         // verifica#DocumentoEnSii above is the single source of truth for each DTE's status:
@@ -1135,6 +1204,35 @@ along with this software (see the LICENSE.md file). If not, see
                         // the envío to Ftde-FailedAtReceiver after maxAttempts without inventing per-DTE verdicts.
                         recheck = reconIdList ? ec.entity.find("mchile.dte.FiscalTaxDocument")
                             .condition("fiscalTaxDocumentId", EntityCondition.ComparisonOperator.IN, reconIdList).list() : []
+                        // FAU por rechazo de envío (atribución por eliminación): un rechazo a nivel de envío
+                        // (p.ej. envelope rechazado por carátula/referencia) hace que getEstDte por documento
+                        // responda FAU de forma permanente para los documentos de ese envío, sin entregar jamás
+                        // un código de rechazo individual. Si los FAU observados de un tipo calzan EXACTAMENTE
+                        // con RECHAZADOS del envío y los aceptados observados calzan con ACEPTADOS (sin
+                        // ambigüedad posible), se atribuyen esos FAU a Rejected como veredicto derivado del
+                        // conteo de envío. Si no hay candidatos FAU (el rechazo ya llegó con código individual)
+                        // no hay nada que atribuir aquí. Si los conteos no calzan, queda ambiguo y se registra
+                        // el WARN correspondiente; el documento queda Unverified.
+                        statsPorTipoSii.each { tipoSii, st ->
+                            fauIds = docOutcomesPorTipo[tipoSii]?.fauIds ?: []
+                            if ((st.rechazados ?: 0) > 0 && fauIds) {
+                                aceptadoIds = docOutcomesPorTipo[tipoSii]?.aceptadoIds ?: []
+                                if (fauIds.size() == st.rechazados && aceptadoIds.size() == (st.aceptados ?: 0)) {
+                                    fauIds.each { fauId ->
+                                        fauDte = recheck.find { it.fiscalTaxDocumentId == fauId }
+                                        if (fauDte != null && fauDte.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed']) {
+                                            sentAuthStatusId_changeReason = "Rechazado por SII a nivel de envío (no confirmado individualmente); RECHAZADOS=${st.rechazados} en envío ${envio.trackId}, tipo ${tipoSii}"
+                                            fauDte.sentAuthStatusId = 'Ftd-SentAuthRejected'
+                                            fauDte.update()
+                                            sentAuthStatusId_changeReason = null
+                                        }
+                                    }
+                                    ec.logger.info("Envío ${envio.envioId} tipo ${tipoSii}: ${fauIds.size()} documento(s) FAU atribuido(s) por eliminación a RECHAZADOS=${st.rechazados} del envío (rechazo a nivel de envío, trackId ${envio.trackId})")
+                                } else {
+                                    ec.logger.warn("Envío ${envio.envioId} tipo ${tipoSii}: RECHAZADOS=${st.rechazados} del envío no se puede atribuir sin ambigüedad (FAU observados=${fauIds.size()}, aceptados observados=${aceptadoIds.size()} vs ACEPTADOS=${st.aceptados})")
+                                }
+                            }
+                        }
                         unconfirmedDtes = recheck.findAll { it.sentAuthStatusId in ['Ftd-SentAuthUnverified', 'Ftd-SendAuthFailed'] }
                         if (unconfirmedDtes) {
                             ec.logger.warn("Envío ${envio.envioId} (trackId ${envio.trackId}): ${unconfirmedDtes.size()} DTE sin confirmación del SII: ${unconfirmedDtes*.fiscalTaxDocumentId}; se dejan sin verificar para reintentar")
@@ -1296,6 +1394,7 @@ TrackId Token']" type="Map"/>
                     ec.message.addError("Error parsing response from SII: ${e.getMessage()}\nrespuesta SII: ${respSII}")
                 }
             ]]></script>
+            <if condition="ec.message.hasError()"><return/></if>
             <entity-find entity-name="mchile.dte.DteEnvioAndFiscalTaxDocument" list="dteAndEnvioList">
                 <econdition field-name="envioId"/>
             </entity-find>
@@ -1458,6 +1557,7 @@ TrackId Token']" type="Map"/>
                     ec.message.addError("Error parsing response from SII: ${e.getMessage()}\nrespuesta SII: ${respSII}")
                 }
             ]]></script>
+            <if condition="ec.message.hasError()"><return/></if>
 
             <set field="errorCode" from="respuesta.codigo"/>
             <set field="glosaError" from="respuesta.descripcion"/>

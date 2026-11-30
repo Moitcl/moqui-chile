@@ -566,6 +566,22 @@ q4+htPABTvIWzZcF4LILEDnaZS791SWJYxbbE72D
         return
 }
 
+// SII certification SET reference: FolioRef must be the folio of the document carrying the
+// reference (this DTE's own folio), not whatever placeholder the caller used before this
+// DTE's folio was assigned.
+referenciaList.each { referencia ->
+    if (referencia.tipoDocumento == 'SET') referencia.folio = folio
+}
+
+// prepareReferences returns new maps, so the fix above never reaches originalReferenciaList,
+// which is persisted verbatim to ReferenciaDte below ("Creación de referencias en BD"). Correct
+// it too (SET = fiscalTaxDocumentTypeEnumId 'Ftdt-0' before prepareReferences, or tipoDocumento
+// 'SET' if the caller already set it directly).
+if (originalReferenciaList)
+    originalReferenciaList.each { referencia ->
+        if (referencia.fiscalTaxDocumentTypeEnumId == 'Ftdt-0' || referencia.tipoDocumento == 'SET') referencia.folio = folio
+    }
+
 descuentoORecargoGlobalList.each { dor ->
     if (dor.indicadorExento == null)
         descuentoORecargoAfecto = true
@@ -1555,6 +1571,16 @@ referenciaList.each { referencia ->
     }
 }
 notAllowedFieldListDetalle
+
+// Fail loudly rather than send a malformed FolioRef to SII: a null/empty folio on any reference
+// is always invalid. A literal "0" is also invalid, except we exempt IndGlobal=1 references
+// (referencing a set of documents) as a precaution — the DTE_v10.xsd annotation for IndGlobal
+// does not itself state what FolioRef should be in that case.
+referenciaList.eachWithIndex { referencia, idx ->
+    String folioRefStr = referencia.folio == null ? null : referencia.folio.toString().trim()
+    if (!folioRefStr || (folioRefStr == "0" && !referencia.indicadorGlobal))
+        ec.message.addError("Referencia inválida (índice ${idx}, TpoDocRef=${referencia.tipoDocumento}): FolioRef no puede ser nulo, vacío o '0'")
+}
 
 if (ec.message.hasError())
     return
