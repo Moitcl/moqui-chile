@@ -120,10 +120,22 @@ if (!comunaOrigen) {
     ec.message.addError("Emisor no define Comuna de Origen")
 }
 
-// codigosActividadEconomica/razonSocialOrganizacion/direccionOrigen/comunaOrigen checks above
-// accumulate so multiple problems are reported together; stop here so a service call below never
-// runs against ec.message in error state (Moqui skips the call and returns null, which would NPE
-// on the result dereference).
+// SII RUTType (SiiTypes_v10.xsd): maxLength=10, pattern [0-9]+-([0-9]|K). The SAME type is used both
+// inside the DTE body (RUTEmisor/RUTRecep) AND the EnvioDTE/EnvioBOLETA envelope (RutEmisor/RutEnvia/
+// RutReceptor) -- but nothing validates it at generation time, so a RUT whose numeric part has more
+// than 8 digits (ticket 108265: Boleta folio 58061/PAINE, receptor "143367500-9", 11 chars) can have
+// a mathematically valid dígito verificador and sail through generation, only to fail later when the
+// EnvioDte/EnvioBOLETA envelope is built for SII submission. Fail here instead. If SII changes
+// RUTType's length/pattern in the future, update this check in the same change.
+if (rutOrganizacion && !(rutOrganizacion.length() <= 10 && rutOrganizacion.toUpperCase() ==~ /[0-9]+-([0-9]|K)/))
+    ec.message.addError("RUT de Emisor '${rutOrganizacion}' excede el formato SII (máximo 10 caracteres, ej. 12345678-9)")
+if (rutReceptor && !(rutReceptor.length() <= 10 && rutReceptor.toUpperCase() ==~ /[0-9]+-([0-9]|K)/))
+    ec.message.addError("RUT de Receptor '${rutReceptor}' excede el formato SII (máximo 10 caracteres, ej. 12345678-9)")
+
+// codigosActividadEconomica/razonSocialOrganizacion/direccionOrigen/comunaOrigen/rutOrganizacion/
+// rutReceptor checks above accumulate so multiple problems are reported together; stop here so a
+// service call below never runs against ec.message in error state (Moqui skips the call and returns
+// null, which would NPE on the result dereference).
 if (ec.message.hasError()) return
 
 vatTaxRate = ec.service.sync().name("mchile.TaxServices.get#VatTaxRate").parameter("date", new Timestamp(fechaEmision.time)).call().taxRate

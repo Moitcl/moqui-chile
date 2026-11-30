@@ -3788,6 +3788,55 @@ See: .agent-os/findings/2025-10-28-afecto-preciosIncluyenIva-bug.md
         if (ec.message.hasError()) ec.message.clearErrors()
     }
 
+    // ========== RUT length/format vs SII RUTType (ticket 108265) ==========
+    // RUTType (SiiTypes_v10.xsd): maxLength=10, pattern [0-9]+-([0-9]|K). The same type is used both
+    // in the DTE body (RUTEmisor/RUTRecep) and the EnvioDTE/EnvioBOLETA envelope, but nothing
+    // validated it at generation time, so an oversized RUT with a mathematically valid dígito
+    // verificador (Boleta folio 58061/PAINE, receptor "143367500-9") sailed through generation and
+    // only failed later building the EnvioDte for SII submission.
+
+    @Unroll
+    def "RUT-2 - rutReceptor '#rut' is rejected"() {
+        when:
+        Map result = ec.service.sync().name("mchile.sii.dte.DteGenerationServices.generate#FacturaInternal")
+            .parameters([
+                fiscalTaxDocumentTypeEnumId: "Ftdt-33",
+                issuerPartyId: testIssuerPartyId,
+                detailList: [
+                    [description: "RUT format test product", quantity: 1, amount: 100000, itemTypeEnumId: "ItemProduct"],
+                    [itemTypeEnumId: "ItemVatTax", quantity: 1, amount: 19000]
+                ],
+                rutReceptor: rut,
+                razonSocialReceptor: "Test DTE Receiver Organization",
+                giroReceptor: "Test Business Activity",
+                direccionReceptor: "Receiver Street 456",
+                comunaReceptor: "Valparaiso"
+            ]).call()
+
+        then:
+        ec.message.hasError()
+        ec.message.getErrorsString().contains("RUT de Receptor")
+        !result?.fiscalTaxDocumentId
+
+        cleanup:
+        ec.message.clearErrors()
+
+        where:
+        rut << ["143367500-9", "1234567890-1", "87654321X"]
+    }
+
+    def "RUT-3 - a normal rutReceptor (<=8-digit base) still generates (regression)"() {
+        when: "a factura is generated with a normal, well-formed receptor RUT"
+        Map result = callFacturaInternalWithActeco(null)
+
+        then: "generation succeeds as before"
+        assert !ec.message.hasError() : "factura generation failed: ${ec.message.errorsString}"
+        result.fiscalTaxDocumentId
+
+        cleanup:
+        if (ec.message.hasError()) ec.message.clearErrors()
+    }
+
     def "OVR-001 - generate#DteFromInvoice fechaEmisionOverride sets DTE date and syncs invoice date"() {
         // Backs ticket 101724: the devolución NC date-override threads through generate#DteFromInvoice's
         // new optional fechaEmisionOverride. Tested at the Ftdt-33 level because the override applies
