@@ -167,8 +167,15 @@ along with this software (see the LICENSE.md file). If not, see
                     </if>
                     <set field="xmlReceptionEmailAddress" from="null"/>
                     <if condition="emisorPartyId != null">
-                        <service-call name="mchile.sii.dte.DteCommServices.get#XmlReceptionEmail" in-map="[partyId:receptorPartyId, partyIdValue:envio.rutReceptor, dtePartyId:emisorPartyId]"
-                                      out-map="context" ignore-error="true" transaction="force-new"/>
+                        <!-- A per-send override (ticket 108191, set by reenviar#EnvioDteReceiver) takes precedence
+                             over the receptor's registered casilla, including on automatic retries of this same
+                             envío. It is persisted on the DteEnvio row, not just passed as a param. -->
+                        <if condition="envio.destinationEmailAddressOverride"><then>
+                            <set field="xmlReceptionEmailAddress" from="envio.destinationEmailAddressOverride"/>
+                        </then><else>
+                            <service-call name="mchile.sii.dte.DteCommServices.get#XmlReceptionEmail" in-map="[partyId:receptorPartyId, partyIdValue:envio.rutReceptor, dtePartyId:emisorPartyId]"
+                                          out-map="context" ignore-error="true" transaction="force-new"/>
+                        </else></if>
                         <entity-find-one entity-name="moqui.basic.Enumeration" value-field="tipoEnvioEv" auto-field-map="[enumId:envio.envioTypeEnumId]"/>
                     </if>
                     <if condition="xmlReceptionEmailAddress"><then>

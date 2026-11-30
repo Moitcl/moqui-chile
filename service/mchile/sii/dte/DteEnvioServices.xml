@@ -334,7 +334,14 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="fiscalTaxDocumentId" required="true"/>
             <parameter name="triggerSend" type="Boolean" default="true"/>
+            <parameter name="destinationEmailAddressOverride"><description>Ticket 108191: per-send destination
+                address(es) override (comma-separated), persisted on the created DteEnvio row and used instead of
+                the receptor's registered casilla for this send (and its automatic retries). Never written back to
+                the receptor Party's EmailDteXmlRec contact mech.</description></parameter>
         </in-parameters>
+        <out-parameters>
+            <parameter name="envioId"/>
+        </out-parameters>
         <actions>
             <!-- Paper-read-only rule: a paper (non-electronic) document has no XML to send to the receiver -->
             <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
@@ -349,11 +356,73 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="contentList.size() != 1"><return error="true" message="Found ${contentList.size()} XML content for fiscalTaxDocumentId ${fiscalTaxDocumentId}, expected 1"/></if>
             <set field="content" from="ec.resource.getLocationReference(contentList.first.contentLocation)"/>
             <service-call name="mchile.sii.dte.DteEnvioServices.genera#EnvioDte" in-map="[rutReceptor:dte.receiverPartyIdValue, organizationPartyId:dte.issuerPartyId, documentIdList:[dte.fiscalTaxDocumentId]]" out-map="envio"/>
+            <set field="envioId" from="envio.envioId"/>
+            <if condition="destinationEmailAddressOverride">
+                <entity-find-one entity-name="mchile.dte.DteEnvio" value-field="createdEnvio" for-update="true"/>
+                <set field="createdEnvio.destinationEmailAddressOverride" from="destinationEmailAddressOverride"/>
+                <entity-update value-field="createdEnvio"/>
+            </if>
 
             <script><![CDATA[
                 if (triggerSend && systemIsProduction)
                     ec.service.special().name("mchile.sii.dte.DteCommServices.send#PendingEnvioDteReceiver").parameter("envioId", envio.envioId).registerOnCommit()
                 ]]></script>
+        </actions>
+    </service>
+
+    <service verb="reenviar" noun="EnvioDteReceiver">
+        <description>Ticket 108191: re-send (or send for the first time, regardless of prior sentRecStatusId) the
+            XML of an already-SII-accepted FiscalTaxDocument to its receptor, optionally overriding the destination
+            address(es) for this send only. Unlike create#EnvioDteReceiver's screen-side caller (enviarAReceptor),
+            this is NOT gated on sentRecStatusId=='Ftd-NotSentRec'; it is meant to work on documents that may
+            already have been sent.</description>
+        <in-parameters>
+            <parameter name="fiscalTaxDocumentId" required="true"/>
+            <parameter name="overrideEmailAddress"><description>Optional comma-separated destination address(es);
+                when blank, the receptor's registered casilla (EmailDteXmlRec) is used.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="envioId"/>
+            <parameter name="destinationEmailAddress"><description>The address(es) actually used for this send
+                (override if supplied and non-blank, otherwise the resolved registered casilla).</description></parameter>
+        </out-parameters>
+        <actions>
+            <!-- Paper-read-only rule, re-checked server-side -->
+            <service-call name="mchile.sii.dte.DteInternalServices.assert#ElectronicDte" in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId]"/>
+            <entity-find-one entity-name="mchile.dte.FiscalTaxDocument" value-field="dte"/>
+            <if condition="!dte"><return error="true" message="Could not find FiscalTaxDocument with id ${fiscalTaxDocumentId}"/></if>
+            <!-- SII-confirmed/not-rejected guard, re-checked server-side (same set FindDTE.xml's enviarAReceptor link allows) -->
+            <if condition="!(dte.sentAuthStatusId in ['Ftd-SentAuthAccepted', 'Ftd-SentAuthAcceptedWithDiscrepancies'])">
+                <return error="true" message="No se puede reenviar el XML: el documento aún no ha sido aceptado por el SII"/>
+            </if>
+            <!-- Normalize the override: trim, split/rejoin comma-separated addresses, blank -> null -->
+            <set field="overrideEmailAddress" from="overrideEmailAddress?.trim()"/>
+            <if condition="overrideEmailAddress"><then>
+                <script>overrideEmailAddress = overrideEmailAddress.split(",").collect({ it.trim() }).findAll({ it }).join(",")</script>
+                <if condition="!overrideEmailAddress"><set field="overrideEmailAddress" from="null"/></if>
+            </then><else>
+                <set field="overrideEmailAddress" from="null"/>
+            </else></if>
+            <!-- Resolve the registered casilla for display/comparison purposes; defensive, never fatal here -->
+            <service-call name="mchile.sii.dte.DteCommServices.get#XmlReceptionEmail"
+                          in-map="[partyId:dte.receiverPartyId, partyIdValue:dte.receiverPartyIdValue, dtePartyId:dte.issuerPartyId]"
+                          out-map="registeredCasilla" out-map-add-to-existing="false" ignore-error="true" transaction="force-new"/>
+            <script>ec.message.clearErrors()</script>
+            <set field="registeredEmailAddress" from="registeredCasilla?.xmlReceptionEmailAddress"/>
+            <set field="destinationEmailAddress" from="overrideEmailAddress ?: registeredEmailAddress"/>
+            <if condition="!destinationEmailAddress">
+                <return error="true" message="El receptor no tiene casilla de recepción de DTE registrada"/>
+            </if>
+            <!-- Only persist the override field when it actually differs from the registered casilla
+                 (decision: destinationEmailAddressOverride stays null when the send used the registered casilla unmodified) -->
+            <set field="destinationEmailAddressOverride" from="(overrideEmailAddress &amp;&amp; overrideEmailAddress != registeredEmailAddress) ? overrideEmailAddress : null"/>
+            <service-call name="mchile.sii.dte.DteEnvioServices.create#EnvioDteReceiver"
+                          in-map="[fiscalTaxDocumentId:fiscalTaxDocumentId, destinationEmailAddressOverride:destinationEmailAddressOverride]"
+                          out-map="context" ignore-error="true"/>
+            <if condition="ec.message.hasError() || !envioId"><then>
+                <script>ec.message.clearErrors()</script>
+                <return error="true" message="No se pudo reenviar el XML"/>
+            </then></if>
         </actions>
     </service>
 

@@ -54,6 +54,7 @@ import org.moqui.Moqui
     DTE.PendingEnvioDteForReceiversGroupingTests.class,  // Ticket 108172: create#PendingEnvioDteForReceivers keyed its per-receiver map lookup by receiverPartyId while storing by receiverPartyIdValue, dropping all but the last pending DTE per (issuer, receiver RUT) per run
     DTE.PendingEnvioDteForReceiversDteConfigScopingTests.class, // Issuer with PartyDteParams config but no OrgInternal PartyRole is picked up by create#PendingEnvioDteForReceivers (ticket 108173)
     DTE.PendingEnvioDteForReceiversBatchSizeTests.class, // Ticket 108174: create#PendingEnvioDteForReceivers caps its FiscalTaxDocument query with batchSize, oldest-first, mirroring create#PendingEnvioDteForSii
+    DTE.ReenviarEnvioDteReceiverTests.class,             // Ticket 108191: reenviar#EnvioDteReceiver (resend XML to receiver, not gated on sentRecStatusId, with optional per-send destination-address override persisted on destinationEmailAddressOverride and consumed by send#PendingEnvioDteReceiver)
     EmailProcessing.DteEmailProcessingTests.class,      // DteEmailProcessing entity CRUD and workflow testing
     EmailProcessing.DteEmailProcessingEnvioTests.class, // DteEmailProcessingEnvio entity and composite key testing
     EmailProcessing.EmailProcessingIntegrationTests.class, // Complete email processing workflow integration tests
