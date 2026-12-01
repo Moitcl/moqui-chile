@@ -50,6 +50,19 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="removeGiroInfo"><service-call name="delete#mchile.dte.PartyGiro"/>
         <default-response url="."/></transition>
 
+    <!-- Assigns/removes the DteHealthNotificationContact PartyRole used to pick recipients
+         for the daily "XML pendiente de envío al receptor" alert. -->
+    <transition name="addNotificationContact">
+        <parameter name="contactPartyId" required="true"/>
+        <service-call name="create#mantle.party.PartyRole" in-map="[partyId:contactPartyId, roleTypeId:'DteHealthNotificationContact']"/>
+        <default-response url="."/>
+    </transition>
+    <transition name="removeNotificationContact">
+        <parameter name="contactPartyId" required="true"/>
+        <service-call name="delete#mantle.party.PartyRole" in-map="[partyId:contactPartyId, roleTypeId:'DteHealthNotificationContact']"/>
+        <default-response url="."/>
+    </transition>
+
     <transition name="createPartyIdentification"><service-call name="create#mantle.party.PartyIdentification"/>
         <default-response url="."/></transition>
     <transition name="updatePartyIdentification"><service-call name="update#mantle.party.PartyIdentification"/>
@@ -360,9 +373,98 @@ along with this software (see the LICENSE.md file). If not, see
                                                 </entity-find>
                                             </entity-options>
                                         </drop-down></default-field></field>
+                                    <field name="pendingReceiverXmlAlertThresholdHours"><default-field title="Horas Umbral Aviso XML Pendiente"
+                                            tooltip="Horas tras la confirmación del SII (o desde la emisión si la confirmación del SII aún está pendiente) antes de que un DTE sin envío al receptor dispare el aviso diario de 'XML pendiente de envío al receptor'. En blanco, se usa 3 horas por defecto.">
+                                        <text-line size="5"/></default-field></field>
                                     <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
                                 </form-single>
                             </box-body-nopad></container-box>
+                        </widgets>
+                    </section>
+
+                    <!-- Contactos destinatarios del aviso diario de XML pendiente de envío al receptor -->
+                    <section name="NotificationContactsSection">
+                        <actions>
+                            <entity-find entity-name="mantle.party.PartyRelationship" list="notificationEligibleRelList">
+                                <econdition field-name="toPartyId" from="partyId"/>
+                                <econdition field-name="relationshipTypeEnumId" operator="in" value="PrtAgent,PrtEmployee,PrtMember"/>
+                                <date-filter/>
+                            </entity-find>
+                            <set field="notificationEligiblePartyIdList" from="(notificationEligibleRelList*.fromPartyId as List)?.unique() ?: []"/>
+
+                            <!-- No active agent/employee/member for this org: never run the "in" finds below
+                                 without that list, or ignore-if-empty drops the condition and leaks every
+                                 other tenant's DteHealthNotificationContact / PartyDetail rows into this org's
+                                 lists (and gives their PartyRole rows a working remove link here). -->
+                            <if condition="notificationEligiblePartyIdList"><then>
+                                <entity-find entity-name="mantle.party.PartyRole" list="notificationContactRoleList">
+                                    <econdition field-name="partyId" operator="in" from="notificationEligiblePartyIdList"/>
+                                    <econdition field-name="roleTypeId" value="DteHealthNotificationContact"/>
+                                </entity-find>
+                                <set field="notificationContactPartyIdList" from="notificationContactRoleList*.partyId ?: []"/>
+                            </then><else>
+                                <set field="notificationContactPartyIdList" from="[]"/>
+                            </else></if>
+
+                            <if condition="notificationContactPartyIdList"><then>
+                                <entity-find entity-name="mantle.party.PartyDetail" list="notificationContactPartyDetailList">
+                                    <econdition field-name="partyId" operator="in" from="notificationContactPartyIdList"/>
+                                    <order-by field-name="partyId"/>
+                                </entity-find>
+                            </then><else>
+                                <set field="notificationContactPartyDetailList" from="[]"/>
+                            </else></if>
+                            <script><![CDATA[
+                                notificationContactList = notificationContactPartyDetailList.collect { pd ->
+                                    [partyId: pd.partyId, displayName: ec.resource.expand('PartyNameOnlyTemplate', null, pd)]
+                                }
+                            ]]></script>
+
+                            <set field="notificationCandidatePartyIdList"
+                                 from="notificationEligiblePartyIdList.findAll { !(it in notificationContactPartyIdList) }"/>
+                            <if condition="notificationCandidatePartyIdList"><then>
+                                <entity-find entity-name="mantle.party.PartyDetail" list="notificationCandidateList">
+                                    <econdition field-name="partyId" operator="in" from="notificationCandidatePartyIdList"/>
+                                    <order-by field-name="partyId"/>
+                                </entity-find>
+                            </then><else>
+                                <set field="notificationCandidateList" from="[]"/>
+                            </else></if>
+                        </actions>
+                        <widgets>
+                            <container-box type="info">
+                                <box-header title="Contactos de Notificación de Salud DTE"/>
+                                <box-toolbar>
+                                    <container-dialog id="AddNotificationContactDialog" button-text="Agregar Contacto" condition="notificationCandidateList">
+                                        <form-single name="AddNotificationContactForm" transition="addNotificationContact">
+                                            <field name="partyId"><default-field><hidden/></default-field></field>
+                                            <field name="contactPartyId"><default-field title="Persona">
+                                                <drop-down>
+                                                    <list-options list="notificationCandidateList" key="${partyId}" text="PartyNameOnlyTemplate"/>
+                                                </drop-down>
+                                            </default-field></field>
+                                            <field name="submitButton"><default-field title="Agregar"><submit/></default-field></field>
+                                        </form-single>
+                                    </container-dialog>
+                                    <label text="No hay personas agente/empleado/miembro elegibles sin el rol ya asignado."
+                                           condition="!notificationCandidateList"/>
+                                </box-toolbar>
+                                <box-body-nopad>
+                                    <section-iterate name="NotificationContactInfoSection" list="notificationContactList" entry="notificationContact">
+                                        <widgets>
+                                            <container-row>
+                                                <row-col lg="8"><label text="${notificationContact.displayName}"/></row-col>
+                                                <row-col lg="4">
+                                                    <link url="removeNotificationContact" text=" " icon="fa fa-trash" confirmation="¿Eliminar contacto de notificación?"
+                                                          parameter-map="[partyId:partyId, contactPartyId:notificationContact.partyId]"/>
+                                                </row-col>
+                                            </container-row>
+                                        </widgets>
+                                    </section-iterate>
+                                    <label text="No hay contactos de notificación asignados; se usará el respaldo (todos los agentes/empleados/miembros activos de la organización)."
+                                           condition="!notificationContactList"/>
+                                </box-body-nopad>
+                            </container-box>
                         </widgets>
                     </section>
                 </row-col><row-col lg="6">
