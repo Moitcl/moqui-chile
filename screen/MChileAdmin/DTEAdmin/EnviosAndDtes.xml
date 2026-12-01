@@ -18,12 +18,39 @@
                 <econdition field-name="fiscalTaxDocumentId" ignore-if-empty="true"/>
             </entity-find-count>
         </if>
+        <!-- Ticket 108252: memoize the registered-casilla lookup across rows (keyed by the
+             receptor+issuer tuple), since several envíos for the same document/receptor share it. -->
+        <set field="casillaCache" from="[:]"/>
     </actions>
     <widgets>
         <section name="TotalCountSection" condition="totalCount"><widgets>
             <label text="Se muestran ${envioAndDocList.size()} de un total de ${totalCount}"/>
         </widgets></section>
         <form-list name="DteEnvioAndFiscalTaxDocumentList" list="envioAndDocList">
+            <row-actions>
+                <!-- Ticket 108252: show the real destination used for a receiver-type envío (not SII's own
+                     EnvioDte/EnvioBoleta submission, distinguished here by rutReceptor != SII's RUT since
+                     envioTypeEnumId is 'Ftde-EnvioDte' either way — see generaEnvioDte.groovy). Also
+                     excludes INBOUND envíos (third-party DTEs we received, ftdIssuerPartyId NOT in
+                     userOrgIds, same discriminator the Folio link below uses for FindDTETerceros): for
+                     those rows rutReceptor is OUR rut and resolving a casilla would show our own address,
+                     not anything meaningful. When destinationEmailAddressOverride was used for this send,
+                     show it; otherwise resolve today's registered casilla (not necessarily what was used
+                     at send time, since DteEnvio doesn't persist the non-override address) — memoized in
+                     casillaCache since several envíos for the same document/receptor share it. -->
+                <set field="isReceiverEnvio" from="envioTypeEnumId == 'Ftde-EnvioDte' &amp;&amp; rutReceptor != '60803000-K' &amp;&amp; ftdIssuerPartyId in userOrgIds"/>
+                <if condition="isReceiverEnvio &amp;&amp; !destinationEmailAddressOverride">
+                    <set field="casillaCacheKey" from="(rutReceptor?:'') + '|' + (ftdReceiverPartyId?:'') + '|' + (ftdIssuerPartyId?:'')"/>
+                    <if condition="!casillaCache.containsKey(casillaCacheKey)"><then>
+                        <service-call name="mchile.sii.dte.DteCommServices.get#XmlReceptionEmail"
+                                       in-map="[partyId:ftdReceiverPartyId, partyIdValue:rutReceptor, dtePartyId:ftdIssuerPartyId]"
+                                       out-map="registeredCasillaRow" out-map-add-to-existing="false" ignore-error="true" transaction="force-new"/>
+                        <script>ec.message.clearErrors()</script>
+                        <script>casillaCache.put(casillaCacheKey, registeredCasillaRow?.xmlReceptionEmailAddress)</script>
+                    </then></if>
+                    <set field="registeredCasillaAddress" from="casillaCache.get(casillaCacheKey)"/>
+                </if>
+            </row-actions>
             <field name="envioId"><default-field title="ID Envío"><link url="../../FindEnvio" parameter-map="[envioId:envioId]" text="${envioId}"/></default-field></field>
             <field name="envioTypeEnumId"><default-field title="Tipo de Envío"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
             <field name="envioStatusId"><default-field title="Status Envio"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
@@ -62,6 +89,13 @@
             <field name="ftdReceiverPartyId"><default-field title="Receptor DTE"><display-entity entity-name="mantle.party.PartyDetail" text="PartyNameOnlyTemplate"/></default-field></field>
             <field name="sentAuthStatusId"><default-field title="Envío a SII"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
             <field name="sentRecStatusId"><default-field title="Envío a Receptor"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
+            <!-- Ticket 108252: destino real usado para este envío (ver row-actions) -->
+            <field name="destino">
+                <default-field title="Destino">
+                    <display text="${destinationEmailAddressOverride ? (destinationEmailAddressOverride + ' (override)') :
+                        (isReceiverEnvio ? (registeredCasillaAddress ? (registeredCasillaAddress + ' (casilla registrada)') : '(sin casilla registrada)') : '')}"/>
+                </default-field>
+            </field>
             <columns>
                 <column><field-ref name="envioTypeEnumId"/><field-ref name="envioId"/></column>
                 <column><field-ref name="envioStatusId"/><field-ref name="envioTrackId"/><field-ref name="emailMessageId"/></column>
@@ -70,6 +104,7 @@
                 <column><field-ref name="fiscalTaxDocumentTypeEnumId"/><field-ref name="fiscalTaxDocumentNumber"/></column>
                 <column><field-ref name="date"/></column>
                 <column><field-ref name="ftdIssuerPartyId"/><field-ref name="ftdReceiverPartyId"/></column>
+                <column><field-ref name="destino"/></column>
             </columns>
         </form-list>
     </widgets>
