@@ -8,6 +8,12 @@ import groovy.json.JsonSlurper
 import org.w3c.dom.Document
 import cl.moit.dte.MoquiDTEUtils
 
+// SiiTypes_v10.xsd DTEType: the only values RespuestaEnvioDTE_v10.xsd's TipoDTE element accepts.
+// Boletas (39/41), Liquidación-Factura (43) and Exportación (110/111/112) are valid DTE types but
+// are not acknowledged through this classic RecepcionDTE detail; a document of one of those types
+// must still be counted in the envío but without its own RecepcionDTE entry (ticket 108292).
+final List<String> RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS = ['33', '34', '46', '52', '56', '61']
+
 Integer estadoRecepEnv = 0
 dteEnvioEv = ec.entity.find("mchile.dte.DteEnvio").condition("envioId", envioId).forUpdate(true).one()
 if (dteEnvioEv.statusId != 'Ftde-Received') {
@@ -64,7 +70,14 @@ String issuerTaxName = null
 rutEmisorCaratula = caratula.RutEmisor.text()
 rutReceptorCaratula = caratula.RutReceptor.text()
 fechaFirmaEnvio = ec.l10n.parseTimestamp(caratula.TmstFirmaEnv.text(), "yyyy-MM-dd'T'HH:mm:ss")
-emisor = setDte.DTE[0].Documento.Encabezado.Emisor
+// Documento|Liquidacion|Exportaciones: same fallback chain parseDte.groovy already uses, needed
+// here too since the first DTE in the envío may be a Liquidación (tipo 43) or Exportación.
+groovy.util.NodeList documentoInterno = setDte.DTE[0].Documento
+if (documentoInterno.size() == 0)
+    documentoInterno = setDte.DTE[0].Liquidacion
+if (documentoInterno.size() == 0)
+    documentoInterno = setDte.DTE[0].Exportaciones
+emisor = documentoInterno.Encabezado.Emisor
 if (rutEmisorCaratula != emisor.RUTEmisor.text()) {
     ec.logger.error("Rut emisor de carátula (${rutEmisorCaratula} y DTE (${emisor.RUTEmisor.text()}) no coinciden")
     estadoRecepEnv = 2
@@ -90,7 +103,7 @@ if (createUnknownIssuer && receiverPartyId != organizationPartyIdAsOwnerWhenCrea
 if (createUnknownReceiver && issuerPartyId != organizationPartyIdAsOwnerWhenCreating)
     additionalAllowedOwnerPartyIdList.add(issuerPartyId)
 
-receptor = setDte.DTE[0].Documento.Encabezado.Receptor
+receptor = documentoInterno.Encabezado.Receptor
 if (rutReceptorCaratula != receptor.RUTRecep.text()) {
     if (rutReceptorCaratula in ['60803000-K', '60803000-k']) {
         ec.logger.warn("Rut receptor de carátula es del SII en lugar del receptor")
@@ -232,6 +245,13 @@ if (sendResponse) {
                 RecepEnvGlosa(estadoGlosaMap[estadoRecepEnv])
                 NroDTE(processedItems)
                 recepcionList.each { Map recepcion ->
+                    if (!(recepcion.tipoDte in RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS)) {
+                        // Counted in NroDTE above, but RespuestaEnvioDTE_v10.xsd's TipoDTE enum
+                        // doesn't accept this type (e.g. 43 Liquidación-Factura): a RecepcionDTE
+                        // entry here would fail validateDocumentSii and leave the whole response
+                        // — and the transaction that processed this envío — rolled back.
+                        return
+                    }
                     RecepcionDTE {
                         TipoDTE(recepcion.tipoDte)
                         Folio(recepcion.folioDte)

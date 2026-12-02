@@ -72,6 +72,7 @@ import org.moqui.Moqui
     contracts.DteEnvioRetryBookkeepingContractTests.class, // Data contract: dte-envio-retry-bookkeeping (escalation targets are defined statuses; unified attemptCount < maxFail boundary)
     contracts.FiscalTaxDocumentIssuedStatusContractTests.class, // Data contract: fiscal-tax-document-issued-status (ISSUED/LIBRO groups defined; writer statuses + transitions valid; libro pair canonical)
     contracts.DteDocTypeClassificationContractTests.class, // Data contract: dte-doc-type-business-classification-lists (every type has grouping parent; finder groups match seed; boleta sublist canonical)
+    contracts.RespuestaEnvioDteTipoDteContractTests.class, // Regression guard (ticket 108292): processEnvioDte.groovy's RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS must match SiiTypes_v10.xsd's DTEType enum, or a DTE outside it (e.g. tipo 43) fails validateDocumentSii and silently rolls back the whole envío
     contracts.FiscalTaxDocumentTypeSiiCodeContractTests.class, // Data contract: fiscal-tax-document-type-sii-code (siiCode<->moquiCode inverses; boleta set canonical; emittable types valid)
     contracts.DteSentAuthStatusContractTests.class, // Data contract: dte-sent-auth-status (accepted pair canonical+defined; written sentAuth statuses defined; SII ESTADO targets defined)
     contracts.DteCodigoReferenciaContractTests.class, // Data contract: dte-codigo-referencia (MCHRefDteCode* enumCode == SII CodRef 1/2/3; single FtdCodigoReferencia enumType; canonical CodRef->enumId read)
