@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+
+    <service verb="add" noun="PendingReceiverXmlAlertThresholdHoursColumn"
+             description="Migration (ticket #108190): add the pending_receiver_xml_alert_threshold_hours column to
+                PARTY_DTE_PARAMS. The field was added to PartyDteParams in commit 73e0d065 with no accompanying
+                migration, relying on Moqui's startup-add-missing auto-DDL; on at least one deployment that auto-add
+                did not land before MoitDbChecker's first query against the entity, aborting boot (recovered after
+                several restarts). Uses ADD COLUMN IF NOT EXISTS for idempotency (safe to run multiple times, and a
+                no-op wherever auto-DDL already added it).">
+        <actions>
+            <script><![CDATA[
+                import org.moqui.impl.entity.EntityFacadeImpl
+
+                EntityFacadeImpl efi = (EntityFacadeImpl) ec.entity
+                String groupName = efi.getEntityGroupName("mchile.dte.PartyDteParams")
+
+                efi.getEntityDbMeta().runSqlUpdate(
+                    "ALTER TABLE PARTY_DTE_PARAMS ADD COLUMN IF NOT EXISTS pending_receiver_xml_alert_threshold_hours INTEGER",
+                    groupName, null)
+
+                ec.logger.info("Migration: ensured pending_receiver_xml_alert_threshold_hours column exists on PARTY_DTE_PARAMS")
+            ]]></script>
+        </actions>
+    </service>
+
+</services>
