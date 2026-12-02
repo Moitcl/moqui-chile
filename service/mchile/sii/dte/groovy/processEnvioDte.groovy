@@ -33,6 +33,7 @@ Boolean requireReceiverInternalOrg = processingParameters.requireReceiverInterna
 String sentAuthStatusId = processingParameters.sentAuthStatusId ?: 'Ftd-NotSentAuth'
 organizationPartyIdAsOwnerWhenCreating = processingParameters.organizationPartyIdAsOwnerWhenCreating
 withResponse = false
+ackValidationFailed = false
 
 Document doc
 try {
@@ -280,24 +281,35 @@ if (sendResponse) {
     try {
         MoquiDTEUtils.validateDocumentSii(ec, salida, schemaLocation)
     } catch (Exception e) {
-        processingMessage = "Failed validation of Envio: " + e.getMessage()
-        ec.message.addError(processingMessage)
+        // Deliberately NOT ec.message.addError here: an error on this call would mark the
+        // whole transaction rollback-only (Moqui does this whenever a service call returns
+        // with ec.message.hasError()), silently discarding the document association work
+        // already done earlier in this same script — while the script still reaches its end
+        // and returns processed:true, so the caller reports the envío as "Procesado" with
+        // nothing actually persisted (ticket 108292). The acknowledgment is a best-effort
+        // courtesy to the issuer, not the envío's own processing result, so a failure here
+        // is logged loudly and surfaced via ackValidationFailed instead of failing the envío.
+        ackValidationFailed = true
+        processingMessage = "Failed validation of RespuestaDTE for envío ${envioId}: " + e.getMessage()
+        ec.logger.error(processingMessage)
     }
 
-    doc2 = MoquiDTEUtils.parseDocument(salida)
+    if (!ackValidationFailed) {
+        doc2 = MoquiDTEUtils.parseDocument(salida)
 
-    if (MoquiDTEUtils.verifySignature(doc2, "/sii:RespuestaDTE/sii:Resultado", "./sii:Caratula/sii:TmstFirmaResp/text()")) {
-        xmlContentLocation = "${storageBaseUrl}/respuesta/${rutReceptorCaratula}/${idAcuseRecibo}.xml"
-        processingMessage = "Envio generado OK"
-        ec.logger.warn(processingMessage)
-    } else {
-        xmlContentLocation = "${storageBaseUrl}/respuesta/${rutOrganizacion}/${idAcuseRecibo}-mala.xml"
-        processingMessage = "Error al generar envio"
-        ec.logger.warn(processingMessage)
+        if (MoquiDTEUtils.verifySignature(doc2, "/sii:RespuestaDTE/sii:Resultado", "./sii:Caratula/sii:TmstFirmaResp/text()")) {
+            xmlContentLocation = "${storageBaseUrl}/respuesta/${rutReceptorCaratula}/${idAcuseRecibo}.xml"
+            processingMessage = "Envio generado OK"
+            ec.logger.warn(processingMessage)
+        } else {
+            xmlContentLocation = "${storageBaseUrl}/respuesta/${rutOrganizacion}/${idAcuseRecibo}-mala.xml"
+            processingMessage = "Error al generar envio"
+            ec.logger.warn(processingMessage)
+        }
+        xmlContentRr = ec.resource.getLocationReference(xmlContentLocation)
+        xmlContentRr.putBytes(salida)
+        ec.service.sync().name("update#mchile.dte.DteEnvio").parameters([envioId: envioRespuestaId, documentLocation: xmlContentLocation, internalId: idAcuseRecibo, fileName: xmlContentRr.fileName]).call()
     }
-    xmlContentRr = ec.resource.getLocationReference(xmlContentLocation)
-    xmlContentRr.putBytes(salida)
-    ec.service.sync().name("update#mchile.dte.DteEnvio").parameters([envioId: envioRespuestaId, documentLocation: xmlContentLocation, internalId: idAcuseRecibo, fileName: xmlContentRr.fileName]).call()
 
 }
 
