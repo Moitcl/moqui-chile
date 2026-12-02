@@ -210,91 +210,86 @@ if (allDuplicated) {
 }
 
 if (sendResponse) {
-    envioRespuestaId = ec.service.sync().name("create#mchile.dte.DteEnvio").parameters(
-            [envioTypeEnumId: 'Ftde-RespuestaDte', statusId: 'Ftde-Created', rutEmisor: rutReceptorCaratula, rutReceptor: rutEmisorCaratula, issuerPartyId: receiverPartyId,
-             receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
-    withResponse = envioRespuestaId != null
+    // The acknowledgment is a best-effort courtesy to the issuer, never the envío's own
+    // processing result (ticket 108292): ANY failure while building/signing/validating/storing
+    // it — not just the known SII-schema-TipoDTE case — must not touch ec.message (which marks
+    // the transaction rollback-only and would silently discard the document association work
+    // already done earlier in this same script) nor abort before dteEnvioEv.update()/processed
+    // below. It's caught here, logged loudly, surfaced via ackValidationFailed, and any
+    // already-created RespuestaDte envío row is removed rather than left orphaned with a null
+    // documentLocation — send#PendingEnvioDte polls Ftde-Created/Ftde-Failed and would otherwise
+    // retry it forever.
+    envioRespuestaId = null
+    try {
+        envioRespuestaId = ec.service.sync().name("create#mchile.dte.DteEnvio").parameters(
+                [envioTypeEnumId: 'Ftde-RespuestaDte', statusId: 'Ftde-Created', rutEmisor: rutReceptorCaratula, rutReceptor: rutEmisorCaratula, issuerPartyId: receiverPartyId,
+                 receiverPartyId: issuerPartyId, fechaEnvio: ec.user.nowTimestamp, responseToEnvioId: dteEnvioEv.envioId]).call().envioId
+        withResponse = envioRespuestaId != null
 
-    estadoGlosaMap = [0 : 'Envio Recibido Conforme', 1: 'Envio Rechazado - Error de Schema', 2: 'Envio Rechazado - Error de Firma', 3: 'Envio Rechazado - RUT Receptor No Corresponde', 90: 'Envio Rechazado - Archivo Repetido',
-                      91: 'Envio Rechazado - Archivo Ilegible', 99: 'Envio Rechazado - Otros']
-    idAcuseRecibo = "RespuestaDte-" + envioRespuestaId
-    StringWriter writer = new StringWriter()
-    MarkupBuilder acuseRecibo = new MarkupBuilder(writer)
-    String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:ss")
-    String schemaLocation = 'http://www.sii.cl/SiiDte RespuestaEnvioDTE_v10.xsd'
-    acuseRecibo.RespuestaDTE('xmlns': 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance', version: '1.0', 'xsi:schemaLocation': schemaLocation) {
-        Resultado(ID: idAcuseRecibo) {
-            Caratula(version: "1.0") {
-                RutResponde(rutReceptorCaratula)
-                RutRecibe(rutEmisorCaratula)
-                IdRespuesta(envioRespuestaId)
-                NroDetalles(processedItems)
-                //NmbContacto("")
-                //FonoContacto("")
-                //MailContacto("")
-                TmstFirmaResp(tmstFirmaResp)
-            }
-            RecepcionEnvio {
-                NmbEnvio(dteEnvioEv.fileName)
-                FchRecep(ec.l10n.format(dteEnvioEv.registerDate, "yyyy-MM-dd'T'HH:mm:ss"))
-                CodEnvio(envioRespuestaId)
-                EnvioDTEID(dteEnvioEv.internalId)
-                Digest(digestValue)
-                RutEmisor(rutEmisorCaratula)
-                RutReceptor(rutReceptorCaratula)
-                EstadoRecepEnv(estadoRecepEnv)
-                RecepEnvGlosa(estadoGlosaMap[estadoRecepEnv])
-                NroDTE(processedItems)
-                recepcionList.each { Map recepcion ->
-                    if (!(recepcion.tipoDte in RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS)) {
-                        // Counted in NroDTE above, but RespuestaEnvioDTE_v10.xsd's TipoDTE enum
-                        // doesn't accept this type (e.g. 43 Liquidación-Factura): a RecepcionDTE
-                        // entry here would fail validateDocumentSii and leave the whole response
-                        // — and the transaction that processed this envío — rolled back.
-                        return
-                    }
-                    RecepcionDTE {
-                        TipoDTE(recepcion.tipoDte)
-                        Folio(recepcion.folioDte)
-                        FchEmis(ec.l10n.format(recepcion.fechaEmision, 'yyyy-MM-dd'))
-                        RUTEmisor(recepcion.rutEmisor)
-                        RUTRecep(recepcion.rutReceptor)
-                        MntTotal(recepcion.montoTotal)
-                        EstadoRecepDTE(recepcion.estadoRecepDte)
-                        RecepDTEGlosa(recepcion.recepDteGlosa)
+        estadoGlosaMap = [0 : 'Envio Recibido Conforme', 1: 'Envio Rechazado - Error de Schema', 2: 'Envio Rechazado - Error de Firma', 3: 'Envio Rechazado - RUT Receptor No Corresponde', 90: 'Envio Rechazado - Archivo Repetido',
+                          91: 'Envio Rechazado - Archivo Ilegible', 99: 'Envio Rechazado - Otros']
+        idAcuseRecibo = "RespuestaDte-" + envioRespuestaId
+        StringWriter writer = new StringWriter()
+        MarkupBuilder acuseRecibo = new MarkupBuilder(writer)
+        String tmstFirmaResp = ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd'T'HH:mm:ss")
+        String schemaLocation = 'http://www.sii.cl/SiiDte RespuestaEnvioDTE_v10.xsd'
+        acuseRecibo.RespuestaDTE('xmlns': 'http://www.sii.cl/SiiDte', 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance', version: '1.0', 'xsi:schemaLocation': schemaLocation) {
+            Resultado(ID: idAcuseRecibo) {
+                Caratula(version: "1.0") {
+                    RutResponde(rutReceptorCaratula)
+                    RutRecibe(rutEmisorCaratula)
+                    IdRespuesta(envioRespuestaId)
+                    NroDetalles(processedItems)
+                    //NmbContacto("")
+                    //FonoContacto("")
+                    //MailContacto("")
+                    TmstFirmaResp(tmstFirmaResp)
+                }
+                RecepcionEnvio {
+                    NmbEnvio(dteEnvioEv.fileName)
+                    FchRecep(ec.l10n.format(dteEnvioEv.registerDate, "yyyy-MM-dd'T'HH:mm:ss"))
+                    CodEnvio(envioRespuestaId)
+                    EnvioDTEID(dteEnvioEv.internalId)
+                    Digest(digestValue)
+                    RutEmisor(rutEmisorCaratula)
+                    RutReceptor(rutReceptorCaratula)
+                    EstadoRecepEnv(estadoRecepEnv)
+                    RecepEnvGlosa(estadoGlosaMap[estadoRecepEnv])
+                    NroDTE(processedItems)
+                    recepcionList.each { Map recepcion ->
+                        if (!(recepcion.tipoDte in RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS)) {
+                            // Counted in NroDTE above, but RespuestaEnvioDTE_v10.xsd's TipoDTE
+                            // enum doesn't accept this type (e.g. 43 Liquidación-Factura): a
+                            // RecepcionDTE entry here would fail validateDocumentSii.
+                            return
+                        }
+                        RecepcionDTE {
+                            TipoDTE(recepcion.tipoDte)
+                            Folio(recepcion.folioDte)
+                            FchEmis(ec.l10n.format(recepcion.fechaEmision, 'yyyy-MM-dd'))
+                            RUTEmisor(recepcion.rutEmisor)
+                            RUTRecep(recepcion.rutReceptor)
+                            MntTotal(recepcion.montoTotal)
+                            EstadoRecepDTE(recepcion.estadoRecepDte)
+                            RecepDTEGlosa(recepcion.recepDteGlosa)
+                        }
                     }
                 }
             }
         }
-    }
 
-    ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameters([partyId: receiverPartyId]).call())
+        ec.context.putAll(ec.service.sync().name("mchile.sii.dte.DteInternalServices.load#DteConfig").parameters([partyId: receiverPartyId]).call())
 
-    // Get document storage base URL (includes tenant prefix when override is active)
-    storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", receiverPartyId).call()
-    storageBaseUrl = storageUrlOut.baseUrl
+        // Get document storage base URL (includes tenant prefix when override is active)
+        storageUrlOut = ec.service.sync().name("mchile.sii.dte.DteInternalServices.get#DocumentStorageBaseUrl").parameter("partyId", receiverPartyId).call()
+        storageBaseUrl = storageUrlOut.baseUrl
 
-    xml = writer.toString()
-    Document doc2 = MoquiDTEUtils.parseDocument(xml.getBytes())
-    byte[] salida = MoquiDTEUtils.sign(doc2, "#" + idAcuseRecibo, pkey, certificate, "#" + idAcuseRecibo, "Resultado")
+        xml = writer.toString()
+        Document doc2 = MoquiDTEUtils.parseDocument(xml.getBytes())
+        byte[] salida = MoquiDTEUtils.sign(doc2, "#" + idAcuseRecibo, pkey, certificate, "#" + idAcuseRecibo, "Resultado")
 
-    try {
         MoquiDTEUtils.validateDocumentSii(ec, salida, schemaLocation)
-    } catch (Exception e) {
-        // Deliberately NOT ec.message.addError here: an error on this call would mark the
-        // whole transaction rollback-only (Moqui does this whenever a service call returns
-        // with ec.message.hasError()), silently discarding the document association work
-        // already done earlier in this same script — while the script still reaches its end
-        // and returns processed:true, so the caller reports the envío as "Procesado" with
-        // nothing actually persisted (ticket 108292). The acknowledgment is a best-effort
-        // courtesy to the issuer, not the envío's own processing result, so a failure here
-        // is logged loudly and surfaced via ackValidationFailed instead of failing the envío.
-        ackValidationFailed = true
-        processingMessage = "Failed validation of RespuestaDTE for envío ${envioId}: " + e.getMessage()
-        ec.logger.error(processingMessage)
-    }
 
-    if (!ackValidationFailed) {
         doc2 = MoquiDTEUtils.parseDocument(salida)
 
         if (MoquiDTEUtils.verifySignature(doc2, "/sii:RespuestaDTE/sii:Resultado", "./sii:Caratula/sii:TmstFirmaResp/text()")) {
@@ -309,8 +304,19 @@ if (sendResponse) {
         xmlContentRr = ec.resource.getLocationReference(xmlContentLocation)
         xmlContentRr.putBytes(salida)
         ec.service.sync().name("update#mchile.dte.DteEnvio").parameters([envioId: envioRespuestaId, documentLocation: xmlContentLocation, internalId: idAcuseRecibo, fileName: xmlContentRr.fileName]).call()
+    } catch (Exception e) {
+        ackValidationFailed = true
+        withResponse = false
+        processingMessage = "Failed to generate RespuestaDTE acknowledgment for envío ${envioId}: " + e.getMessage()
+        ec.logger.error(processingMessage)
+        if (envioRespuestaId) {
+            try {
+                ec.service.sync().name("delete#mchile.dte.DteEnvio").parameters([envioId: envioRespuestaId]).call()
+            } catch (Exception e2) {
+                ec.logger.error("Could not delete orphan RespuestaDte envío ${envioRespuestaId}: " + e2.getMessage())
+            }
+        }
     }
-
 }
 
 dteEnvioEv.receiverPartyId = receiverPartyId
