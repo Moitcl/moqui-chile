@@ -34,6 +34,7 @@ import org.moqui.Moqui
     DTE.DteGenerationTests.class,                        // All DTE types via generate#Factura and generate#Boleta services + DTE round-trip consistency tests
     DTE.TestDteOrgSeedCafAvailabilityTests.class,        // Ticket 107460: seed-data CAF for TEST-DTE-ORG/Ftdt-33 (TestDteFolios.xml) is available without any Spock setupSpec() running first
     DTE.DteEnvioSignatureTests.class,                    // EnvioBOLETA and EnvioDTE outer (SetDTE) and inner (Documento) XML signature verification
+    DTE.EnvioDteAckValidationFailureTests.class,         // Ticket 108292 AC2: ack schema validation failure sets ackValidationFailed, adds no error, keeps the DTE association intact
     DTE.EnvioChunkingTests.class,                        // Ticket 104153: create#PendingEnvioDteForSii splits each issuer's documents into envíos of <= maxDocumentsPerEnvio (SII 500 limit)
     DTE.DteGenerationRoundingTests.class,               // DTE rounding consistency tests (detects MontoItem sum vs MntTotal discrepancies)
     DTE.DteHalfPesoIntegrationTests.class,               // Half-peso unit price integration tests (API and Order paths)
@@ -72,6 +73,7 @@ import org.moqui.Moqui
     contracts.DteEnvioRetryBookkeepingContractTests.class, // Data contract: dte-envio-retry-bookkeeping (escalation targets are defined statuses; unified attemptCount < maxFail boundary)
     contracts.FiscalTaxDocumentIssuedStatusContractTests.class, // Data contract: fiscal-tax-document-issued-status (ISSUED/LIBRO groups defined; writer statuses + transitions valid; libro pair canonical)
     contracts.DteDocTypeClassificationContractTests.class, // Data contract: dte-doc-type-business-classification-lists (every type has grouping parent; finder groups match seed; boleta sublist canonical)
+    contracts.RespuestaEnvioDteTipoDteContractTests.class, // Regression guard (ticket 108292): processEnvioDte.groovy's RESPUESTA_ENVIO_DTE_TIPO_DTE_VALIDOS must match SiiTypes_v10.xsd's DTEType enum, or a DTE outside it (e.g. tipo 43) fails validateDocumentSii and silently rolls back the whole envío
     contracts.FiscalTaxDocumentTypeSiiCodeContractTests.class, // Data contract: fiscal-tax-document-type-sii-code (siiCode<->moquiCode inverses; boleta set canonical; emittable types valid)
     contracts.DteSentAuthStatusContractTests.class, // Data contract: dte-sent-auth-status (accepted pair canonical+defined; written sentAuth statuses defined; SII ESTADO targets defined)
     contracts.DteCodigoReferenciaContractTests.class, // Data contract: dte-codigo-referencia (MCHRefDteCode* enumCode == SII CodRef 1/2/3; single FtdCodigoReferencia enumType; canonical CodRef->enumId read)
